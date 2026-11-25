@@ -60,47 +60,47 @@ def header(doc: dict[str, Any], path: str, kind: str, *, typed: bool = False, id
         raise ConfigSchemaError(f"{path}.kind must equal {kind!r}")
 
 
-def validate_experiment(doc, path):
+def validate_experiment(doc, path, *, partial=False):
+    """Validate present values in a composable template, or a complete experiment."""
     header(doc, path, "experiment")
-    mapping(
-        doc,
-        path,
-        required=("schema_version", "kind", "experiment", "components", "resources"),
-        optional=("deployment", "reporting"),
-    )
-    experiment = mapping(doc["experiment"], f"{path}.experiment", required=("id", "name", "tags"))
-    non_empty_string(experiment["id"], f"{path}.experiment.id")
-    non_empty_string(experiment["name"], f"{path}.experiment.name")
-    exact_type(experiment["tags"], list, f"{path}.experiment.tags")
-    if not experiment["tags"] or any(not isinstance(item, str) or not item for item in experiment["tags"]):
-        raise ConfigSchemaError(f"{path}.experiment.tags must contain non-empty strings")
-    components = mapping(doc["components"], f"{path}.components", required=(
-        "benchmark", "policy", "metrics", "protocol", "artifacts"))
-    resources = mapping(doc["resources"], f"{path}.resources", required=("registry",))
-    for key, value in components.items(): exact_type(value, str, f"{path}.components.{key}")
-    exact_type(resources["registry"], str, f"{path}.resources.registry")
+    sections = ("experiment", "components", "resources", "deployment", "reporting")
+    mapping(doc, path,
+            required=("schema_version", "kind") if partial else ("schema_version", "kind", "experiment", "components", "resources"),
+            optional=sections if partial else ("deployment", "reporting"))
+    if "experiment" in doc:
+        keys = ("id", "name", "tags")
+        experiment = mapping(doc["experiment"], f"{path}.experiment",
+                             required=() if partial else keys, optional=keys if partial else ())
+        for key in ("id", "name"):
+            if key in experiment: non_empty_string(experiment[key], f"{path}.experiment.{key}")
+        if "tags" in experiment:
+            exact_type(experiment["tags"], list, f"{path}.experiment.tags")
+            if not experiment["tags"] or any(not isinstance(item, str) or not item for item in experiment["tags"]):
+                raise ConfigSchemaError(f"{path}.experiment.tags must contain non-empty strings")
+    if "components" in doc:
+        keys = ("benchmark", "policy", "metrics", "protocol", "artifacts")
+        components = mapping(doc["components"], f"{path}.components",
+                             required=() if partial else keys, optional=keys if partial else ())
+        for key, value in components.items(): non_empty_string(value, f"{path}.components.{key}")
+    if "resources" in doc:
+        resources = mapping(doc["resources"], f"{path}.resources",
+                            required=() if partial else ("registry",), optional=("registry",) if partial else ())
+        if "registry" in resources: non_empty_string(resources["registry"], f"{path}.resources.registry")
     if "deployment" in doc:
-        deployment = mapping(
-            doc["deployment"],
-            f"{path}.deployment",
-            required=("profile",),
-            optional=("renderer", "execution_profile", "offline"),
-        )
-        non_empty_string(deployment["profile"], f"{path}.deployment.profile")
-        if "renderer" in deployment: non_empty_string(deployment["renderer"], f"{path}.deployment.renderer")
-        if "execution_profile" in deployment:
-            non_empty_string(deployment["execution_profile"], f"{path}.deployment.execution_profile")
-        if "offline" in deployment:
-            exact_type(deployment["offline"], bool, f"{path}.deployment.offline")
+        keys = ("profile", "renderer", "execution_profile", "offline")
+        deployment = mapping(doc["deployment"], f"{path}.deployment",
+                             required=() if partial else ("profile",), optional=keys if partial else keys[1:])
+        for key in ("profile", "renderer", "execution_profile"):
+            if key in deployment: non_empty_string(deployment[key], f"{path}.deployment.{key}")
+        if "offline" in deployment: exact_type(deployment["offline"], bool, f"{path}.deployment.offline")
     if "reporting" in doc:
-        reporting = mapping(
-            doc["reporting"], f"{path}.reporting",
-            required=("enabled", "profile", "on_task_finalize", "on_run_finalize", "failure_policy"),
-        )
+        keys = ("enabled", "profile", "on_task_finalize", "on_run_finalize", "failure_policy")
+        reporting = mapping(doc["reporting"], f"{path}.reporting",
+                            required=() if partial else keys, optional=keys if partial else ())
         for key in ("enabled", "on_task_finalize", "on_run_finalize"):
-            exact_type(reporting[key], bool, f"{path}.reporting.{key}")
-        non_empty_string(reporting["profile"], f"{path}.reporting.profile")
-        enum(reporting["failure_policy"], ("warn",), f"{path}.reporting.failure_policy")
+            if key in reporting: exact_type(reporting[key], bool, f"{path}.reporting.{key}")
+        if "profile" in reporting: non_empty_string(reporting["profile"], f"{path}.reporting.profile")
+        if "failure_policy" in reporting: enum(reporting["failure_policy"], ("warn",), f"{path}.reporting.failure_policy")
 
 
 def validate_benchmark(doc, path):
@@ -138,7 +138,7 @@ def validate_benchmark(doc, path):
     call_benchmark(benchmark_for_document(doc, _root()), "validate_benchmark", doc, path)
 
 
-def validate_policy(doc, path):
+def validate_policy(doc, path, *, checkpoint_template=False):
     header(doc, path, "policy", typed=True)
     mapping(doc, path, required=("schema_version", "kind", "type", "settings"), optional=("extends", "provider"))
     if "provider" in doc:
@@ -162,7 +162,8 @@ def validate_policy(doc, path):
         exact_type(raw["enabled"], bool, f"{path}.settings.raw_output.enabled")
         return
     from .policy_plugins import plugin_for_type, call_plugin
-    call_plugin(plugin_for_type(doc["type"], provider=doc.get("provider")), "validate_policy", doc, path)
+    call_plugin(plugin_for_type(doc["type"], provider=doc.get("provider")),
+                "validate_checkpoint_template" if checkpoint_template else "validate_policy", doc, path)
 
 
 def validate_action_interface(doc, path):

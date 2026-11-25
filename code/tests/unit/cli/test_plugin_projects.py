@@ -258,6 +258,117 @@ def test_project_check_rejects_missing_declared_configuration_template(project):
         check_project(root, 'example-policy')
 
 
+@pytest.mark.parametrize('operation', ['check', 'load'])
+@pytest.mark.parametrize('declared,implementation', [('999','999'), ('999','2'), ('2','999')])
+def test_unsupported_policy_api_is_rejected(project, operation, declared, implementation):
+    from ovlab_benchctl.plugin_catalog import check_project
+    root, source = project
+    manifest_path = source / 'extension.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest['providers']['constant']['api_version'] = declared
+    manifest['configs']['templates'] = {}
+    manifest_path.write_text(json.dumps(manifest))
+    entrypoint = source / 'src/registered_policy/plugin.py'
+    entrypoint.write_text(entrypoint.read_text().replace(
+        'class ExamplePlugin(PolicyPlugin):', f'class ExamplePlugin(PolicyPlugin):\n    api_version = "{implementation}"'))
+    register_project(root, str(source))
+    with pytest.raises(ConfigCompatibilityError, match='(unsupported|incompatible).*API'):
+        if operation == 'check':
+            check_project(root, 'example-policy')
+        else:
+            plugin_for_type('example_policy', root, provider='plugin:policy:example-policy/constant').implementation
+
+
+def test_project_check_validates_policy_template_values(project):
+    from ovlab_benchctl.plugin_catalog import check_project
+    root, source = project
+    path = source / 'configs/policy.yaml'
+    document = load(path)
+    document['settings']['runtime']['quantization'] = 'invalid-mode'
+    path.write_text(dumps(document))
+    register_project(root, str(source))
+    with pytest.raises(ConfigSchemaError, match='quantization none'):
+        check_project(root, 'example-policy')
+
+
+def test_project_check_validates_templates_with_custom_category_labels(project):
+    from ovlab_benchctl.plugin_catalog import check_project
+    root, source = project
+    manifest_path = source / 'extension.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest['configs']['templates'] = {'example':['policy.yaml']}
+    manifest_path.write_text(json.dumps(manifest))
+    register_project(root, str(source))
+    assert check_project(root, 'example-policy')['template_checks'] == [{
+        'reference':'plugin://example-policy/policy.yaml', 'kind':'policy', 'complete':True}]
+
+
+def test_repository_template_checks_do_not_import_runtime_libraries():
+    script = '''
+import importlib.abc, sys
+class RejectRuntime(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {'numpy', 'torch', 'libero', 'mujoco', 'robosuite', 'tensorflow', 'ovlab_runner'}:
+            raise AssertionError('template check imported runtime library: ' + fullname)
+sys.meta_path.insert(0, RejectRuntime())
+def reject_io(event, args):
+    if event.startswith('socket.') or event in {'subprocess.Popen', 'os.system', 'os.posix_spawn'}:
+        raise AssertionError('template check attempted network or process IO: ' + event)
+sys.addaudithook(reject_io)
+from pathlib import Path
+from ovlab_benchctl.plugin_catalog import check_project
+root = Path(sys.argv[1])
+for project in ('openvla', 'openvla-oft', 'openvla-quic', 'libero'):
+    checked = check_project(root, project)
+    assert checked['valid'] and not checked['model_loaded']
+    assert all(value['complete'] == (project == 'libero') for value in checked['template_checks'])
+'''
+    result = subprocess.run([sys.executable, '-c', script, str(ROOT)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_project_check_composes_templates_and_marks_partial_experiments(project):
+    from ovlab_benchctl.plugin_catalog import check_project
+    root, source = project
+    manifest_path = source / 'extension.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest['configs']['templates']['evaluate'] = ['evaluate.yaml']
+    manifest_path.write_text(json.dumps(manifest))
+    (source / 'configs/evaluate.yaml').write_text(dumps({
+        'schema_version':'0.1.0', 'kind':'experiment',
+        'components':{'policy':'plugin://example-policy/policy.yaml'},
+        'resources':{'registry':'plugin://example-policy/resources.yaml'}}))
+    (source / 'configs/base-policy.yaml').write_text((source / 'configs/policy.yaml').read_text())
+    (source / 'configs/policy.yaml').write_text(dumps({
+        'schema_version':'0.1.0', 'kind':'policy', 'extends':'base-policy.yaml',
+        'settings':{'raw_output':{'enabled':False}}}))
+    register_project(root, str(source))
+    checks = {entry['kind']:entry for entry in check_project(root, 'example-policy')['template_checks']}
+    assert checks['experiment']['complete'] is False
+    assert checks['policy']['complete'] is True
+    assert checks['deployment']['complete'] is True
+    parent = load(source / 'configs/base-policy.yaml')
+    parent['settings']['runtime']['quantization'] = 'invalid-mode'
+    (source / 'configs/base-policy.yaml').write_text(dumps(parent))
+    with pytest.raises(ConfigSchemaError, match='quantization none'):
+        check_project(root, 'example-policy')
+
+
+@pytest.mark.parametrize('components', [{'polciy':'policy.yaml'}, {'policy':42}, {'policy':'missing.yaml'}])
+def test_partial_template_check_rejects_invalid_present_fields_and_references(project, components):
+    from ovlab_benchctl.plugin_catalog import check_project
+    root, source = project
+    manifest_path = source / 'extension.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest['configs']['templates'] = {'evaluate':['evaluate.yaml']}
+    manifest_path.write_text(json.dumps(manifest))
+    (source / 'configs/evaluate.yaml').write_text(dumps({
+        'schema_version':'0.1.0', 'kind':'experiment', 'components':components}))
+    register_project(root, str(source))
+    with pytest.raises((ConfigSchemaError, ConfigReferenceError, ValueError)):
+        check_project(root, 'example-policy')
+
+
 def test_plugin_cli_selection_uses_project_identity_not_variant_or_policy_type(project, monkeypatch):
     from ovlab_benchctl import cli
     from ovlab_benchctl.plugin_catalog import check_project, list_projects

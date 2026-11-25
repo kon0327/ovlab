@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from ovlab_core import CompatibilityReport, negotiate_capabilities
 from ovlab_core.contracts import Metadata, normalize_metadata
-from ovlab_metrics import EpisodeMetricPlugin, SignalRequirement, TraceField
 
 from .errors import ConnectionError
 from .plan import MetricAvailabilityPolicy
@@ -66,6 +67,14 @@ def preflight_components(plan, benchmark_caps, policy_caps, task_catalog, metric
             if spec is None and requirement.required:
                 static_missing.append(f"signal:{requirement.name}")
             elif spec is not None:
+                try:
+                    dtype_matches = np.dtype(spec.dtype) == np.dtype(requirement.expected_dtype)
+                except (TypeError, ValueError):
+                    dtype_matches = False
+                if not dtype_matches or spec.shape != requirement.expected_shape:
+                    static_missing.append(f"signal:{requirement.name}:shape_or_dtype")
+                if spec.access not in requirement.allowed_access:
+                    static_missing.append(f"signal:{requirement.name}:access")
                 if spec.access.value == "privileged" and not recording.record_privileged_signals:
                     static_missing.append(f"recording-disabled:{requirement.name}")
                 if spec.access.value == "evaluation_only" and not recording.record_evaluation_signals:

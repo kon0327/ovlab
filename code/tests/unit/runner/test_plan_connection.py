@@ -6,11 +6,12 @@ import pytest
 
 from helpers.mock_policy import MockPolicy
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
-from ovlab_core.contracts import TaskId
+from ovlab_core.contracts import SignalAccess, SignalRegistry, SignalSpec, TaskId
 from ovlab_metrics import MetricRegistry
 from ovlab_runner import (
     ConnectionError, DeterministicClock, ExperimentRunner, InMemoryRunArtifactStore,
     MetricAvailabilityPolicy, RunnerError, RunnerLifecycleError, RunnerState,
+    preflight_components,
 )
 
 
@@ -79,6 +80,31 @@ def test_incompatible_capabilities_block_connection() -> None:
             runner_plan(), TrackingBenchmark(), TrackingPolicy(capabilities_override=incompatible),
             InMemoryRunArtifactStore(),
         ).connect()
+
+
+@pytest.mark.parametrize("changes", [
+    {"dtype": "float32"}, {"shape": (3,)}, {"access": SignalAccess.POLICY_VISIBLE},
+    {"dtype": "not-a-dtype"},
+])
+def test_metric_preflight_checks_the_declared_signal_contract(changes):
+    plan = runner_plan(enabled_metric_ids=("failure.collision_rate",),
+                       required_metric_ids=("failure.collision_rate",),
+                       unavailable_metric_policy=MetricAvailabilityPolicy.REQUIRE_SELECTED)
+    benchmark, policy = TrackingBenchmark(), TrackingPolicy()
+    signal = SignalSpec("safety.collision_event", "bool", (), "", SignalAccess.EVALUATION_ONLY,
+                        "Semantic collision event")
+    capabilities = replace(benchmark._initialize(plan.run_context),
+                           signal_registry=SignalRegistry((replace(signal, **changes),)))
+    policy_caps = policy._initialize(plan.run_context)
+    tasks = benchmark._list_tasks()
+    with pytest.raises(ConnectionError, match="required metrics are statically unavailable"):
+        preflight_components(plan, capabilities, policy_caps, tasks, MetricRegistry.default())
+    optional = replace(plan, required_metric_ids=())
+    report = preflight_components(optional, capabilities, policy_caps, tasks, MetricRegistry.default())
+    assert report.statically_available_metric_ids == ()
+    assert report.potentially_unavailable_metric_ids == ("failure.collision_rate",)
+    valid = replace(capabilities, signal_registry=SignalRegistry((signal,)))
+    assert preflight_components(plan, valid, policy_caps, tasks, MetricRegistry.default()).statically_available_metric_ids == ("failure.collision_rate",)
 
 
 def test_runner_lifecycle_and_close_are_explicit() -> None:

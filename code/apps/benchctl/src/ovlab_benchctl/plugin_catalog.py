@@ -1,8 +1,7 @@
 """Project-level plugin inspection and control API checks without model loading."""
 from copy import deepcopy
 
-from .errors import ConfigCompatibilityError, ConfigReferenceError
-from .plugin_projects import _inside, project_root
+from .errors import ConfigCompatibilityError, ConfigError, ConfigReferenceError, ConfigSchemaError
 from .plugin_sources import inspect_sources
 from .policy_plugins import LoadedPolicyPlugin, registry_document
 
@@ -92,20 +91,75 @@ def inspect_project(root, name, *, category="plugin"):
             "sources": inspect_sources(root, project_sources(document, name), registry=document)}
 
 
-def check_project(root, name, *, category="plugin"):
+def _check_templates(root, templates, *, category, name):
+    """Compose and validate declarations without resolving runtime resources."""
+    from .config_bundle import ConfigBundleBuilder, _COMPONENT_KINDS
+    from .policy_plugins import registry_scope
+    from .schema import VALIDATORS, validate, validate_experiment, validate_policy
     from .strict_yaml import load
+    from .training_errors import TrainingProfileError
+
+    builder = ConfigBundleBuilder(root)
+    aliases = {"evaluate": "experiment", "train": "training", "deploy": "deployment",
+               "execution": "execution_profile", "registry": "resource_registry"}
+    checked = {}
+
+    def check(reference, kind):
+        key = (reference, kind)
+        if key in checked:
+            return checked[key]
+        document = builder.load_component(reference, kind, validate_document=False)
+        complete = True
+        if kind == "training":
+            from .training_plugins import backend_for_profile
+            backend = backend_for_profile(document, root)
+            backend.validate_profile_template(document)
+            try:
+                backend.validate_profile(document)
+            except TrainingProfileError:
+                complete = False
+        elif kind in {"experiment", "policy"}:
+            if kind == "experiment":
+                validate_experiment(document, reference, partial=True)
+            else:
+                validate_policy(document, reference, checkpoint_template=True)
+            try:
+                validate(document, reference, kind, repository_root=root)
+            except ConfigError:
+                # Template-specific validation already checked present values;
+                # a missing experiment section or adapter binding is explicit.
+                complete = False
+        else:
+            validate(document, reference, kind, repository_root=root)
+        if kind in {"experiment", "deployment"}:
+            for component, child in document.get("components", {}).items():
+                complete = check(child, _COMPONENT_KINDS[component]) and complete
+            registry = document.get("resources", {}).get("registry")
+            if registry:
+                complete = check(registry, "resource_registry") and complete
+        checked[key] = complete
+        return complete
+
+    results = []
+    with registry_scope(root):
+        for template_kind, paths in templates.items():
+            for relative in paths:
+                reference = f"{category}://{name}/{relative}"
+                if not builder.references.source(reference).is_file():
+                    raise ConfigReferenceError(f"{category} {name} is missing its configuration template: {relative}")
+                kind = aliases.get(template_kind, template_kind)
+                if kind not in VALIDATORS and kind != "training":
+                    kind = load(builder.references.source(reference)).get("kind")
+                    if not isinstance(kind, str) or not kind:
+                        raise ConfigSchemaError(f"{reference}.kind must be a non-empty string")
+                results.append({"reference": reference, "kind": kind, "complete": check(reference, kind)})
+    return results
+
+
+def check_project(root, name, *, category="plugin"):
     catalog = _catalog(root)
     if catalog is not None:
         info = inspect_project(root, name, category=category)
-        checked_templates = []
-        for paths in info["config_templates"].values():
-            for relative in paths:
-                reference = f"{category}://{name}/{relative}"
-                path = catalog.config_path(reference)
-                if not path.is_file():
-                    raise ConfigReferenceError(f"{category} {name} is missing its configuration template: {relative}")
-                load(path)
-                checked_templates.append(reference)
         variants = []
         for item in info["variants"]:
             if item["kind"] == "policy":
@@ -119,29 +173,23 @@ def check_project(root, name, *, category="plugin"):
                 contract = DatasetProvider
             else:
                 raise ConfigCompatibilityError(f"SDK control checking is not supported yet for {category}/{item['kind']}")
-            implementation = catalog.load_provider(item["provider_ref"], expected_kind=item["kind"], api_version=item["api_version"], contract=contract)
+            implementation = catalog.load_provider(item["provider_ref"], expected_kind=item["kind"], api_version=contract.api_version, contract=contract)
             variants.append({"id": item["id"], "kind": item["kind"], "config_type": item.get("config_type"), "api_version": implementation.api_version})
+        template_checks = _check_templates(root, info["config_templates"], category=category, name=name)
         return {"id": name, "valid": True, "category": category, "kind": info["kind"],
                 "checks": ["manifest", "configuration_templates", *(["sdk_control_api"] if variants else [])],
-                "templates": checked_templates, "variants": variants, "runtime_tested": False,
+                "templates": [item["reference"] for item in template_checks], "template_checks": template_checks,
+                "variants": variants, "runtime_tested": False,
                 "model_loaded": False}
     document = registry_document(root)
     plugins = project_plugins(root, name, registry=document)
     metadata = document["projects"][name]
     if metadata.get("kind", "policy") == "policy" and not plugins:
         raise ConfigCompatibilityError(f"policy plugin {name} declares no policy variants")
-    project = project_root(name, root, document)
-    configs = _inside(project, metadata["configs_root"], "plugin configuration root")
-    checked_templates = []
-    for template_category, paths in metadata.get("config_templates", {}).items():
-        for relative in paths:
-            path = _inside(configs, relative, "plugin configuration template")
-            if not path.is_file():
-                raise ConfigReferenceError(f"plugin {name} is missing its {template_category} template: {relative}")
-            load(path)
-            checked_templates.append(f"plugin://{name}/{relative}")
+    template_checks = _check_templates(root, metadata.get("config_templates", {}), category=category, name=name)
     variants = [{"id": plugin.descriptor["id"], "config_type": plugin.descriptor["config_type"],
                  "api_version": plugin.implementation.api_version} for plugin in plugins]
     return {"id": name, "valid": True, "kind": metadata.get("kind", "policy"),
             "checks": ["manifest", "configuration_templates", "sdk_control_api"],
-            "templates": checked_templates, "variants": variants, "runtime_tested": False, "model_loaded": False}
+            "templates": [item["reference"] for item in template_checks], "template_checks": template_checks,
+            "variants": variants, "runtime_tested": False, "model_loaded": False}

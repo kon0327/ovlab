@@ -188,8 +188,13 @@ from image contexts.
 These selectors are project IDs from the registry, not variant IDs or policy
 types. `list` shows projects; `inspect` includes all their policy variants,
 capabilities, configuration templates and source identities. `check` loads only
-SDK control entrypoints and checks declared template files without constructing
-an adapter or loading weights. It does not prove that runtime dependencies or
+SDK control entrypoints and checks their API against the supported SDK version.
+It composes declared templates through `extends`, validates their schemas and
+plugin-owned settings, and checks referenced experiment/deployment components.
+The JSON `template_checks` entries report `complete: false` for valid composable
+experiment/training defaults or policies awaiting an adapter binding. Invalid
+present values, unknown keys and broken component or inheritance references fail the check. This does not
+construct an adapter or load weights. It does not prove that runtime dependencies or
 checkpoint contents are ready; validate a completed experiment and use
 `deploy verify`/`deploy connect` for a running service.
 

@@ -326,8 +326,14 @@ class LoadedPolicyPlugin:
         from ovlab_policy_sdk.plugin import PolicyPlugin
         if not isinstance(implementation, PolicyPlugin):
             raise ConfigCompatibilityError(f"plugin {self.descriptor['id']} must inherit PolicyPlugin")
-        if getattr(implementation, "api_version", None) != self.descriptor.get("api_version", "1"):
-            raise ConfigCompatibilityError(f"plugin {self.descriptor['id']} requires unsupported plugin API {getattr(implementation, 'api_version', None)!r}")
+        declared_api = self.descriptor.get("api_version")
+        implementation_api = getattr(implementation, "api_version", None)
+        if declared_api != PolicyPlugin.api_version or implementation_api != PolicyPlugin.api_version:
+            raise ConfigCompatibilityError(
+                f"plugin {self.descriptor['id']} has unsupported policy API "
+                f"(registered={declared_api!r}, implementation={implementation_api!r}); "
+                f"supported API is {PolicyPlugin.api_version!r}"
+            )
         for method in ("validate_policy", "resolve_settings", "create_adapter", "identity"):
             if not callable(getattr(implementation, method, None)):
                 raise ConfigCompatibilityError(f"plugin {self.descriptor['id']} is missing API method {method}")
