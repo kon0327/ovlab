@@ -11,6 +11,10 @@ boundaries and current scope limits.
 The complete system design, runtime boundaries, data flows and extension points
 are documented in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
+Metric/report module SDKs, registration and isolated builds are described in
+the [module developer guide](docs/MODULES.md). Their production pipeline
+activation follows the [staged module plan](docs/MODULE_ARCHITECTURE.md).
+
 OVLAB follows a **Define experiment → Plan → Run → Report** workflow: a YAML or JSON
 experiment tree can contain models, tasks and ablations at any depth. Each node
 can run independently and produces immutable canonical evidence plus a

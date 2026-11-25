@@ -12,6 +12,8 @@ requires-python = ">=3.10"
 dependencies = [
   "ovlab-core>=0.2.0",
   "ovlab-policy-sdk>=0.2.0",
+  "ovlab-metric-sdk>=0.2.0",
+  "ovlab-report-sdk>=0.2.0",
   "ovlab-benchmarks>=0.2.0",
   "ovlab-metrics>=0.2.0",
   "ovlab-remote-policy>=0.2.0",

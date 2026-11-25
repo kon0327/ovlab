@@ -162,7 +162,10 @@ def check_project(root, name, *, category="plugin"):
         info = inspect_project(root, name, category=category)
         variants = []
         for item in info["variants"]:
-            if item["kind"] == "policy":
+            if category == "module":
+                from .module_catalog import module_contract
+                contract = module_contract(item["kind"])
+            elif item["kind"] == "policy":
                 from ovlab_policy_sdk.plugin import PolicyPlugin
                 contract = PolicyPlugin
             elif item["kind"] == "benchmark":
@@ -173,9 +176,24 @@ def check_project(root, name, *, category="plugin"):
                 contract = DatasetProvider
             else:
                 raise ConfigCompatibilityError(f"SDK control checking is not supported yet for {category}/{item['kind']}")
-            implementation = catalog.load_provider(item["provider_ref"], expected_kind=item["kind"], api_version=contract.api_version, contract=contract)
+            if category == "module":
+                from .module_catalog import load_module
+                implementation = load_module(catalog, item["provider_ref"], expected_kind=item["kind"])
+            else:
+                implementation = catalog.load_provider(item["provider_ref"], expected_kind=item["kind"], api_version=contract.api_version, contract=contract)
             variants.append({"id": item["id"], "kind": item["kind"], "config_type": item.get("config_type"), "api_version": implementation.api_version})
-        template_checks = _check_templates(root, info["config_templates"], category=category, name=name)
+        if category == "module":
+            from .module_catalog import load_module_config
+            template_checks = []
+            for kind, paths in info["config_templates"].items():
+                if kind not in {"metric", "report"}:
+                    raise ConfigSchemaError(f"module {name} declares unsupported template category {kind!r}")
+                for relative in paths:
+                    reference = f"module://{name}/{relative}"
+                    document = load_module_config(catalog, reference, expected_kind=kind, expected_project=name)
+                    template_checks.append({"reference": reference, "kind": kind, "complete": True})
+        else:
+            template_checks = _check_templates(root, info["config_templates"], category=category, name=name)
         return {"id": name, "valid": True, "category": category, "kind": info["kind"],
                 "checks": ["manifest", "configuration_templates", *(["sdk_control_api"] if variants else [])],
                 "templates": [item["reference"] for item in template_checks], "template_checks": template_checks,

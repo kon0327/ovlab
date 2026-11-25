@@ -1,0 +1,21 @@
+{
+  "schema_version": "ovlab.extension/v1",
+  "id": "example-metric",
+  "category": "module",
+  "version": "1.0.0",
+  "description": "Independent CPU metric authoring example.",
+  "sources": {},
+  "providers": {
+    "trace-length": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "example_metric.plugin:plugin",
+      "runtime_status": "experimental",
+      "sources": []
+    }
+  },
+  "configs": {
+    "root": "configs",
+    "templates": {"metric": ["default.yaml"]}
+  }
+}

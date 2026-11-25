@@ -1,6 +1,7 @@
 # Metric and report modules: implementation plan
 
-Status: audited plan, **no module runtime implementation yet**. Baseline:
+Status: audited plan; **phase 1 foundation implemented and qualified below**.
+Production metric/report activation remains in phases 2 and 3. Baseline:
 `ce0e4d34ae991b584873d8d0f08d473cda457b9a`, 2026-11-25.
 The preceding plugin migration and its qualification are recorded in
 [EXTENSION_ARCHITECTURE.md](EXTENSION_ARCHITECTURE.md). Rebuilt-image CLI
@@ -57,6 +58,7 @@ unimplemented syntax as a runnable example here.
 | `ovlab_metrics.registry.MetricRegistry.default` | Imports and constructs all 13 standard metrics. | Construct the registry from explicitly selected, locked providers. |
 | `schema.py`, resolver `_metrics`, `ovlab_metrics.config` | Metric IDs determine accepted keys and concrete config classes. | Provider-owned config schema, semantic validation and canonical config codec. |
 | `Runner._evaluate` / `_aggregate_task` | Special handling for `task.success_rate` and `task.success`. | Explicit result dependencies and generic scope-aware scheduling. |
+| `artifacts/filesystem.py` episode metadata | Looks up a fixed `task.success` result. | Derive the recorded terminal outcome from the neutral trace contract; keep metric selection independent. |
 | `offline_metrics.py` | Recreates current built-in implementations and config types. | Recreate the recorded metric provider, method version and config from its execution lock. |
 | `derived.py`, `interactive.py`, `unified_reports.py`, `training_derived.py` | Fixed chart builders, default profile, templates and package asset roots. | Report SDK and project-owned renderers, profiles, presentation models and assets. |
 | `exports.py`, `training_exports.py`, application/CLI dispatch | Publication infrastructure and concrete presentation are mixed. | Keep generic publication/integrity in core; route concrete tables, figures and pages through selected report providers. |
@@ -178,7 +180,10 @@ a commit containing a usable pipeline. Do not activate half a production path.
 - Gate: clean installed SDKs, unrelated unavailable remote remains unused,
   unsupported/self-declared API rejected, selected artifact relocation,
   absent artifact fails closed, no host/Git/network fallback, dependency conflict
-  rejection and a public CLI CPU fixture pipeline with composed images.
+  rejection, public CLI registration/check/freeze/build/verify and isolated
+  metric/report SDK execution in the composed CPU images. End-to-end production
+  CLI module selection is activated and qualified in phases 2 and 3; phase 1
+  must not add a temporary second evaluation/report command to claim that gate.
 
 Commit boundary: infrastructure works for independent modules without changing
 the existing production metric/report behavior.
@@ -277,5 +282,53 @@ pinned explicitly rather than relying on `../_shared` paths.
 | Runtime searches caches, installed projects or the network. | Frozen selected closure tests with missing inputs and disabled network. |
 | Updating built-ins makes historical verification depend on current algorithms. | Immutable readers, explicit historical provenance limitations, no implicit latest fallback. |
 
-The plan is ready for phase 1 after review. No module package or runtime switch
-is activated by this document.
+The implementation starts with the foundation qualified below. Production
+activation must pass its own subsequent gates.
+
+## Phase 1 implementation and qualification
+
+The common loader now supports metric/report SDK API 1 independently of project
+manifest and method versions. `module check` validates definitions and owned
+templates without runtime factories; invalid import-time and returned SDK
+metadata remain configuration errors. Wrong provider category/purpose is rejected
+before acquisition. Config inheritance preserves the selected provider/kind and
+semantically normalizes provider-owned settings.
+
+`module freeze`, `module verify` and `module build` persist content-addressed
+selected source/config artifacts and compose role images generically. Frozen
+artifacts retain verified control source bytes alongside installed wheels. Build
+checks module and dependency wheels before installation for distribution,
+namespace and command collisions, rejects incompatible base pins, records exact
+wheel/environment inventories, and installs only checked local wheels. Reused
+base pins retain the base image's bytes. New dependency diagnostics fail; known
+unrelated base diagnostics are recorded rather than hidden.
+
+Real Docker qualification found that both a bare image ID and a locally recorded
+repository digest can cause BuildKit registry resolution. The composer therefore
+creates a private local alias of the captured image ID, verifies it around the
+build, and removes only that owned alias. It never retags the selected user base.
+Build logs go to stderr and `--json` stdout contains one JSON document.
+
+Qualification used independent metric/report projects under
+`examples/module-extensions/`. Both built through public `module build --offline`,
+then ran with `--network none --read-only`, runtime UID 10001, after their original
+project directories and registry were removed. The metric produced a deterministic
+`example.trace_length@1.0.0` result from an existing canonical CPU trace. The report
+rendered 30 recorded results without importing NumPy, model/benchmark code or
+metric implementations. All **58 canonical files** retained identical hashes.
+Both projects also passed public `module check` inside the frozen images.
+
+A missing selected source was then rejected by both artifact verification and
+frozen control loading despite an installed wheel being available. Independent
+local and pinned-Git registration, wheel packaging and SDK runtime fixtures are
+covered by 14 integration tests. The broad regression gate passed 667 tests;
+seven socket tests denied by the sandbox passed on the permitted retry. The final
+affected module/SDK/control gate passed **109 tests**, including 47 artifact/build
+tests and six invalid-metadata cases through the real CLI. Numerical methods and
+production pipeline defaults remain unchanged in this additive phase.
+
+Local evidence is `/tmp/ovlab-module-phase1/`: build JSON/stderr, image identities,
+frozen check output, runtime proof, retained source artifacts and negative-control
+output. The developer entry point is [MODULES.md](MODULES.md). These checks qualify
+the new foundation and isolated SDK execution; they do not claim that existing
+production experiments already select module metrics/reports.

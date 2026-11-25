@@ -148,7 +148,7 @@ def _parser() -> argparse.ArgumentParser:
                                  help="sync and build from the development external/ workspace")
         _output_options(command)
 
-    module = commands.add_parser("module", help="register, inspect and check functionality modules")
+    module = commands.add_parser("module", help="register, check, freeze and build functionality modules")
     module_commands = module.add_subparsers(dest="module_command", required=True)
     for operation in ("list", "inspect", "check", "register"):
         command = module_commands.add_parser(operation)
@@ -160,6 +160,24 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("module")
         command.add_argument("--registry")
         _output_options(command)
+    module_freeze = module_commands.add_parser("freeze", help="persist selected module code/configs for offline execution")
+    module_freeze.add_argument("--provider", action="append", default=[], help="qualified module provider; repeat to select several")
+    module_freeze.add_argument("--config", action="append", default=[], help="module:// or local config; repeat to select several")
+    module_freeze.add_argument("--purpose", choices=("evaluation", "recompute", "report"), required=True)
+    module_freeze.add_argument("--store", required=True, help="durable content-addressed artifact directory")
+    module_freeze.add_argument("--registry")
+    module_freeze.add_argument("--acquire", action="store_true", help="explicitly acquire selected pinned project sources")
+    _output_options(module_freeze)
+    module_verify = module_commands.add_parser("verify", help="verify an immutable module artifact and its complete inventory")
+    module_verify.add_argument("artifact")
+    _output_options(module_verify)
+    module_build = module_commands.add_parser("build", help="compose a selected module artifact over an execution-role image")
+    module_build.add_argument("artifact")
+    module_build.add_argument("--base-image", required=True, help="existing local role image; resolved to its immutable ID")
+    module_build.add_argument("--image", required=True, help="derived output image tag")
+    module_build.add_argument("--offline", action="store_true")
+    module_build.add_argument("--dry-run", action="store_true")
+    _output_options(module_build)
 
     experiment = commands.add_parser("experiment", help="plan and run hierarchical YAML or JSON experiments")
     experiment_commands = experiment.add_subparsers(dest="experiment_command", required=True)
@@ -1120,6 +1138,15 @@ def _dispatch(args):
         from .strict_yaml import dumps
         return dumps(document), False, "raw"
     if args.command == "module":
+        if args.module_command == "verify":
+            from .module_artifacts import verify_module_artifact
+            artifact = verify_module_artifact(args.artifact)
+            return {"artifact_id": artifact.artifact_id, "path": str(artifact.path),
+                    "purpose": artifact.purpose, "integrity": "verified"}, args.json, None
+        if args.module_command == "build":
+            from .module_build import build_module_image
+            return build_module_image(args.artifact, base_image=args.base_image, image=args.image,
+                                      offline=args.offline, dry_run=args.dry_run), args.json, None
         from .plugin_catalog import list_projects, inspect_project, check_project
         from .plugin_projects import register_extension_project
         from .policy_plugins import registry_scope
@@ -1135,6 +1162,44 @@ def _dispatch(args):
                 result = list_projects(root, category="module")
             elif args.module_command == "inspect":
                 result = inspect_project(root, args.module, category="module")
+            elif args.module_command == "freeze":
+                from .extensions import ExtensionCatalog, ProviderRef
+                from .module_artifacts import freeze_module_artifact
+                from .module_catalog import load_module, load_module_config
+                from .policy_plugins import registry_path
+                catalog = ExtensionCatalog(root, registry_path=registry_path(root))
+                providers = list(args.provider)
+                configs = {}
+                selected_kind = "report" if args.purpose == "report" else "metric"
+                for reference in providers:
+                    ref = ProviderRef.parse(reference)
+                    if ref.category != "module" or ref.kind != selected_kind:
+                        raise CliUsageError(f"{args.purpose} artifacts require explicit module:{selected_kind} providers")
+                # Acquisition is explicit and applies only to selected providers
+                # or configuration owners; discovery never pulls unrelated code.
+                if args.acquire:
+                    for reference in providers:
+                        catalog.resolve_provider(reference, acquire=True)
+                    for reference in args.config:
+                        if reference.startswith("module://"):
+                            catalog.config_path(reference, acquire=True)
+                for reference in args.config:
+                    document = load_module_config(catalog, reference, expected_kind=selected_kind,
+                                                  acquire=args.acquire)
+                    provider = document["provider"]
+                    if provider in configs:
+                        raise CliUsageError(f"multiple configurations select module provider {provider}")
+                    configs[provider] = document
+                    providers.append(provider)
+                if not providers:
+                    raise CliUsageError("module freeze requires --provider or --config")
+                for reference in dict.fromkeys(providers):
+                    load_module(catalog, reference, acquire=args.acquire)
+                artifact = freeze_module_artifact(catalog, providers, args.store,
+                                                 purpose=args.purpose, configs=configs, acquire=args.acquire)
+                result = {"artifact_id": artifact.artifact_id, "path": str(artifact.path),
+                          "purpose": artifact.purpose, "sha256": artifact.sha256,
+                          "providers": sorted(set(providers)), "integrity": "verified"}
             else:
                 result = check_project(root, args.module, category="module")
         return result, args.json, None

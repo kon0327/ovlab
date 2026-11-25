@@ -1,0 +1,7 @@
+schema_version: "0.1.0"
+kind: report
+provider: module:report:example-report/summary
+profile: summary
+settings:
+  title: Recorded metric summary
+  indent: 2

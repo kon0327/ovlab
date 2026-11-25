@@ -208,7 +208,7 @@ class UnsupportedProviderKind(ConfigCompatibilityError):
 def validate_provider_api(provider, *, expected_kind=None, api_version="1"):
     """Check a selected runtime header without importing an SDK or implementation."""
     ref = provider.ref
-    if ref.category != "plugin" or ref.kind not in PLUGIN_KINDS:
+    if ref.category not in _CATEGORIES or ref.kind not in _CATEGORIES[ref.category]:
         raise UnsupportedProviderKind(f"runtime loading is not supported for {ref.category}/{ref.kind}")
     if expected_kind is not None and ref.kind != expected_kind:
         raise ConfigCompatibilityError(f"provider {ref} has kind {ref.kind!r}, expected {expected_kind!r}")

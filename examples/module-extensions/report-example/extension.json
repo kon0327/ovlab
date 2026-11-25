@@ -1,0 +1,21 @@
+{
+  "schema_version": "ovlab.extension/v1",
+  "id": "example-report",
+  "category": "module",
+  "version": "1.0.0",
+  "description": "Independent read-only JSON report authoring example.",
+  "sources": {},
+  "providers": {
+    "summary": {
+      "kind": "report",
+      "api_version": "1",
+      "entrypoint": "example_report.plugin:plugin",
+      "runtime_status": "experimental",
+      "sources": []
+    }
+  },
+  "configs": {
+    "root": "configs",
+    "templates": {"report": ["default.yaml"]}
+  }
+}
