@@ -1,0 +1,281 @@
+# Metric and report modules: implementation plan
+
+Status: audited plan, **no module runtime implementation yet**. Baseline:
+`ce0e4d34ae991b584873d8d0f08d473cda457b9a`, 2026-11-25.
+The preceding plugin migration and its qualification are recorded in
+[EXTENSION_ARCHITECTURE.md](EXTENSION_ARCHITECTURE.md). Rebuilt-image CLI
+qualification is recorded in [CLI_SMOKE_20261125.md](CLI_SMOKE_20261125.md).
+
+## Architecture decisions
+
+Keep metric and report modules separate. Metrics define scientific methods,
+requirements and results. Reports consume those recorded results and canonical
+traces through versioned interfaces. A report declares the result contracts it
+can display; it does not select, install or recompute metrics implicitly.
+
+The explicit experiment pipeline remains:
+
+```text
+model plugin -> benchmark plugin -> metric module(s) -> report module
+```
+
+This is a dependency and ownership graph, not a requirement for four containers.
+Initially metrics continue to execute in the evaluation worker before the
+canonical run is sealed. Reports execute separately with read-only canonical
+inputs. Training telemetry stays owned by the trainer; the report interface
+must support both training and evaluation from its first production activation.
+
+Use the existing common catalog, registration, source acquisition, selected
+locks and configuration discovery. Do not introduce a second module registry.
+Ship two independent projects in the OVLAB repository:
+
+```text
+modules/metrics-standard/   # ovlab_metrics_standard Python distribution
+modules/reports-standard/   # ovlab_reports_standard Python distribution
+```
+
+Both use `extension.json`, category `module`, project-owned `configs/`, package
+metadata, dependency locks, documentation and assets. Register them beside the
+plugins in the common registry. Additional projects support local directories
+and full pinned Git commits through the same acquisition path. `external/` is
+development/cache storage, not a runtime dependency. Moving existing plugins to
+separate GitHub repositories is subsequent work.
+
+Provider references retain all identity fields, for example
+`module:metric:metrics-standard/task-success` and
+`module:report:reports-standard/standard`. Configuration references use
+`module://metrics-standard/...` and `module://reports-standard/...`.
+The exact YAML keys are finalized with the phase 1 schema, rather than presenting
+unimplemented syntax as a runnable example here.
+
+## Audit of the current implementation
+
+| Surface | Present coupling | Required change |
+| --- | --- | --- |
+| `extensions.py` | Catalog accepts metric/report metadata, but `validate_provider_api` rejects runtime module providers. | Dispatch by category/kind to a supported SDK contract; validate manifest and implementation against the SDK version. |
+| `extension_compat.py` | Projects are projected into the legacy plugin build structure; modules are skipped. | Resolve module closures through the common catalog; keep any temporary compatibility facade out of the new authority. |
+| `ovlab_metrics.registry.MetricRegistry.default` | Imports and constructs all 13 standard metrics. | Construct the registry from explicitly selected, locked providers. |
+| `schema.py`, resolver `_metrics`, `ovlab_metrics.config` | Metric IDs determine accepted keys and concrete config classes. | Provider-owned config schema, semantic validation and canonical config codec. |
+| `Runner._evaluate` / `_aggregate_task` | Special handling for `task.success_rate` and `task.success`. | Explicit result dependencies and generic scope-aware scheduling. |
+| `offline_metrics.py` | Recreates current built-in implementations and config types. | Recreate the recorded metric provider, method version and config from its execution lock. |
+| `derived.py`, `interactive.py`, `unified_reports.py`, `training_derived.py` | Fixed chart builders, default profile, templates and package asset roots. | Report SDK and project-owned renderers, profiles, presentation models and assets. |
+| `exports.py`, `training_exports.py`, application/CLI dispatch | Publication infrastructure and concrete presentation are mixed. | Keep generic publication/integrity in core; route concrete tables, figures and pages through selected report providers. |
+
+The current metric interfaces, requirements, result statuses, aggregation and
+canonical formats are useful contracts. They do not yet constitute an external
+module SDK: control imports currently pull NumPy/core runtime types, and metric
+registration/config reconstruction still knows concrete implementations.
+
+## Contracts and ownership
+
+Add `ovlab-metric-sdk` and `ovlab-report-sdk` as neutral packages under
+`code/packages/`. Each exposes a standard-library-only control module and a
+separate runtime interface. Evolve/re-export existing neutral metric DTOs where
+possible without duplicating their authority. After migration, `ovlab-metrics`
+contains only generic evaluation/aggregation services; standard algorithms and
+their config classes live in `ovlab_metrics_standard`.
+
+The metric control contract describes semantic metric ID, method version,
+scope, unit, optimization direction, required trace fields/signals and their
+dtype/shape/access, config schema and dependencies on scoped metric results.
+Runtime implements config decoding, episode computation and task/run aggregation
+through neutral DTOs. The module owns normalization of its scientific config;
+core owns deterministic serialization and hashing of that normalized value.
+Control validation must not import Torch, native benchmarks or plotting stacks.
+
+Separate these versions explicitly: extension manifest schema, provider API,
+Python distribution, scientific method and canonical result schema. A package
+release alone does not change a scientific method version. Reject conflicting
+providers for the same semantic metric ID within one run, even if import order
+would otherwise choose one. Dependencies resolve only within the experiment's
+selected provider set, with an explicit locked closure. Reject unknown targets,
+scope errors, cycles and conflicting config before GPU/native initialization.
+
+The report control contract declares supported canonical schemas, run categories,
+metric result IDs/method versions/units, profiles and asset inventory. Runtime
+receives typed read-only canonical views and recorded metric results. It writes
+relative output files to a core-owned staging directory and returns a bounded
+inventory. It never imports a model/benchmark implementation or a concrete
+metric implementation. Optional missing results remain visible with their
+reason; required incompatibilities produce an actionable report error.
+
+Core keeps canonical writers/readers, sealing, trace/video persistence, lifecycle,
+resource limits, checksums, safe paths, locks, atomic publication and portable
+export packaging. Modules own algorithms or presentation, including semantic
+tables, statistical figures, HTML, CSS, JS and templates. Existing statistics
+must move with their method definitions and retain comparison eligibility rules.
+Rendering must not recalculate scientific results under a new method silently.
+
+## Explicit configuration, identity and execution
+
+Experiments select metric providers/configs and a report provider/profile
+explicitly. A module includes modular defaults and one small authoring example
+per supported category. User `extends`/overrides remain in ignored local config
+directories and are resolved, validated and frozen before build/run. Reports
+can be changed for an existing run without changing its scientific identity.
+
+Use one catalog engine with three purpose-specific closures:
+
+1. **Evaluation closure:** model, benchmark and selected metric providers,
+   dependencies, normalized config and source identities. It participates in
+   the scientific execution hash and canonical provenance.
+2. **Recompute closure:** the exact recorded metric implementations, config,
+   method versions and dependencies. It needs canonical traces, not model or
+   native benchmark packages.
+3. **Report closure:** selected report provider/profile, assets and renderer
+   environment. It contributes to derived-output identity, not the scientific
+   hash or policy/training image identity.
+
+Persist portable locks and a durable content-addressed execution artifact for
+metric/report code and dependency inventory. A commit string pointing to a
+deleted temporary bundle is insufficient for offline replay. Store small code
+artifacts once and reference them from runs; do not copy model weights into
+them. Record the qualified worker image digest as well. Missing exact artifacts
+fail explicitly; acquisition/build is a separate host operation. Frozen workers
+do not run Git, pip, fetch or search unrelated installed projects/caches.
+
+Add generic image composition to the build layer in phase 1: selected module
+projects build wheels from locked sources, and a generated derived image installs
+the selected wheel/dependency closure over the declared execution-role base.
+Use this for the evaluation worker, a neutral recompute worker and reporting
+worker. Module dependency locks must agree with the base environment; reject
+conflicts during build rather than silently replacing benchmark dependencies.
+No per-metric edit to the LIBERO Dockerfile, no copying every module directory,
+and no report dependencies in policy/training images. Record the base digest,
+selected closure and dependency lock in the derived image identity. Installation
+and artifact acquisition happen at build time; runtime is network-independent.
+
+A report build identity includes canonical input checksums, selected provider
+source/lock, profile/config, all templates/scripts/styles/fonts, renderer API,
+publisher contract and relevant runtime image/dependency identities. An asset
+change invalidates the derived cache. Moving an unchanged local project does
+not. Use the same bounded-path and selected-source rules as plugin bundles.
+
+`reporting.enabled=false` continues to suppress HTML while preserving the
+isolated export. Define the standard report provider's export-only capability
+explicitly so disabling HTML does not accidentally omit required export assets.
+Report failure leaves a completed canonical evaluation intact and produces a
+failed postprocessing result/nonzero command status. Metric failure preserves
+the existing required/optional metric and episode error policy.
+
+## Implementation phases and commit gates
+
+Each phase ends with a second review, fixes, relevant smoke, scoped cleanup and
+a commit containing a usable pipeline. Do not activate half a production path.
+
+### 1. SDKs, module loading and execution artifacts
+
+- Add the two SDKs, category/kind-aware common loader, explicit module checks,
+  provider config contracts, lock purposes and durable execution artifacts.
+- Add generic selected-module image composition for evaluation, recompute and
+  reporting roles. Keep the existing standard pipeline active in this phase.
+- Retain verified control sources and frozen locations alongside installed
+  wheels. The current loader verifies a selected physical entrypoint; wheel
+  installation alone must not permit arbitrary installed-package fallback.
+- Add independent CPU metric/report fixture projects with local and pinned-Git
+  registration. Extend CLI discovery/inspect/check through the common extension
+  backend, retaining distinct declarative/control/runtime check levels.
+- Gate: clean installed SDKs, unrelated unavailable remote remains unused,
+  unsupported/self-declared API rejected, selected artifact relocation,
+  absent artifact fails closed, no host/Git/network fallback, dependency conflict
+  rejection and a public CLI CPU fixture pipeline with composed images.
+
+Commit boundary: infrastructure works for independent modules without changing
+the existing production metric/report behavior.
+
+### 2. Activate standard metric modules atomically
+
+- Move all 13 standard implementations/configs into `metrics-standard`; select
+  them explicitly in the remaining examples and defaults.
+- Replace hardcoded schema/resolver/config reconstruction and default-registry
+  imports. Replace success-rate branches with the generic dependency scheduler.
+- Wire static dtype/shape/access checks, evaluation and offline recomputation
+  to the same selected metric contracts and execution lock.
+- Recompute dependencies and all recorded episode/task/run scopes. The current
+  `offline_metrics.py` compares episode results only; its success flag is not
+  evidence that task success-rate aggregation was replayed.
+- Persist metric provider/method/config/source provenance before canonical seal.
+  Preserve existing numerical methods, units, sample counts, denominators,
+  status/reason handling, ordering and error policy.
+- Gate: fixed-trace numerical oracles for all 13 metrics, dependency/cycle and
+  duplicate tests, optional/required signal failures, offline replay with module
+  source removed and network disabled, CLI CPU pipeline and real QuIC
+  train -> checkpoint -> LIBERO eval -> report/export. Recompute must agree and
+  all canonical hashes must remain unchanged.
+
+Commit boundary: every new evaluation uses selected metric modules; current
+reporting still consumes unchanged recorded results.
+
+### 3. Activate independent report modules
+
+- Move standard presentation code/assets/profiles into `reports-standard` and
+  route application/report/export entrypoints through the report SDK.
+- Cover evaluation, training, workflow overview, standalone and grouped reports,
+  isolated/grouped exports and export-only mode in this phase. Preserve run
+  comparability rules and clearly identify incompatible/missing metric methods.
+- Retain generic publication and integrity machinery in core. Remove concrete
+  default chart/template/profile dispatch from it.
+- Split eager package initializers/readers so importing `ovlab_runner` or the
+  neutral metric result API does not import standard metric implementations or
+  concrete report engines. Keep SDK package initializers dependency-light too.
+- Gate: report worker imports neither model/benchmark providers nor concrete
+  metric implementations; render with those packages absent. Verify training
+  and evaluation reports, grouped export integrity, browser/assets, escaped
+  content, read-only canonical hashes, cache invalidation on asset/config change,
+  report failure recovery and `reporting.enabled=false` isolated export.
+- Repeat the CLI CPU and real QuIC workflow with the new reporting image; verify
+  historical baseline reports/runs remain readable and verifiable.
+
+Commit boundary: default metric/report packages are independently replaceable.
+
+### 4. External author qualification and final cleanup
+
+- Write developer guides for SDKs, manifest/config/lock layout, requirements,
+  dependency declarations, builds, compatibility, recomputation and publication.
+  Supply one runnable example per category plus modular defaults.
+- Qualify a second external metric project and a separate report project through
+  local and pinned-Git registration using only documented interfaces. Exercise
+  a local config override selected explicitly by an experiment.
+- Remove migration-only dispatch, ID branches and stale imports; update public
+  CLI help, editor/config catalog and architecture documentation together.
+- Gate: clean installation without repository-wide plugin/module `PYTHONPATH`,
+  isolated source build with `external/` absent, frozen no-network execution,
+  full affected regressions, CPU CLI, GPU matrix (Vanilla, merged LoRA 4bit,
+  OFT, QuIC; QuIC also trains), final artifact integrity and scoped cleanup.
+
+Commit boundary: a developer can add both module kinds without editing core or
+LIBERO/model recipes. The documented commands reproduce that claim.
+
+## Historical artifacts and scope limits
+
+New configuration may break the development schema; retaining old authoring
+aliases is not a design constraint. Existing canonical artifacts remain immutable
+and verifiable. Historical results without a module lock must be identified as
+such; do not fabricate provenance or substitute the newest installed metric.
+A bounded legacy reader/recompute path may support known recorded built-in
+method versions; unsupported exact replay must explain what is missing.
+
+This work does not extract model/benchmark repositories, create a shared online
+config marketplace, move checkpoints into Git/images, introduce new numerical
+methods, or turn trainer telemetry into a new training-metric pipeline. Before
+separate model repository publication, sibling support code must be packaged or
+pinned explicitly rather than relying on `../_shared` paths.
+
+## Plan audit and acceptance criteria
+
+| Risk identified during review | Required guard |
+| --- | --- |
+| Registering metadata is mistaken for a usable runtime module. | Distinct check levels and actual independently packaged CLI fixtures in phase 1. |
+| A second registry or legacy projection becomes authoritative. | One common catalog and selected lock engine; category-specific SDK adapters only. |
+| Dependencies remain hidden in ID-specific core branches. | Explicit scoped dependency DAG and a custom metric proving no core edit is needed. |
+| A dependency added for reports rebuilds model images or changes science hashes. | Separate closures/role composition and identity regression tests. |
+| Offline replay records a commit but loses executable bytes. | Durable execution artifacts, exact environment identity, source-absent replay test. |
+| Plugins must manually install every new module. | Generic build composition before production module activation. |
+| Training/grouped/export-only behavior disappears during the report move. | Enumerated production coverage in phase 3, not deferred polish. |
+| A report silently changes a scientific statistic or rewrites canonical data. | Recorded-result contracts, numerical oracles, read-only mounts and before/after hashes. |
+| Missing metric data becomes zero, or different methods become comparable. | Preserve explicit statuses/reasons and version/unit/config-aware comparison. |
+| Runtime searches caches, installed projects or the network. | Frozen selected closure tests with missing inputs and disabled network. |
+| Updating built-ins makes historical verification depend on current algorithms. | Immutable readers, explicit historical provenance limitations, no implicit latest fallback. |
+
+The plan is ready for phase 1 after review. No module package or runtime switch
+is activated by this document.
