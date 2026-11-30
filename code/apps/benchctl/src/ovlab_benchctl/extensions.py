@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from threading import RLock
 from urllib.parse import urlsplit
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
@@ -27,6 +28,107 @@ MODULE_KINDS = frozenset({"metric", "report"})
 _CATEGORIES = {"plugin": PLUGIN_KINDS, "module": MODULE_KINDS}
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _ENTRYPOINT = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$")
+_MODULE_IMPORT_LOCK = RLock()
+_MODULE_NAMESPACE_STATE = {}
+_SDK_NAMESPACES = frozenset({"ovlab_core", "ovlab_benchmarks", "ovlab_policy_sdk", "ovlab_metric_sdk",
+                           "ovlab_report_sdk", "ovlab_metrics", "ovlab_runner", "ovlab_benchctl"})
+
+
+def _namespace_identity(path):
+    if path.is_dir():
+        from .plugin_sources import tree_identity
+        return {"kind": "package", **tree_identity(path)}
+    return {"kind": "module", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def _namespace_path(module):
+    file = getattr(module, "__file__", None)
+    if file:
+        path = Path(file).resolve()
+        return path.parent if path.name.startswith("__init__.") else path
+    paths = tuple(getattr(module, "__path__", ()))
+    if len(paths) == 1:
+        return Path(paths[0]).resolve()
+    return None
+
+
+def _selected_namespaces(module, candidates):
+    """Only source-owned Python namespaces are eligible for a cache handoff."""
+    provider_namespace = module.split(".", 1)[0]
+    protected = _SDK_NAMESPACES | sys.stdlib_module_names
+    if provider_namespace in protected:
+        raise ConfigCompatibilityError("module providers cannot replace an OVLAB SDK or standard-library namespace")
+    selected = {}
+    for candidate in candidates:
+        for path in sorted(candidate.iterdir()):
+            if path.is_file() and path.suffix == ".py" and path.stem.isidentifier() and path.stem != "__init__":
+                selected.setdefault(path.stem, path.resolve())
+            elif path.is_dir() and path.name.isidentifier() and (
+                    (path / "__init__.py").is_file() or path.name == provider_namespace):
+                selected.setdefault(path.name, path.resolve())
+    return selected
+
+
+def _prepare_module_import(module, candidates):
+    """Rebind identical cached module code to its selected physical resources.
+
+    A package's code bytes alone do not identify its resource root. A verified
+    host/config bundle -> artifact handoff must reload provider and explicit
+    control-source namespaces together, preserving SDK class identity.
+    """
+    selected = _selected_namespaces(module, candidates)
+    identities = {name: _namespace_identity(path) for name, path in selected.items()}
+    protected = _SDK_NAMESPACES | sys.stdlib_module_names
+    handoff, old_roots = False, set()
+    for name, target in selected.items():
+        cached = sys.modules.get(name)
+        if cached is None:
+            continue
+        previous = _MODULE_NAMESPACE_STATE.get(name)
+        if previous is not None and previous["module"] is not cached:
+            previous = None
+        loaded_path = _namespace_path(cached)
+        if name in protected:
+            if loaded_path != target:
+                raise ConfigCompatibilityError(f"selected control code collides with protected namespace {name}")
+            continue
+        known_identity = previous["identity"] if previous is not None else (
+            _namespace_identity(loaded_path) if loaded_path is not None and loaded_path.exists() else None)
+        if known_identity != identities[name]:
+            raise ConfigCompatibilityError(f"module namespace {name} differs from its selected code; restart with the selected catalog")
+        if loaded_path != target or previous is None:
+            handoff = True
+            if previous is not None:
+                old_roots.update(previous["candidates"])
+            elif loaded_path is not None:
+                old_roots.add(str(loaded_path.parent))
+    if handoff:
+        # Refresh globals in the provider as well when a control dependency is
+        # relocated; retaining the provider would retain its old imported object.
+        own = set(selected) - protected
+        for name in tuple(sys.modules):
+            if name.split(".", 1)[0] in own:
+                del sys.modules[name]
+        current = {str(path) for path in candidates}
+        for path in old_roots - current:
+            while path in sys.path:
+                sys.path.remove(path)
+        importlib.invalidate_caches()
+    return selected, identities
+
+
+def _remember_module_import(selected, identities, candidates):
+    protected = _SDK_NAMESPACES | sys.stdlib_module_names
+    for name, target in selected.items():
+        cached = sys.modules.get(name)
+        if cached is None or name in protected:
+            continue
+        if _namespace_path(cached) != target:
+            raise ConfigCompatibilityError(f"module namespace {name} was not imported from its selected physical source")
+        if _namespace_identity(target) != identities[name]:
+            raise ConfigCompatibilityError(f"module namespace {name} changed while loading its control code")
+        _MODULE_NAMESPACE_STATE[name] = {"module": cached, "identity": identities[name],
+                                         "candidates": tuple(map(str, candidates))}
 
 
 def _canonical(value):
@@ -661,8 +763,25 @@ class ExtensionCatalog:
                 locations["sources"][source_id] = str(path)
         return ResolvedSnapshot(lock, locations)
 
-    def load_provider(self, reference, *, expected_kind=None, api_version="1", contract=None, acquire=False):
+    def load_provider(self, reference, *, expected_kind=None, api_version="1", contract=None, acquire=False,
+                      strict_source=None):
         """Load selected control code; the kind adapter supplies its SDK contract."""
+        if strict_source is None:
+            strict_source = ProviderRef.parse(reference).category == "module"
+        if strict_source:
+            with _MODULE_IMPORT_LOCK:
+                previous_paths = list(sys.path)
+                try:
+                    return self._load_provider(reference, expected_kind=expected_kind, api_version=api_version,
+                        contract=contract, acquire=acquire, strict_source=True)
+                except BaseException:
+                    sys.path[:] = previous_paths
+                    raise
+        return self._load_provider(reference, expected_kind=expected_kind, api_version=api_version,
+                                   contract=contract, acquire=acquire)
+
+    def _load_provider(self, reference, *, expected_kind=None, api_version="1", contract=None, acquire=False,
+                       strict_source=False):
         provider = self.resolve_provider(reference, expected_kind=expected_kind, acquire=acquire)
         validate_provider_api(provider, expected_kind=expected_kind, api_version=api_version)
         roots = [provider.project_root]
@@ -670,6 +789,9 @@ class ExtensionCatalog:
         candidates = [candidate for root in roots for candidate in (root, root / "src") if candidate.is_dir()]
         # The adapter's own package takes priority over its explicit dependencies.
         for candidate in reversed(candidates):
+            if strict_source:
+                while str(candidate) in sys.path:
+                    sys.path.remove(str(candidate))
             if str(candidate) not in sys.path:
                 sys.path.insert(0, str(candidate))
         module, attribute = provider.descriptor["entrypoint"].split(":")
@@ -679,10 +801,14 @@ class ExtensionCatalog:
             expected.update(path.resolve() for path in (target.with_suffix(".py"), target / "__init__.py") if path.is_file())
         if not expected:
             raise ConfigReferenceError(f"provider {provider.ref} entrypoint is missing from its selected sources")
+        if strict_source:
+            selected, identities = _prepare_module_import(module, candidates)
         try:
             loaded = importlib.import_module(module)
             loaded_file = Path(getattr(loaded, "__file__", "")).resolve()
             if loaded_file not in expected:
+                if strict_source:
+                    raise ConfigCompatibilityError(f"provider {provider.ref} was not imported from its selected physical source")
                 from .plugin_sources import tree_identity
                 namespace = module.split('.')[0]
                 loaded_package = next((parent for parent in loaded_file.parents if parent.name == namespace), None)
@@ -700,4 +826,6 @@ class ExtensionCatalog:
             raise ConfigCompatibilityError(f"provider {provider.ref} implementation has incompatible API version")
         if contract is not None and not isinstance(implementation, contract):
             raise ConfigCompatibilityError(f"provider {provider.ref} does not implement the selected SDK contract")
+        if strict_source:
+            _remember_module_import(selected, identities, candidates)
         return implementation

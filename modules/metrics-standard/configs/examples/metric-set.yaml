@@ -1,0 +1,7 @@
+extends: ../metric-set/default.yaml
+id: selected-motion-metrics
+metrics:
+  collision-rate:
+    enabled: false
+  action-variance:
+    config: module://metrics-standard/examples/metric.yaml

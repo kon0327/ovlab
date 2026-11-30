@@ -6,16 +6,12 @@ import numpy as np
 import pytest
 
 from helpers.metric_traces import metric_action_spec, synthetic_trace
+from helpers.metric_modules import standard_metric
 from ovlab_core.contracts import (
     ActionPrediction, ActionRepresentation, ActionSpec, EpisodeTerminalStatus,
     GripperConvention, PredictionId, PredictionValidity, RotationRepresentation,
 )
 from ovlab_metrics import MetricEvaluator, MetricRegistry, MetricStatus
-from ovlab_metrics.action.metrics import ActionVarianceMetric, Smoothness1Metric, Smoothness2Metric
-from ovlab_metrics.failure.metrics import GripperFlickerRateMetric, InvalidPredictionRateMetric
-from ovlab_metrics.system.episode import ControlFrequencyMetric, EpisodeLengthMetric
-from ovlab_metrics.system.inference_latency import InferenceLatencyMetric
-from ovlab_metrics.task.success import TaskSuccessMetric
 
 
 def _evaluate(trace, *plugins):
@@ -50,8 +46,8 @@ def test_short_trace_availability_and_episode_length_are_not_zero_filled(length)
     )
     results = _evaluate(
         trace,
-        EpisodeLengthMetric(), ActionVarianceMetric(), Smoothness1Metric(),
-        Smoothness2Metric(), InferenceLatencyMetric(), ControlFrequencyMetric(),
+        standard_metric("episode-length"), standard_metric("action-variance"), standard_metric("action-smoothness-1"),
+        standard_metric("action-smoothness-2"), standard_metric("inference-latency"), standard_metric("control-frequency"),
     )
     assert results["episode.length"].status is MetricStatus.AVAILABLE
     assert results["episode.length"].value == length
@@ -92,9 +88,9 @@ def test_long_trace_manual_oracle_covers_axes_reductions_gripper_validity_and_la
     )
     results = _evaluate(
         trace,
-        TaskSuccessMetric(), ActionVarianceMetric(), Smoothness1Metric(), Smoothness2Metric(),
-        GripperFlickerRateMetric(), InvalidPredictionRateMetric(), EpisodeLengthMetric(),
-        InferenceLatencyMetric(), ControlFrequencyMetric(),
+        standard_metric("task-success"), standard_metric("action-variance"), standard_metric("action-smoothness-1"), standard_metric("action-smoothness-2"),
+        standard_metric("gripper-flicker-rate"), standard_metric("invalid-prediction-rate"), standard_metric("episode-length"),
+        standard_metric("inference-latency"), standard_metric("control-frequency"),
     )
     assert results["task.success"].value == 1
     assert results["task.success"].diagnostics["terminal_status"] == "success"
@@ -150,9 +146,9 @@ def test_oracle_recomputation_is_semantically_identical_and_does_not_mutate_trac
 
     trace = synthetic_trace(((0, 0), (1, 1), (2, 0)), action_spec=_bounded_gripper_spec())
     plugins = (
-        ActionVarianceMetric(), Smoothness1Metric(), Smoothness2Metric(),
-        InvalidPredictionRateMetric(), EpisodeLengthMetric(), InferenceLatencyMetric(),
-        ControlFrequencyMetric(),
+        standard_metric("action-variance"), standard_metric("action-smoothness-1"), standard_metric("action-smoothness-2"),
+        standard_metric("invalid-prediction-rate"), standard_metric("episode-length"), standard_metric("inference-latency"),
+        standard_metric("control-frequency"),
     )
     before = tuple(action.applied_action.tobytes() for action in trace.executed_actions)
     online = MetricEvaluator(MetricRegistry(plugins)).evaluate(trace)

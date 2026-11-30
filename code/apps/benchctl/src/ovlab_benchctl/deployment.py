@@ -206,7 +206,7 @@ class ComposeDeployment:
     @with_registry
     def service_spec(self, plan, mounts=()):
         deploy = self._plugin(plan).descriptor["deployment"]
-        from .plugin_mounts import validate_runtime_mounts
+        from .plugin_mounts import validate_runtime_environment, validate_runtime_mounts
         mounts = validate_runtime_mounts(mounts)
         benchmark_deploy = self._benchmark(plan).descriptor["deployment"]
         benchmark_service = benchmark_deploy.get("benchmark_service", "benchmark")
@@ -220,6 +220,9 @@ class ComposeDeployment:
         document = json.loads(text)
         policy = document["services"][deploy["policy_service"]]
         benchmark = document["services"][benchmark_service]
+        # Metric execution belongs only to the evaluation role. Policy workers
+        # receive their existing model/benchmark contract without metric deps.
+        benchmark["environment"]["OVLAB_METRIC_EXECUTION"] = "${OVLAB_METRIC_EXECUTION:?metric execution identity required}"
         for mount in mounts:
             # Both workers resolve the selected policy's static contract. Its
             # external adapter metadata must have the same container location.
@@ -233,6 +236,10 @@ class ComposeDeployment:
                 policy["environment"].pop(key, None)
         from .benchmark_plugins import call_benchmark
         runtime = self._benchmark_control(plan)
+        try:
+            validate_runtime_environment(runtime.environment)
+        except ValueError as exc:
+            raise ComposeDeploymentError(str(exc)) from exc
         if set(runtime.environment) & set(benchmark["environment"]):
             raise ComposeDeploymentError("benchmark environment overlaps OVLAB-owned runtime configuration")
         benchmark["environment"].update({key: value.replace("$", "$$") for key, value in runtime.environment.items()})
@@ -652,6 +659,35 @@ class ComposeDeployment:
 
         return image_ids
 
+    def _metric_selection(self, plan):
+        from .extensions import ExtensionCatalog
+        from .module_execution import metric_selection_for_experiment
+        catalog = ExtensionCatalog(self.repository_root, environment=self.environment, offline=plan.offline)
+        return metric_selection_for_experiment(self.repository_root, plan.experiment, catalog=catalog)
+
+    def _prepare_metric_execution(self, plan, image_ids, *, bundle=None):
+        from .extensions import ExtensionCatalog
+        from .module_execution import module_store_root, prepare_metric_execution, verify_metric_selection_bundle
+        benchmark = self._benchmark(plan).descriptor["deployment"]
+        selection = self._metric_selection(plan)
+        if bundle is not None:
+            verify_metric_selection_bundle(bundle, selection)
+        runs = self._bind_source(plan, "OVLAB_RUNS_ROOT")
+        values = dict(self.environment)
+        for key in ("OVLAB_MODULE_STORE", "OVLAB_DATA_ROOT"):
+            value = self._environment_value(plan, key)
+            if value is not None:
+                values[key] = value
+        def runner(command, **kwargs):
+            return self.runner(command, cwd=self.repository_root, env=dict(self.environment), **kwargs)
+        return prepare_metric_execution(
+            self.repository_root, selection,
+            benchmark_image=image_ids.get(benchmark["role"]) or self._environment_value(plan, benchmark["image_env"]) or benchmark["image"],
+            reporting_image=image_ids.get("reporting") or self._environment_value(plan, "OVLAB_REPORTING_IMAGE") or "ovlab-reporting:local",
+            store_root=module_store_root(self.repository_root, environment=values, runs_root=runs),
+            offline=plan.offline, runner=runner,
+            catalog=ExtensionCatalog(self.repository_root, environment=self.environment, offline=plan.offline))
+
     def _managed_checkpoint_root(self, plan: ComposeDeploymentPlan) -> Path:
         explicit = self._environment_value(plan, "OVLAB_MANAGED_CHECKPOINTS_ROOT")
         if explicit:
@@ -728,14 +764,23 @@ class ComposeDeployment:
             quantization=plan.quantization if plan.quantization_source == "cli" else None,
         )
         if dry_run:
+            from .module_execution import metric_execution_plan
+            benchmark = self._benchmark(plan).descriptor["deployment"]
             return {
                 **plan.document(side_effects_performed=False),
                 "config_bundle": bundle.summary(),
                 "plugin_services": self.service_spec(plan, self._runtime_mounts(plan, check_files=False)),
+                "metric_execution": metric_execution_plan(self._metric_selection(plan),
+                    benchmark_image=self._environment_value(plan, benchmark["image_env"]) or benchmark["image"],
+                    reporting_image=self._environment_value(plan, "OVLAB_REPORTING_IMAGE") or "ovlab-reporting:local"),
             }
         self._preflight_bind_sources(plan)
         datasets_root = self._bind_source(plan, "OVLAB_DATASETS_PATH")
         image_ids = self._preflight_images(plan) or {}
+        metric_execution = self._prepare_metric_execution(plan, image_ids, bundle=bundle)
+        if metric_execution is not None:
+            benchmark_role = self._benchmark(plan).descriptor["deployment"]["role"]
+            image_ids[benchmark_role] = metric_execution["evaluation"]["image_id"]
         mounts = self._runtime_mounts(plan)
         from .plugin_mounts import validate_runtime_mounts
         validate_runtime_mounts([{"source": mount.source, "target": mount.target, "required_files": list(mount.required_files)}
@@ -766,6 +811,9 @@ class ComposeDeployment:
                 "OVLAB_CHECKPOINT_SHA256": checkpoint.spec.expected_sha256,
             }
             deploy = self._plugin(plan).descriptor["deployment"]
+            if metric_execution is not None:
+                environment["OVLAB_METRIC_EXECUTION"] = json.dumps(metric_execution, sort_keys=True, separators=(",", ":"))
+                environment["OVLAB_MODULE_ARTIFACT_ROOT"] = "/opt/ovlab/module-artifact"
             environment["OVLAB_POLICY_IMAGE"] = image_ids.get(deploy["role"]) or self._environment_value(plan, deploy["image_env"]) or deploy["image"]
             for variable, _default, role in self._profile_images(plan):
                 if role in image_ids:
@@ -871,6 +919,8 @@ class ComposeDeployment:
         }
         if tracking:
             result["wandb"] = tracking
+        if metric_execution is not None:
+            result["metric_execution"] = metric_execution
         return result
 
     def _preflight_contracts(self, plan, environment, checkpoint, bundle_root):

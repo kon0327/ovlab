@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from helpers.metric_modules import standard_configurations, standard_registry
 from ovlab_benchctl import ConfigResolver
 from ovlab_libero import LiberoBenchmarkAdapter, LiberoRendererBackend
 from ovlab_core.contracts import (
@@ -180,9 +181,11 @@ def test_one_native_open_loop_chunk_rollout_over_isolated_rpc():
         },
     )
     store = FilesystemRunArtifactStore(resolved.artifact_settings.root)
-    registry = MetricRegistry.default()
+    registry = standard_registry()
+    plan = resolved.create_plan(run, (TASK_ID,))
+    plan = replace(plan, metric_configurations=standard_configurations(plan.metric_configurations))
     runner = ExperimentRunner(
-        resolved.create_plan(run, (TASK_ID,)), LiberoBenchmarkAdapter(resolved.benchmark_settings),
+        plan, LiberoBenchmarkAdapter(resolved.benchmark_settings),
         policy, store, metric_registry=registry,
         provenance_provider=StaticProvenanceProvider(ProvenanceSnapshot(
             external_commits={"libero": LIBERO_COMMIT, "openvla-oft": OFT_COMMIT},

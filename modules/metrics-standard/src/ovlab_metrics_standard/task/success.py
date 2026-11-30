@@ -4,17 +4,17 @@ from ovlab_core.contracts import EpisodeTerminalStatus, SignalAccess
 
 from .._helpers import available, episode_result
 from ..config import EmptyMetricConfig, SuccessRateMetricConfig, canonical_config, config_hash
-from ..descriptor import MetricDescriptor, MetricLevel, MetricScope, OptimizationDirection
-from ..errors import MetricAggregationError
-from ..plugin import EpisodeMetricPlugin, TaskMetricPlugin
-from ..requirements import MetricRequirements, SignalRequirement, TraceField, TraceFieldRequirement
-from ..results import MetricResult, MetricStatus
+from ovlab_metrics.descriptor import MetricDescriptor, MetricLevel, MetricScope, OptimizationDirection
+from ovlab_metrics.errors import MetricAggregationError
+from ovlab_metrics.plugin import EpisodeMetricPlugin, TaskMetricPlugin
+from ovlab_metrics.requirements import MetricRequirements, SignalRequirement, TraceField, TraceFieldRequirement
+from ovlab_metrics.results import MetricResult, MetricStatus
 
 
 class TaskSuccessMetric(EpisodeMetricPlugin):
     descriptor = MetricDescriptor(
         "task.success", "Task success", "Authoritative benchmark success", "1.0.0",
-        MetricLevel.TASK, False, "boolean", OptimizationDirection.HIGHER, (MetricScope.EPISODE,),
+        MetricLevel.TASK, False, "boolean", OptimizationDirection.HIGHER, (MetricScope.EPISODE, MetricScope.TASK),
     )
     requirements = MetricRequirements(
         (TraceFieldRequirement(TraceField.TERMINAL_STATUS),),

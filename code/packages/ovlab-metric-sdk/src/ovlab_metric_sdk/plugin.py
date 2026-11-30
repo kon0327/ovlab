@@ -133,6 +133,8 @@ class MetricDefinition:
     signals: tuple[SignalRequirement, ...] = ()
     dependencies: tuple[MetricDependency, ...] = ()
     config_schema: Mapping = field(default_factory=dict)
+    metric_level: str = "system"
+    is_failure_indicator: bool = False
 
     def __post_init__(self):
         _identifier(self.metric_id, "metric_id")
@@ -142,6 +144,10 @@ class MetricDefinition:
             raise MetricModuleValidationError("unit must be a string")
         if not isinstance(self.optimization_direction, str) or self.optimization_direction not in {"none", "higher", "lower"}:
             raise MetricModuleValidationError("unknown optimization_direction")
+        if not isinstance(self.metric_level, str) or self.metric_level not in {"task", "action", "system"}:
+            raise MetricModuleValidationError("unknown metric_level")
+        if type(self.is_failure_indicator) is not bool:
+            raise MetricModuleValidationError("is_failure_indicator must be a boolean")
         object.__setattr__(self, "scopes", _choices(self.scopes, "scopes", _SCOPES))
         for name, expected, identity in (
             ("trace_fields", TraceFieldRequirement, lambda item: item.field),

@@ -35,6 +35,26 @@ def _safe_key(value: object) -> bool:
     )
 
 
+def _mapping_key(value: str, source: str, line: int) -> str:
+    """Decode only plain supported keys or one JSON-quoted string.
+
+    Qualified provider references and JSON Schema property names are data keys,
+    not YAML syntax. JSON decoding supplies bounded escaping without adding
+    anchors, tags, implicit key types or YAML merge behavior.
+    """
+    if value.startswith('"'):
+        try:
+            decoded = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise StrictYamlError(f"{source}:{line}: invalid double-quoted mapping key") from exc
+        if not isinstance(decoded, str):
+            raise StrictYamlError(f"{source}:{line}: quoted mapping keys must be strings")
+        return decoded
+    if not _safe_key(value):
+        raise StrictYamlError(f"{source}:{line}: mapping keys must be supported plain identifiers or JSON-quoted strings")
+    return value
+
+
 def _strip_comment(text: str, source: str, line: int) -> str:
     quote = None
     escaped = False
@@ -165,8 +185,7 @@ class _Parser:
                 except StrictYamlError:
                     result.append(_scalar(item, self.source, line.number)); index += 1
                     continue
-                if not _safe_key(key):
-                    raise StrictYamlError(f"{self.source}:{line.number}: mapping keys must match {_SAFE_KEY.pattern!r}")
+                key = _mapping_key(key, self.source, line.number)
                 index += 1
                 if raw:
                     mapping_item = {key: _scalar(raw, self.source, line.number)}
@@ -190,8 +209,7 @@ class _Parser:
             if line.text.startswith("- "):
                 break
             key, raw = _split_mapping(line.text, self.source, line.number)
-            if not _safe_key(key):
-                raise StrictYamlError(f"{self.source}:{line.number}: mapping keys must match {_SAFE_KEY.pattern!r}")
+            key = _mapping_key(key, self.source, line.number)
             if key in result:
                 raise StrictYamlError(f"{self.source}:{line.number}: duplicate key {key!r}")
             index += 1
@@ -248,8 +266,9 @@ def dumps(value: Any) -> str:
         prefix = " " * indent
         if isinstance(item, Mapping):
             for key, nested in item.items():
-                if not _safe_key(key):
+                if not isinstance(key, str):
                     raise TypeError(f"unsupported YAML key: {key!r}")
+                key = key if _safe_key(key) and not key.startswith(("---", "...")) else json.dumps(key, ensure_ascii=False)
                 if isinstance(nested, Mapping) and not nested:
                     lines.append(f"{prefix}{key}: {{}}")
                 elif isinstance(nested, (list, tuple)) and not nested:

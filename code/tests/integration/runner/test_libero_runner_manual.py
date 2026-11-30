@@ -1,5 +1,7 @@
 """Gate B: opt-in pinned LIBERO plus deterministic dependency-free policy."""
 
+from dataclasses import replace
+
 import os
 from pathlib import Path
 import json
@@ -8,6 +10,7 @@ import hashlib
 import numpy as np
 import pytest
 
+from helpers.metric_modules import standard_configurations, standard_registry
 from ovlab_benchctl import ConfigResolver, load
 from ovlab_libero import LiberoBenchmarkAdapter
 from ovlab_core.contracts import (
@@ -110,10 +113,11 @@ def test_real_libero_runner_produces_recomputable_immutable_trace() -> None:
     )
     run = RunContext(RunId(os.environ.get("OVLAB_RUN_ID", "gate-b-libero-mock")), 1, "Gate B LIBERO mock smoke", 42)
     plan = resolved.create_plan(run, (TaskId("libero/spatial/0"),))
+    plan = replace(plan, metric_configurations=standard_configurations(plan.metric_configurations))
     benchmark = LiberoBenchmarkAdapter(resolved.benchmark_settings)
     policy = NoOpLiberoPolicy(resolved.policy_settings)
     store = FilesystemRunArtifactStore(resolved.artifact_settings.root)
-    registry = MetricRegistry.default()
+    registry = standard_registry()
     runner = ExperimentRunner(
         plan, benchmark, policy, store, metric_registry=registry,
         provenance_provider=StaticProvenanceProvider(ProvenanceSnapshot(

@@ -26,7 +26,7 @@ class ExperimentRunner:
         self.benchmark = benchmark
         self.policy = policy
         self.store = artifact_store
-        self.metric_registry = metric_registry or MetricRegistry.default()
+        self.metric_registry = metric_registry if metric_registry is not None else MetricRegistry()
         self.clock = clock or SystemClock()
         self.provenance_provider = provenance_provider or StaticProvenanceProvider()
         if configuration_snapshot is not None and not isinstance(configuration_snapshot, RunConfigurationSnapshot):
@@ -124,6 +124,7 @@ class ExperimentRunner:
                             stop_task = True
                             break
                 task_results = self._aggregate_task(task, episode_results)
+                metric_errors += sum(result.status is MetricStatus.ERROR for result in task_results)
                 self.store.write_task_metric_results(self.plan.run_context.run_id, task.task_id, task_results)
                 all_task_results[str(task.task_id)] = task_results
                 self._postprocess("task", task.task_id)
@@ -157,32 +158,14 @@ class ExperimentRunner:
         self.state = RunnerState.CLOSED
 
     def _evaluate(self, trace):
-        plugins = []
-        for metric_id in self.plan.enabled_metric_ids:
-            plugin = self.metric_registry.resolve(metric_id)
-            if not isinstance(plugin, TaskMetricPlugin): plugins.append(plugin)
-        if "task.success_rate" in self.plan.enabled_metric_ids and "task.success" not in self.plan.enabled_metric_ids:
-            plugins.append(self.metric_registry.resolve("task.success"))
-        registry = MetricRegistry(plugins)
-        configs = {key: value for key, value in self.plan.metric_configurations.items() if key in {p.descriptor.metric_id for p in plugins}}
-        return MetricEvaluator(registry).evaluate(trace, configs)
+        return MetricEvaluator(self.metric_registry).evaluate(trace, self.plan.metric_configurations,
+                                                             metric_ids=self.plan.enabled_metric_ids)
 
     def _aggregate_task(self, task, episode_results):
-        aggregated = []
-        for metric_id in self.plan.enabled_metric_ids:
-            plugin = self.metric_registry.resolve(metric_id)
-            if isinstance(plugin, TaskMetricPlugin):
-                source_id = "task.success" if metric_id == "task.success_rate" else metric_id
-                source = [result for result in episode_results if result.metric_id == source_id]
-                config = self.plan.metric_configurations.get(metric_id, plugin.default_config)
-                if source: aggregated.append(plugin.aggregate(_task_context(self.plan, task), source, config))
-            else:
-                source = [result for result in episode_results if result.metric_id == metric_id]
-                if source:
-                    try: aggregated.append(aggregate_episode_results(_task_context(self.plan, task), source))
-                    except Exception:
-                        if metric_id in self.plan.required_metric_ids: raise
-        return tuple(aggregated)
+        from ovlab_metrics.execution import aggregate_task_metrics
+        return aggregate_task_metrics(self.metric_registry, self.plan.enabled_metric_ids,
+            _task_context(self.plan, task), episode_results, self.plan.metric_configurations,
+            required_metric_ids=self.plan.required_metric_ids)
 
     def _final_manifest(
         self, status, terminal_counts, episodes, metric_errors,

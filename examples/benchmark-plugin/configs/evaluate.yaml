@@ -10,7 +10,7 @@ deployment:
 components:
   benchmark: plugin://example-benchmark/benchmark.yaml
   policy: plugin://example-policy/policy.yaml
-  metrics: ovlab://metrics/default.yaml
+  metrics: module://metrics-standard/metric-set/default.yaml
   protocol: ovlab://protocols/smoke.yaml
   artifacts: ovlab://artifacts/default.yaml
 resources:

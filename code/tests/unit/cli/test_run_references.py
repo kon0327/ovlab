@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -131,6 +132,7 @@ def test_application_resolves_hash_before_runner_reporting_and_export_calls(
     tmp_path, monkeypatch,
 ):
     import ovlab_runner
+    import ovlab_benchctl.metric_runtime as metric_runtime
 
     data = tmp_path / "data"
     run_id = "benchmark_2026-07-30_15-18-22_1234abcd"
@@ -139,6 +141,10 @@ def test_application_resolves_hash_before_runner_reporting_and_export_calls(
     (repository / "configs").mkdir(parents=True)
     app = OvlabApplication(repository, environment={"OVLAB_DATA_ROOT": str(data)})
     calls = []
+    (run_path / "plan.json").write_text(json.dumps({"metadata": {}}))
+    selection, registry, configurations = object(), object(), {}
+    monkeypatch.setattr(metric_runtime, "recorded_selection", lambda *args, **kwargs: selection)
+    monkeypatch.setattr(metric_runtime, "runtime_registry", lambda *args, **kwargs: (registry, configurations))
 
     monkeypatch.setattr(
         ovlab_runner, "inspect_run",
@@ -150,7 +156,7 @@ def test_application_resolves_hash_before_runner_reporting_and_export_calls(
     )
     monkeypatch.setattr(
         ovlab_runner, "recompute_run_metrics",
-        lambda path: calls.append(("metrics", Path(path))) or {"run_id": run_id},
+        lambda path, **kwargs: calls.append(("metrics", Path(path))) or {"run_id": run_id},
     )
     monkeypatch.setattr(
         ovlab_runner.DerivedReportEngine, "generate",
@@ -183,8 +189,9 @@ def test_application_resolves_hash_before_runner_reporting_and_export_calls(
     app.export_grouped("study", same_model_as="1234abcd")
     app.export_verify("isolated", "1234abcd")
 
-    assert calls[:3] == [
+    assert calls[:4] == [
         ("inspect", run_path.resolve()),
+        ("verify-run", run_path.resolve()),
         ("verify-run", run_path.resolve()),
         ("metrics", run_path.resolve()),
     ]

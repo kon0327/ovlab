@@ -437,6 +437,18 @@ if [[ "${1:-}" == "report" || "${1:-}" == "export" ]]; then
             exit 3
         fi
         reporting_image="${OVLAB_REPORTING_IMAGE:-ovlab-reporting:local}"
+        if [[ "${1:-}" == "report" && "${2:-}" == "recompute" ]]; then
+            # Exact replay follows canonical provenance, never the currently
+            # installed default reporter or a mutable user image override.
+            if reporting_image="$("$python_executable" -m ovlab_benchctl.module_execution \
+                --runs-root "$runs_root" "${@:3}")"; then
+                :
+            else
+                replay_status=$?
+                [[ -z "$reporting_image" ]] || printf '%s\n' "$reporting_image"
+                exit "$replay_status"
+            fi
+        fi
         if ! docker image inspect "$reporting_image" >/dev/null 2>&1; then
             echo "ovlab: reporting image is unavailable: $reporting_image" >&2
             echo "ovlab: build it with: bash deploy/scripts/build-images.sh reporting" >&2

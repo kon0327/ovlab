@@ -1,0 +1,3 @@
+extends: ../metrics/action-variance.yaml
+settings:
+  action_source: requested

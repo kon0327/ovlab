@@ -9,7 +9,6 @@ import pytest
 
 from ovlab_libero import LiberoAdapterSettings, LiberoRendererBackend
 from ovlab_core.contracts import GripperConvention
-from ovlab_metrics import ActionModificationMetricConfig, RepeatedNoOpMetricConfig
 from ovlab_openvla_common import OpenVlaArtifactForm, OpenVlaMethodFamily, action_specs_match
 from ovlab_openvla_vanilla import ModelDType, ModelQuantization, OpenVlaVanillaSettings
 from ovlab_benchctl import (
@@ -74,7 +73,7 @@ def scenario(root, *, model="vanilla", quantization="none", suite="libero_10", r
         "deployment": {"renderer": renderer},
         "experiment": {"id": "local-eval", "name": "Local evaluation", "tags": ["test"]},
         "components": {"policy": "policy/local.yaml", "benchmark": "benchmark/local.yaml",
-            "metrics": "ovlab://metrics/default.yaml", "protocol": "ovlab://protocols/default.yaml",
+            "metrics": "module://metrics-standard/metric-set/default.yaml", "protocol": "ovlab://protocols/default.yaml",
             "artifacts": "ovlab://artifacts/default.yaml"}})
 
 
@@ -100,7 +99,7 @@ def test_local_extension_selects_any_supported_suite(workspace, suite):
 def test_shipped_complete_components_are_schema_valid(workspace):
     components = {"benchmarks/libero.yaml": "benchmark", "benchmarks/mock.yaml": "benchmark",
         "policies/mock.yaml": "policy", "interfaces/actions/mock-delta-gripper-v1.yaml": "action_interface",
-        "interfaces/actions/libero-osc-pose-v1.yaml": "action_interface", "metrics/default.yaml": "metric_set",
+        "interfaces/actions/libero-osc-pose-v1.yaml": "action_interface", "metric-set/default.yaml": "metric_set",
         "protocols/default.yaml": "protocol", "protocols/smoke.yaml": "protocol", "profiles/egl.yaml": "execution_profile",
         "profiles/glfw.yaml": "execution_profile", "artifacts/default.yaml": "artifact_store",
         "registry/default.yaml": "resource_registry", "local/example.yaml": "local_profile"}
@@ -108,7 +107,8 @@ def test_shipped_complete_components_are_schema_valid(workspace):
         relocated = {"benchmarks/libero.yaml": "benchmark/default.yaml",
                      "interfaces/actions/libero-osc-pose-v1.yaml": "interfaces/osc-pose-v1.yaml",
                      "profiles/egl.yaml": "execution/egl.yaml", "profiles/glfw.yaml": "execution/glfw.yaml"}
-        uri = "plugin://libero/" + relocated[reference] if reference in relocated else "ovlab://" + reference
+        uri = ("module://metrics-standard/" + reference if kind == "metric_set" else
+               "plugin://libero/" + relocated[reference] if reference in relocated else "ovlab://" + reference)
         assert resolver(workspace).load_component(uri, kind)["kind"] == kind
     for project in ("openvla", "openvla-oft"):
         assert resolver(workspace).load_component(f"plugin://{project}/policy/default.yaml", "policy")["kind"] == "policy"
@@ -160,10 +160,11 @@ def test_resolver_constructs_owner_settings_and_verified_interfaces(workspace, t
     assert resolved.action_spec.gripper_convention is GripperConvention.CLOSED_POSITIVE
     assert resolved.action_spec.units == ("normalized_command",) * 7
     assert "action_interface" not in resolved.scientific_config["components"]
-    assert resolved.metric_settings.required_metric_ids == ("task.success_rate", "action.smoothness_1", "action.smoothness_2")
-    assert isinstance(resolved.metric_settings.configurations["failure.action_modification_rate"], ActionModificationMetricConfig)
+    assert resolved.metric_settings.required_metric_ids == ("action.smoothness_1", "action.smoothness_2", "task.success_rate")
+    assert resolved.metric_settings.configurations["failure.action_modification_rate"] == {"absolute_tolerance": 1e-6, "relative_tolerance": 1e-5}
     repeated = resolved.metric_settings.configurations["failure.repeated_no_op_rate"]
-    assert isinstance(repeated, RepeatedNoOpMetricConfig) and repeated.minimum_consecutive_run_length == 5
+    assert repeated["minimum_consecutive_run_length"] == 5
+    assert resolved.metric_settings.providers["task.success"] == "module:metric:metrics-standard/task-success"
     assert resolved.protocol_settings.rollouts_per_task == 50
     assert resolved.protocol_settings.trace_recording_policy.image_sampling_stride == 1
     assert resolved.artifact_settings.root.endswith("machine-a/runs")

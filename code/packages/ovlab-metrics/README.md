@@ -1,104 +1,42 @@
-# ovlab-metrics
+# OVLAB generic metric services
 
-`ovlab-metrics` recomputes deterministic results offline from immutable
-`EpisodeTrace` evidence. It does not rerun policies or benchmarks, perform file
-I/O, select storage formats, or import LIBERO, OpenVLA, Torch, Pandas, SciPy, or
-reporting libraries.
+This package owns neutral metric descriptors/results, trace requirements,
+provider-independent episode evaluation, deterministic configuration hashing,
+selected implementation registration and safe aggregation. It contains no
+standard scientific algorithms, default provider list or metric-ID config codec.
 
-## Plug-in architecture and taxonomy
+Applications select module providers through the common OVLAB extension catalog
+and metric SDK. The maintained methods and their modular configuration live in
+[`modules/metrics-standard`](../../../modules/metrics-standard/README.md), which
+registers 13 methods and selects 11 in its explicit default metric set.
+Additional projects use the same interface. Importing `ovlab_metrics` itself is
+lazy and does not load NumPy or any provider package.
+Runtime DTO access imports the corresponding generic numerical contracts.
 
-Episode plug-ins expose an immutable descriptor, inspectable requirements, a
-typed default configuration, and a pure `evaluate(trace, config)` operation.
-Task plug-ins aggregate homogeneous episode results. `MetricRegistry` is
-explicit and deterministic; entry-point discovery is deferred.
+`canonical_config` accepts a provider-owned dataclass or mapping containing finite
+JSON-compatible values (including enums and immutable nested mappings).
+`config_hash` computes its deterministic SHA-256 identity. Runtime implementations
+return the canonical `MetricResult` type and retain explicit available,
+unavailable, insufficient-data, not-applicable and error states.
 
-Metric levels are exactly `TASK`, `ACTION`, and `SYSTEM`. Failure indicators
-remain a cross-cutting `is_failure_indicator` property and are not a fourth
-level.
+There is no implicit metric registry. Construct `MetricRegistry` from selected
+implementations and their declared dependencies. Provider factories own config
+normalization/decoding and must match their lightweight control declarations:
+scientific identity, exact method version, unit, scopes, taxonomy, trace fields,
+minimum samples and signal dtype/shape/access/required status. Factory-decoded
+configs must retain the recorded normalized JSON values.
 
-| Metric ID | Level | Failure indicator | Scope | Required data | Unit |
-|---|---|---:|---|---|---|
-| `task.success` | task | no | episode | authoritative success signal, terminal status | boolean |
-| `task.success_rate` | task | no | task | episode success results | ratio |
-| `action.variance` | action | no | episode/task | executed actions and action spec | action unit² |
-| `action.smoothness_1` | action | no | episode/task | ≥2 executed actions | action unit/control step |
-| `action.smoothness_2` | action | no | episode/task | ≥3 executed actions | action unit/control step² |
-| `failure.invalid_prediction_rate` | system | yes | episode/task | stored prediction validity | ratio |
-| `failure.action_modification_rate` | action | yes | episode/task | requested and applied commands | ratio |
-| `failure.repeated_no_op_rate` | action | yes | episode/task | contiguous executed commands | ratio |
-| `failure.gripper_flicker_rate` | action | yes | episode/task | action spec and gripper commands | ratio |
-| `failure.collision_rate` | action | yes | episode/task | semantic `safety.collision_event` | ratio |
-| `system.inference_latency` | system | no | episode/task | prediction inference duration | ms |
+Episode and task scheduling follows explicit scoped result dependencies with
+exact method versions. Missing selection, incompatible scopes and cycles fail
+validation. Episode providers may also declare generic task summaries; task
+providers consume only their declared results. Run-scope canonical persistence
+is not yet supported. Before persistence, output validation checks the canonical
+result type, identity, scope, context, status, sample count and config hash;
+non-available results require a reason.
 
-## Requirements and unavailable results
-
-Requirements describe trace fields, canonical signals, shapes, dtypes, allowed
-access classes, and minimum sample counts without running a metric. Expected
-missing data becomes `UNAVAILABLE`; insufficient samples become
-`INSUFFICIENT_DATA`; semantic irrelevance becomes `NOT_APPLICABLE`. None of
-these states has a numeric value. Unexpected failures become concise `ERROR`
-results in normal mode and are raised in strict mode.
-
-`SignalValue.access` is retained in new traces so an offline metric can
-explicitly consume evaluation-only or privileged evidence. Older traces with an
-unknown access class remain usable but produce a requirement warning.
-
-## Executed action sequence and formulas
-
-Action metrics default to `APPLIED`, the exact command handed to the benchmark.
-`REQUESTED` is selectable through typed configuration. Only `ExecutedAction`
-entries participate: unselected action-chunk elements never affect a metric.
-Sequences must have one consistent action specification, increasing contiguous
-step indices, finite values, and a constant dimension.
-
-For `T` commands with dimension `D`, population action variance is:
-
-```text
-Var_d = (1/T) Σ_t (a_t,d - mean_d)²
-Var_a = (1/D) Σ_d Var_d
-```
-
-The discrete command-space smoothness metrics are:
-
-```text
-Smooth_1 = (1/(T-1)) Σ_t ||a_t - a_(t-1)||₂
-Smooth_2 = (1/(T-2)) Σ_t ||a_t - 2a_(t-1) + a_(t-2)||₂
-```
-
-They are not physical velocity or acceleration and do not divide by elapsed
-time. Dimensions are not implicitly normalized, so comparisons require the
-same action specification.
-
-## Success and task aggregation
-
-The authoritative `benchmark.task_success` signal determines episode success;
-terminal status is a consistency check. A contradiction produces `ERROR`.
-Success-rate eligibility includes success, failure, time limit, policy error,
-and—by configurable default—policy-attributable abort. Benchmark errors are
-excluded. Because the current terminal contract cannot encode abort attribution,
-the configuration decision is preserved in diagnostics rather than inferred.
-
-Action metrics use macro aggregation: first one value per episode, then mean,
-population standard deviation (`ddof=0`), median, minimum, and maximum. The
-engine rejects mixed run/task IDs, versions, configuration hashes, action
-sources, or action specifications and never silently drops `ERROR` results.
-
-## Failure and system semantics
-
-Repeated no-op thresholds, modification tolerances, and gripper flicker rules
-are typed and hashed. Binary gripper deadbands are centered on their activation
-threshold; signed conventions use positive/negative activation thresholds.
-Collision rate consumes only the explicit semantic boolean
-`safety.collision_event`. LIBERO currently does not provide it, so collision
-rate is correctly unavailable rather than inferred from intended MuJoCo
-contacts.
-
-Inference latency uses only `ActionPrediction.inference_duration_ns`, converts
-to milliseconds, and reports mean, median, linear-interpolated p95, extrema,
-population standard deviation, and count. RPC round-trip and closed-loop step
-latencies are distinct future metrics and are never estimated here.
-
-Configurations have a canonical JSON representation and deterministic SHA-256
-hash embedded in every result. This allows results to be recomputed from raw
-immutable traces and prevents incompatible aggregation. Reference-run
-selection and acceptance envelopes remain explicitly deferred in `reference/`.
+Offline replay recomputes and compares the complete episode and task result sets
+using the run's exact recorded module artifact and recompute image. The
+orchestrator owns source/config/method locks and worker image verification; this
+package never discovers a current provider as a replay fallback. Historical
+unlocked runs remain eligible for canonical integrity verification, while exact
+module replay is unavailable.

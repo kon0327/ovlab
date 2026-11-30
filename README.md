@@ -11,9 +11,12 @@ boundaries and current scope limits.
 The complete system design, runtime boundaries, data flows and extension points
 are documented in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-Metric/report module SDKs, registration and isolated builds are described in
-the [module developer guide](docs/MODULES.md). Their production pipeline
-activation follows the [staged module plan](docs/MODULE_ARCHITECTURE.md).
+Metric modules are selected explicitly in production evaluation and exact
+offline replay. The standard module registers 13 methods; its default metric set
+selects 11. SDKs, configuration, registration and isolated builds are described
+in the [module developer guide](docs/MODULES.md). Report SDKs and isolated builds
+are available; production report-module activation is the next phase in the
+[staged module plan](docs/MODULE_ARCHITECTURE.md).
 
 OVLAB follows a **Define experiment → Plan → Run → Report** workflow: a YAML or JSON
 experiment tree can contain models, tasks and ablations at any depth. Each node
@@ -48,10 +51,11 @@ providers through evaluation, canonical metrics and report/export.
 
 ## Repository layout
 
-- `code/`: generic core packages, policy/benchmark SDKs, metrics, applications, and tests.
+- `code/`: generic core packages, policy/benchmark/metric/report SDKs, metric services, applications, and tests.
 - `plugins/`: independent OpenVLA, OpenVLA-OFT, OpenVLA-QuIC and LIBERO projects, with reusable model integration code under `_shared/`.
-- `config/`: tracked generic OVLAB interface, metric, protocol and artifact defaults, addressed with `ovlab://`; concrete benchmark defaults belong to their project.
-- `configs/`: ignored user extensions of plugin or OVLAB defaults.
+- `modules/`: independent scientific metric implementations and their owned defaults.
+- `config/`: tracked generic OVLAB interface, protocol and artifact defaults, addressed with `ovlab://`; concrete benchmark and metric defaults belong to their projects.
+- `configs/`: ignored user extensions of module, plugin or OVLAB defaults.
 - `experiments/`: ignored user experiment specifications.
 - `examples/experiments/`: the small maintained verification suite.
 - `deploy/`: reserved for Docker, Compose, and deployment scripts.
@@ -160,6 +164,17 @@ quantization or execution settings; use the local file explicitly as the
 experiment component. Plugin checkpoint catalogs are declared in the manifest
 and discovered by `./ovlab checkpoint list --source registry`. The generic
 core registry can remain empty when no model plugin is selected.
+
+Evaluation selects metrics with
+`components.metrics: module://metrics-standard/metric-set/default.yaml`. Metric
+sets map aliases to config references and explicit `enabled`/`required` flags;
+user configs can `extends` module defaults. Runs record normalized settings,
+exact methods, selected source locks and composed worker image identities. The
+host prepares module images; numerical module dependencies execute in evaluation
+and replay workers without entering the policy image. `ovlab report recompute
+RUN_ID` checks all recorded episode and task results in the exact recorded
+recompute image. Historical runs without module execution locks still support
+canonical integrity verification, while exact module replay is unavailable.
 
 Evaluation phases launch the selected policy service and benchmark runner in separate
 Compose containers, propagate results, clean up the private deployment, and

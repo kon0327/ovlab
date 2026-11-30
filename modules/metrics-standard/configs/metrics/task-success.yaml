@@ -1,0 +1,4 @@
+schema_version: "0.1.0"
+kind: metric
+provider: module:metric:metrics-standard/task-success
+settings: {}

@@ -7,7 +7,8 @@ to `MetricDefinition.method_version` and are independent of package releases.
 A registered metric provider exposes a `MetricModule` instance or class:
 
 1. `describe()` returns an immutable `MetricDefinition`, including semantic ID,
-   unit, supported scopes, requirements, dependencies and config schema metadata.
+   unit, supported scopes, metric level, failure-indicator flag, requirements,
+   dependencies and config schema metadata.
 2. `normalize_config(document, path)` validates the provider's owned settings,
    applies defaults and returns finite JSON-compatible values. Core serializes
    and hashes that normalized value. Report profiles do not choose metrics.
@@ -17,8 +18,10 @@ A registered metric provider exposes a `MetricModule` instance or class:
    or the neutral SDK `RunMetricPlugin` aggregation interface; the second field
    is its decoded provider-owned configuration. Before execution, call
    `runtime.validate_definition(module.describe())` to reject a factory whose
-   actual metric ID, method version, unit, scope or direction differs from the
-   control declaration.
+   actual metric ID, method version, unit, scope, taxonomy or direction differs
+   from the control declaration. It also verifies exact trace-field/minimum-sample
+   requirements and signal dtype/shape/access/required status, so a runtime
+   cannot silently impose stronger conditions than its static preflight header.
 
 Install the optional `runtime` dependency group when using the bridge. Control
 hooks must not fetch resources, start a process/native runtime, mutate the

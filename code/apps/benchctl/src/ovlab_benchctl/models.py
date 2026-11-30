@@ -2,8 +2,6 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
-from typing import Mapping
 import os
 import uuid
 
@@ -14,6 +12,7 @@ from ovlab_runner import (
     ExperimentPlan, MetricAvailabilityPolicy, RunConfigurationSnapshot, TraceRecordingPolicy,
 )
 
+from .metric_settings import MetricSetSettings
 from .errors import ResolvedConfigWriteError
 from .strict_yaml import dumps
 
@@ -97,25 +96,6 @@ class MockPolicySettings:
             raise ValueError("proprioception_name must be a non-empty string or None")
         if not isinstance(self.action_spec, ActionSpec):
             raise TypeError("action_spec must be an ActionSpec")
-
-
-@dataclass(frozen=True, slots=True)
-class MetricSetSettings:
-    enabled_metric_ids: tuple[str, ...]
-    required_metric_ids: tuple[str, ...]
-    configurations: Mapping[str, object]
-
-    def __post_init__(self) -> None:
-        enabled, required, configurations = tuple(self.enabled_metric_ids), tuple(self.required_metric_ids), dict(self.configurations)
-        if not enabled or any(not isinstance(item, str) or not item for item in enabled) or len(enabled) != len(set(enabled)):
-            raise ValueError("enabled_metric_ids must contain unique non-empty strings")
-        if any(not isinstance(item, str) or not item for item in required) or len(required) != len(set(required)):
-            raise ValueError("required_metric_ids must contain unique non-empty strings")
-        if not set(required) <= set(enabled): raise ValueError("required metrics must be enabled")
-        if set(configurations) != set(enabled): raise ValueError("every enabled metric must have one typed configuration")
-        object.__setattr__(self, "enabled_metric_ids", enabled)
-        object.__setattr__(self, "required_metric_ids", required)
-        object.__setattr__(self, "configurations", MappingProxyType(configurations))
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +210,9 @@ class ResolvedExperimentConfig:
                 "experiment_name": experiment.get("name", self.experiment_id),
                 "experiment_tags": experiment.get("tags", ()),
                 "policy_configuration": policy.get("settings", {}),
+                "metric_bindings": self.metric_settings.bindings(),
+                "metric_lock": self.metric_settings.selected_lock,
+                "metric_module_hash": self.metric_settings.module_hash,
                 **({"benchmark_identity": {
                     "plugin_id": self.benchmark_context.identity.plugin_id,
                     "benchmark_id": self.benchmark_context.identity.benchmark_id,

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "code/apps/benchctl
 
 EXCLUDED_PREFIXES = (
     ".git/", "configs/", "experiments/", "runs/", "checkpoints/", "datasets/",
-    "docs/", "notebooks/", "code/tests/", "code/policies/", "references/", "examples/", "external/", "plugins/",
+    "docs/", "notebooks/", "code/tests/", "code/policies/", "references/", "examples/", "external/", "plugins/", "modules/",
 )
 
 
@@ -41,7 +41,9 @@ def _included(relative: str) -> bool:
     # must not invalidate images that contain exactly the same runtime source.
     if "/" not in relative and relative.endswith(".md"):
         return False
-    return relative in {"configs/plugins/registry.json", "plugins/registry.json"} or (not relative.startswith(EXCLUDED_PREFIXES) and relative not in {".git", "external"})
+    # Registration is supplied separately as the resolved build secret. A new
+    # unselected module must not change the bytes of an execution-role base.
+    return not relative.startswith(EXCLUDED_PREFIXES) and relative not in {".git", "external"}
 
 
 def _included_status(line: str) -> bool:

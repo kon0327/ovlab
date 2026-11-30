@@ -337,7 +337,7 @@ class OvlabApplication:
     def preflight(self, resolved: ResolvedExperimentConfig):
         """Negotiate declared model/benchmark/tasks/metrics without runtime startup."""
         from ovlab_core.contracts import RunContext, RunId
-        from ovlab_metrics import MetricRegistry
+        from .metric_runtime import declaration_registry
         from ovlab_runner import preflight_components
         from .benchmark_plugins import benchmark_for_document, call_benchmark
         from .policy_plugins import plugin_for_type, call_plugin
@@ -352,7 +352,7 @@ class OvlabApplication:
                              resolved.protocol_settings.base_seed)
         plan = resolved.create_plan(context, selected)
         return preflight_components(plan, resolved.benchmark_context.capabilities,
-                                    capabilities, catalog.tasks, MetricRegistry.default())
+                                    capabilities, catalog.tasks, declaration_registry(resolved.metric_settings))
 
     def resolved_document(self, config: str | Path, *, mode: str):
         value = self.resolve(config, mode=mode)
@@ -619,6 +619,22 @@ class OvlabApplication:
             resolved.protocol_settings.base_seed,
         )
         plan = resolved.create_plan(context, self._selected_tasks(resolved))
+        from .metric_runtime import runtime_registry
+        execution = None
+        if self.environment.get("OVLAB_METRIC_EXECUTION"):
+            try:
+                execution = json.loads(self.environment["OVLAB_METRIC_EXECUTION"])
+            except (ValueError, TypeError) as exc:
+                raise ConfigCompatibilityError("invalid metric execution environment") from exc
+            from .module_execution import validate_metric_execution
+            execution = validate_metric_execution(execution)
+            if execution["module_hash"] != resolved.metric_settings.module_hash:
+                raise ConfigCompatibilityError("metric execution differs from the resolved scientific selection")
+        metric_registry, configurations = runtime_registry(resolved.metric_settings,
+            self.repository_root, environment=self.environment, execution=execution)
+        plan = replace(plan, metric_configurations=configurations, metadata={
+            **dict(plan.metadata), **({"metric_execution": execution} if execution is not None else {}),
+        })
         plan = replace(plan, metadata={
             **dict(plan.metadata),
             **({"qualification": "test-provider"} if isinstance(resolved.policy_settings, MockPolicySettings) else {}),
@@ -671,6 +687,7 @@ class OvlabApplication:
             create_adapter(benchmark_owner, resolved.benchmark_settings),
             policy,
             FilesystemRunArtifactStore(root),
+            metric_registry=metric_registry,
             configuration_snapshot=resolved.configuration_snapshot(),
             postprocessor=postprocessor,
             postprocessor_failure_policy=reporting.failure_policy,
@@ -702,7 +719,16 @@ class OvlabApplication:
 
     def recompute_metrics(self, path):
         from ovlab_runner import recompute_run_metrics
-        return recompute_run_metrics(self._benchmark_run_path(path))
+        from .metric_runtime import recorded_selection, runtime_registry
+        from ovlab_runner import verify_run
+        run_path = self._benchmark_run_path(path)
+        verify_run(run_path)
+        plan = json.loads((run_path / "plan.json").read_text())
+        selection = recorded_selection(plan, self.repository_root, environment=self.environment)
+        registry, configurations = runtime_registry(selection, self.repository_root,
+            environment=self.environment, purpose="recompute",
+            execution=plan["metadata"].get("metric_execution"))
+        return recompute_run_metrics(run_path, registry=registry, configurations=configurations)
 
     def report_generate(self, run, profile="libero-task-default", *, task_id=None, output=None):
         from ovlab_runner import DerivedReportEngine, UnifiedInteractiveReportEngine

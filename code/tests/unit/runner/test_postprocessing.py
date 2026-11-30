@@ -2,6 +2,7 @@
 
 import pytest
 
+from helpers.metric_modules import standard_registry
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_runner import (
     AutomaticDerivedReporter, DeterministicClock, ExperimentRunner,
@@ -32,6 +33,7 @@ def test_reporting_failure_cannot_reclassify_or_interrupt_completed_run():
     runner = ExperimentRunner(
         runner_plan(), TrackingBenchmark(maximum_steps=3), TrackingPolicy(), store,
         clock=DeterministicClock(), postprocessor=reporter, postprocessor_failure_policy="warn",
+        metric_registry=standard_registry(),
     )
     runner.connect()
     with pytest.warns(RuntimeWarning, match="without changing canonical benchmark status"):
@@ -48,6 +50,7 @@ def test_automatic_reporting_cannot_be_configured_to_reclassify_a_run():
         ExperimentRunner(
             runner_plan(), TrackingBenchmark(), TrackingPolicy(), InMemoryRunArtifactStore(),
             postprocessor_failure_policy="raise",
+            metric_registry=standard_registry(),
         )
 
 

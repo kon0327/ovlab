@@ -1,0 +1,8 @@
+schema_version: "0.1.0"
+kind: metric
+provider: module:metric:metrics-standard/repeated-no-op-rate
+settings:
+  action_source: "applied"
+  action_indices: null
+  norm_threshold: 0.01
+  minimum_consecutive_run_length: 5

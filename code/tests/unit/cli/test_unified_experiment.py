@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from helpers.configuration_fixtures import training_config, training_document, evaluation_document
+from helpers.metric_modules import standard_registry
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.experiment_references import find_experiment
@@ -153,6 +154,7 @@ def stored_experiment(tmp_path):
     runner = ExperimentRunner(
         runner_plan(), TrackingBenchmark(maximum_steps=3), TrackingPolicy(), store,
         clock=DeterministicClock(),
+        metric_registry=standard_registry(),
         configuration_snapshot=RunConfigurationSnapshot(
             'schema_version: "0.1.0"\nkind: scientific_experiment\n',
             f'scientific_config_hash: {"a" * 64}\nexecution_config_hash: {"b" * 64}\n',

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from helpers.metric_modules import standard_registry
 from helpers.contexts import make_run_context
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_benchctl.benchmark_plugins import create_adapter
@@ -93,7 +94,7 @@ def test_registered_benchmark_recovers_after_failed_episode(failure_policy, task
         rollout_count_per_task=rollouts, episode_error_policy=failure_policy,
     )
     store = InMemoryRunArtifactStore()
-    runner = ExperimentRunner(plan, adapter, _FailFirstEpisodePolicy(), store, clock=DeterministicClock())
+    runner = ExperimentRunner(plan, adapter, _FailFirstEpisodePolicy(), store, clock=DeterministicClock(), metric_registry=standard_registry())
     try:
         runner.connect()
         runner.run()

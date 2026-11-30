@@ -78,12 +78,7 @@ class FilesystemRunArtifactStore(RunArtifactStore):
         deployment = dict(started.get("metadata", {}).get("deployment", {}))
         method = _method_descriptor(started)
         policy_configuration = dict(plan_metadata.get("policy_configuration", {}))
-        success_metric = next(
-            (result for result in results if result.metric_id == "task.success"),
-            None,
-        )
         success = trace.terminal_status.value == "success"
-        metric_status = None if success_metric is None else success_metric.status.value
         objects = environment.get("objects", environment.get("object_names"))
         started_ns = trace.metadata.get("episode_started_wall_time_utc_ns")
         ended_ns = trace.metadata.get("episode_ended_wall_time_utc_ns")
@@ -176,7 +171,8 @@ class FilesystemRunArtifactStore(RunArtifactStore):
                 "status": "OK" if success else "NOK",
                 "success": success,
                 "success_rate": 1.0 if success else 0.0,
-                "success_metric_status": metric_status,
+                "metric_statuses": {result.metric_id: result.status.value for result in results},
+                "outcome_source": "trace.terminal_status",
                 "terminal_status": trace.terminal_status.value,
                 "executed_step_count": len(trace.executed_actions),
                 "prediction_count": len(trace.policy_predictions),

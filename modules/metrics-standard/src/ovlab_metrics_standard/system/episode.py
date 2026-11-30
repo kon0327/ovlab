@@ -2,10 +2,10 @@
 
 from .._helpers import available, episode_result
 from ..config import EmptyMetricConfig
-from ..descriptor import MetricDescriptor, MetricLevel, MetricScope, OptimizationDirection
-from ..plugin import EpisodeMetricPlugin
-from ..requirements import MetricRequirements
-from ..results import MetricStatus
+from ovlab_metrics.descriptor import MetricDescriptor, MetricLevel, MetricScope, OptimizationDirection
+from ovlab_metrics.plugin import EpisodeMetricPlugin
+from ovlab_metrics.requirements import MetricRequirements
+from ovlab_metrics.results import MetricStatus
 
 
 class EpisodeLengthMetric(EpisodeMetricPlugin):

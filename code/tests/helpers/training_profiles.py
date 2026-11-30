@@ -38,8 +38,11 @@ def register_models(repository):
     document = json.loads((ROOT / 'plugins/registry.json').read_text())
     for source in document.get("infrastructure", {}).get("sources", {}).values():
         if source["kind"] == "local": source["path"] = str(ROOT / source["path"])
-    for name, registration in document['projects'].items():
-        registration['source']['path'] = str(ROOT / 'plugins' / name)
+    for registration in document['projects'].values():
+        source = registration['source']
+        if source['kind'] == 'local':
+            path = Path(source['path'])
+            source['path'] = str(path if path.is_absolute() else ROOT / path)
     (repository / 'plugins').mkdir(parents=True, exist_ok=True)
     (repository / 'plugins/registry.json').write_text(json.dumps(document))
 

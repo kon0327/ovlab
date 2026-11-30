@@ -32,7 +32,7 @@ def load_module(catalog, reference, *, expected_kind=None, acquire=False):
     try:
         implementation = catalog.load_provider(str(ref), expected_kind=ref.kind,
                                                api_version=contract.api_version, contract=contract,
-                                               acquire=acquire)
+                                               acquire=acquire, strict_source=True)
         validate_module_definition(implementation, ref.kind, str(ref))
     except ConfigError:
         raise

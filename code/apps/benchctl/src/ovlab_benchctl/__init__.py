@@ -11,7 +11,7 @@ _EXPORTS = {
     "ConfigReferenceError": (".errors", "ConfigReferenceError"),
     "ConfigResolver": (".resolver", "ConfigResolver"),
     "ConfigSchemaError": (".errors", "ConfigSchemaError"),
-    "MetricSetSettings": (".models", "MetricSetSettings"),
+    "MetricSetSettings": (".metric_settings", "MetricSetSettings"),
     "MockBenchmarkSettings": (".models", "MockBenchmarkSettings"),
     "MockPolicySettings": (".models", "MockPolicySettings"),
     "ProtocolSettings": (".models", "ProtocolSettings"),

@@ -374,7 +374,8 @@ def test_source_manifest_is_deterministic_and_records_dirty_state(tmp_path):
     assert dirty["source_content_sha256"] != first["source_content_sha256"]
     for path in ("code/apps/benchctl/pyproject.toml", "config/default.yaml", "code/packages/ovlab-core/README.md"):
         assert source_manifest["_included"](path)
-    for path in ("experiments/local.yaml", "configs/private.yaml", "RUN.md", "code/tests/unit/example.py"):
+    for path in ("experiments/local.yaml", "configs/private.yaml", "RUN.md", "code/tests/unit/example.py",
+                 "modules/metrics-standard/src/example.py", "plugins/registry.json"):
         assert not source_manifest["_included"](path)
 
 

@@ -11,7 +11,7 @@ experiment:
     - "smoke"
 components:
   benchmark: "ovlab://benchmarks/mock.yaml"
-  metrics: "ovlab://metrics/default.yaml"
+  metrics: "module://metrics-standard/metric-set/default.yaml"
   protocol: "ovlab://protocols/smoke.yaml"
   artifacts: "ovlab://artifacts/default.yaml"
   policy: "ovlab://policies/mock.yaml"

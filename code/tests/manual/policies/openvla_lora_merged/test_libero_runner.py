@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import json
 import os
 import shutil
@@ -13,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from helpers.metric_modules import standard_configurations, standard_registry
 from ovlab_benchctl import ConfigResolver
 from ovlab_libero import LiberoBenchmarkAdapter, LiberoRendererBackend
 from ovlab_core.contracts import (
@@ -138,9 +141,10 @@ def test_one_bounded_libero10_rollout_over_isolated_rpc():
         42,
     )
     plan = resolved.create_plan(run, (TASK_ID,))
+    plan = replace(plan, metric_configurations=standard_configurations(plan.metric_configurations))
     benchmark = LiberoBenchmarkAdapter(resolved.benchmark_settings)
     store = FilesystemRunArtifactStore(resolved.artifact_settings.root)
-    registry = MetricRegistry.default()
+    registry = standard_registry()
     runner = ExperimentRunner(
         plan,
         benchmark,

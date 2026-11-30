@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 @pytest.fixture
 def example_root(tmp_path):
     root = tmp_path / 'checkout'
-    for relative in ('config', 'examples/policy-plugin', 'examples/benchmark-plugin'):
+    for relative in ('config', 'examples/policy-plugin', 'examples/benchmark-plugin', 'modules/metrics-standard'):
         shutil.copytree(ROOT / relative, root / relative, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     for relative in ('deploy/compose/compose.yaml', 'deploy/docker/Dockerfile.reporting',
                      'deploy/docker/install-ovlab-packages.sh', 'deploy/locks/reporting.pylock.toml',
@@ -86,10 +86,12 @@ assert policy.api_version == "2"
 def test_cpu_examples_resolve_freeze_run_metrics_and_current_report(example_root):
     script = '''
 import os, sys
+from dataclasses import replace
 from pathlib import Path
 from ovlab_benchctl import ConfigResolver
 from ovlab_benchctl.benchmark_plugins import benchmark_for_document, create_adapter
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
+from ovlab_benchctl.metric_runtime import runtime_registry
 from ovlab_benchctl.policy_plugins import registry_scope, plugin_for_type
 from ovlab_core.contracts import RunContext, RunId
 from ovlab_runner import ExperimentRunner, FilesystemRunArtifactStore, DeterministicClock, verify_run, recompute_run_metrics
@@ -115,8 +117,11 @@ with registry_scope(root, dict(os.environ)):
     policy = policy_owner.implementation.create_adapter(resolved.policy_settings)
     context = RunContext(RunId("cpu-example-integration"), 1, "CPU fixture", 7)
     plan = resolved.create_plan(context, ids)
+    registry, configurations = runtime_registry(resolved.metric_settings, root, environment=dict(os.environ))
+    plan = replace(plan, metric_configurations=configurations)
     store = FilesystemRunArtifactStore(root.parent / "canonical-runs")
     runner = ExperimentRunner(plan, benchmark, policy, store, clock=DeterministicClock(),
+                              metric_registry=registry,
                               configuration_snapshot=resolved.configuration_snapshot())
     try:
         runner.connect()
@@ -125,7 +130,8 @@ with registry_scope(root, dict(os.environ)):
         runner.close()
     path = store._run_path(context.run_id)
     assert verify_run(path)["verified_episode_count"] == 3
-    assert recompute_run_metrics(path)["all_results_agree"]
+    replay = recompute_run_metrics(path, registry=registry, configurations=configurations)
+    assert replay["all_results_agree"] and replay["checked_scopes"] == ["episode", "task"]
     from ovlab_runner import build_report_model
     derived = build_report_model(path)
     statistics = derived['tasks'][0]['episodes'][0]['trace_view']['action_component_statistics']

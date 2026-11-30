@@ -4,11 +4,11 @@ from dataclasses import replace
 
 import pytest
 
+from helpers.metric_modules import standard_metric
 from helpers.contexts import make_run_context
 from helpers.metric_traces import synthetic_trace
 from ovlab_core.contracts import TaskContext
 from ovlab_metrics import MetricEvaluator, MetricRegistry, aggregate_episode_results
-from ovlab_metrics.action import Smoothness1Metric
 from ovlab_metrics.errors import MetricAggregationError
 
 
@@ -18,7 +18,7 @@ def task_context(trace):
 
 
 def test_macro_aggregation_and_population_standard_deviation() -> None:
-    evaluator = MetricEvaluator(MetricRegistry((Smoothness1Metric(),)))
+    evaluator = MetricEvaluator(MetricRegistry((standard_metric("action-smoothness-1"),)))
     first_trace = synthetic_trace(actions=((0, 0), (1, 0), (2, 0)))
     second_trace = synthetic_trace(actions=((0, 0), (3, 0), (6, 0)))
     first = evaluator.evaluate(first_trace)[0]
@@ -31,6 +31,6 @@ def test_macro_aggregation_and_population_standard_deviation() -> None:
 
 def test_aggregation_rejects_mixed_configuration_and_errors() -> None:
     trace = synthetic_trace()
-    result = MetricEvaluator(MetricRegistry((Smoothness1Metric(),))).evaluate(trace)[0]
+    result = MetricEvaluator(MetricRegistry((standard_metric("action-smoothness-1"),))).evaluate(trace)[0]
     with pytest.raises(MetricAggregationError):
         aggregate_episode_results(task_context(trace), (result, replace(result, metric_config_hash="different")))

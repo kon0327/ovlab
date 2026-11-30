@@ -14,10 +14,6 @@ from ovlab_core.contracts import (
     ActionRepresentation, ActionSpec, GripperConvention, RotationRepresentation,
 )
 from ovlab_policy_sdk.adapter import _action_specs_equal
-from ovlab_metrics import (
-    ActionModificationMetricConfig, ActionSequenceMetricConfig, ActionSource, EmptyMetricConfig,
-    GripperFlickerMetricConfig, RepeatedNoOpMetricConfig, SuccessRateMetricConfig,
-)
 from ovlab_runner import (
     ActionExecutionMode, ActionExecutionPolicy, ArtifactStoreSettings, EpisodeErrorPolicy,
     MetricAvailabilityPolicy, TraceRecordingPolicy,
@@ -83,9 +79,10 @@ class ConfigResolver:
             raise ConfigReferenceError(f"extends cycle detected: {chain}")
         raw = load(path)
         expected_version = "ovlab.deployment/v1" if expected_kind == "deployment" else SCHEMA_VERSION
-        if raw.get("schema_version") != expected_version:
+        inherited_metric_set = expected_kind == "metric_set" and "extends" in raw
+        if raw.get("schema_version") != expected_version and not (inherited_metric_set and "schema_version" not in raw):
             raise ConfigSchemaError(f"{path}.schema_version must equal {expected_version!r}")
-        if raw.get("kind") != expected_kind:
+        if raw.get("kind") != expected_kind and not (inherited_metric_set and "kind" not in raw):
             raise ConfigSchemaError(f"{path}.kind must equal {expected_kind!r}")
         reference = raw.get("extends")
         if reference is None:
@@ -280,6 +277,8 @@ class ConfigResolver:
 
 
         scientific_components = deepcopy(components)
+        scientific_components["metrics"] = {"schema_version": SCHEMA_VERSION, "kind": "resolved_metric_set",
+            "bindings": metrics.bindings(), "required_metric_ids": list(metrics.required_metric_ids)}
         if components["policy"]["type"] != "mock":
             scientific_components["policy"] = call_plugin(plugin, "scientific_policy", components["policy"])
         scientific_components["policy"]["settings"]["action"]["resolved_action_interface"] = action_doc
@@ -287,6 +286,7 @@ class ConfigResolver:
             "schema_version": SCHEMA_VERSION, "kind": "scientific_experiment",
             "experiment": experiment_doc["experiment"], "components": scientific_components,
             "resource_registry": registry,
+            "metric_modules": metrics.selected_lock,
         }
         if components["policy"]["type"] != "mock":
             from .plugin_identity import scientific_source_identities
@@ -427,24 +427,9 @@ class ConfigResolver:
             raise ConfigCompatibilityError(f"plugin {doc['type']} settings must expose boolean record_raw_output")
         return resolved
 
-    @staticmethod
-    def _metrics(doc):
-        enabled, configurations = [], {}
-        for metric_id, values in doc["plugins"].items():
-            if not values["enabled"]: continue
-            enabled.append(metric_id)
-            if metric_id in ("action.variance", "action.smoothness_1", "action.smoothness_2"):
-                config = ActionSequenceMetricConfig(ActionSource(values["action_source"]))
-            elif metric_id == "failure.action_modification_rate":
-                config = ActionModificationMetricConfig(values["absolute_tolerance"], values["relative_tolerance"])
-            elif metric_id == "failure.repeated_no_op_rate":
-                config = RepeatedNoOpMetricConfig(ActionSource(values["action_source"]), None, values["norm_threshold"], values["minimum_consecutive_steps"])
-            elif metric_id == "failure.gripper_flicker_rate":
-                config = GripperFlickerMetricConfig(ActionSource(values["action_source"]), values["activation_threshold"], values["deadband"], values["flicker_window_steps"], values["minimum_dwell_steps"])
-            elif metric_id == "task.success_rate": config = SuccessRateMetricConfig()
-            else: config = EmptyMetricConfig()
-            configurations[metric_id] = config
-        return MetricSetSettings(tuple(enabled), tuple(doc["required"]), configurations)
+    def _metrics(self, doc):
+        from .metric_selection import resolve_metric_selection
+        return resolve_metric_selection(doc, self.repository_root)
 
     @staticmethod
     def _artifacts(doc, paths):

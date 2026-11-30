@@ -1125,21 +1125,54 @@ def test_project_build_selects_all_owned_recipes_including_training(monkeypatch,
     assert ("libero/benchmark" in captured["roles"]) == (project is None)
 
 
-def test_report_recompute_is_read_only_in_the_reporting_image_without_exports(tmp_path):
+def _recompute_launcher_fixture(tmp_path, *, contract="canonical-readonly-reporting-v2"):
+    from hashlib import sha256
+    execution = {"schema_version": "ovlab.metric-execution/v1", "module_hash": "a" * 64}
+    for purpose, digit in (("evaluation", "b"), ("recompute", "c")):
+        execution[purpose] = {"artifact_id": "module-" + digit * 64, "artifact_sha256": digit * 64,
+            "image_id": "sha256:" + digit * 64, "base_image_id": "sha256:" + "d" * 64,
+            "build_sha256": digit * 64, "image": f"ovlab-metric-execution:{purpose}-" + digit * 64}
+    row = execution["recompute"]
+    metadata = {"Id": row["image_id"], "Config": {"Labels": {
+        "io.github.ovlab.module-artifact.sha256": row["artifact_sha256"],
+        "io.github.ovlab.module-build.sha256": row["build_sha256"],
+        "io.github.ovlab.module-purpose": "recompute",
+        "io.github.ovlab.module-base.image": row["base_image_id"],
+        "io.github.ovlab.deployment.contract": contract}}}
     binaries = tmp_path / "bin"
     binaries.mkdir()
     log = tmp_path / "docker-arguments.txt"
     docker = binaries / "docker"
-    docker.write_text('#!/bin/sh\nif [ "${1:-}" = image ]; then echo canonical-readonly-reporting-v2; exit 0; fi\nprintf "%s\\n" "$@" > "$OVLAB_FAKE_DOCKER_LOG"\n')
+    docker.write_text(f"#!{sys.executable}\nimport json,sys\nfrom pathlib import Path\n" +
+        f"metadata={metadata!r}\n" +
+        "if sys.argv[1:3]==['image','inspect']:\n" +
+        "    if '--format' in sys.argv:\n" +
+        "        template=sys.argv[sys.argv.index('--format')+1]\n" +
+        f"        print({contract!r} if 'deployment.contract' in template else json.dumps(metadata))\n" +
+        "elif sys.argv[1:2]==['run']:\n" +
+        f"    Path({str(log)!r}).write_text('\\n'.join(sys.argv[1:])+'\\n')\n" +
+        "else: sys.exit(99)\n")
     docker.chmod(0o755)
     runs = tmp_path / "data/runs"
-    runs.mkdir(parents=True)
-    result = _run("report", "recompute", str(runs / "run-1"), "--json", environment={
+    run = runs / "run-1"
+    run.mkdir(parents=True)
+    (run / "manifest.completed.json").write_text("{}")
+    payload = json.dumps({"metadata": {"metric_execution": execution, "metric_module_hash": execution["module_hash"]}}).encode()
+    (run / "plan.json").write_bytes(payload)
+    (run / "integrity.json").write_text(json.dumps({"algorithm": "sha256", "files": [
+        {"path": "plan.json", "size_bytes": len(payload), "sha256": sha256(payload).hexdigest()}]}))
+    return binaries, log, runs, run, row["image_id"]
+
+
+def test_report_recompute_is_read_only_in_the_reporting_image_without_exports(tmp_path):
+    binaries, log, runs, run, image_id = _recompute_launcher_fixture(tmp_path)
+    result = _run("report", "recompute", str(run), "--json", environment={
         "PATH": f"{binaries}:{os.environ['PATH']}",
         "OVLAB_DATA_ROOT": str(runs.parent), "OVLAB_RUNS_ROOT": str(runs),
         "OVLAB_EXPORTS_ROOT": str(tmp_path / "exports"),
         "OVLAB_CONFIGS_ROOT": str(tmp_path / "nonexistent-configs"),
         "OVLAB_FAKE_DOCKER_LOG": str(log), "OVLAB_REPORTING_RUNTIME": "docker",
+        "OVLAB_PYTHON": sys.executable,
     })
     assert result.returncode == 0, result.stderr
     arguments = log.read_text().splitlines()
@@ -1147,21 +1180,17 @@ def test_report_recompute_is_read_only_in_the_reporting_image_without_exports(tm
     mounts = [argument for argument in arguments if argument.startswith("type=bind,")]
     assert mounts == [f"type=bind,source={runs},target=/var/lib/ovlab/runs,readonly"]
     assert arguments[arguments.index("--network") + 1] == "none"
+    assert arguments[-5] == image_id
     assert not (tmp_path / "exports").exists()
 
 
 def test_report_recompute_rejects_old_images_before_starting_a_container(tmp_path):
-    binaries = tmp_path / "bin"
-    binaries.mkdir()
-    docker = binaries / "docker"
-    docker.write_text('#!/bin/sh\nif [ "${1:-}" = image ]; then echo canonical-readonly-reporting-v1; exit 0; fi\nexit 99\n')
-    docker.chmod(0o755)
-    runs = tmp_path / "runs"
-    runs.mkdir()
+    binaries, log, runs, _, _ = _recompute_launcher_fixture(tmp_path, contract="canonical-readonly-reporting-v1")
     result = _run("report", "recompute", "run-1", environment={
         "PATH": f"{binaries}:{os.environ['PATH']}", "OVLAB_RUNS_ROOT": str(runs),
-        "OVLAB_REPORTING_RUNTIME": "docker",
+        "OVLAB_REPORTING_RUNTIME": "docker", "OVLAB_PYTHON": sys.executable,
     })
     assert result.returncode == ExitCode.RUNTIME
     assert "needs rebuilding" in result.stderr
     assert "bash deploy/scripts/build-images.sh reporting" in result.stderr
+    assert not log.exists()

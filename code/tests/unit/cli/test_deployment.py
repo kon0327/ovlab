@@ -157,6 +157,9 @@ def resolved_checkpoint(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(ComposeDeployment, "_resolve_checkpoint", lambda self, plan: checkpoint)
     monkeypatch.setattr(ComposeDeployment, "_preflight_images", lambda self, plan: None)
+    # These tests exercise Compose lifecycle; selected module preparation has
+    # separate image/artifact and replay qualification.
+    monkeypatch.setattr(ComposeDeployment, "_prepare_metric_execution", lambda self, plan, images, **kwargs: None)
     monkeypatch.setattr(ComposeDeployment, "_preflight_contracts", lambda *args: None)
 
 
@@ -234,6 +237,28 @@ def test_success_reports_new_host_run_path(tmp_path):
     assert result["run_path"] == str((runs / "simulated-run").resolve())
     assert result["new_run_paths"] == [str((runs / "simulated-run").resolve())]
     assert result["postprocessing"]["canonical_run_modified"] is False
+
+
+def test_selected_metric_execution_overrides_only_the_benchmark_image_and_environment(
+    deployment_environment, monkeypatch,
+):
+    execution = {"schema_version": "ovlab.metric-execution/v1", "module_hash": "c" * 64,
+        "evaluation": {"image_id": "sha256:" + "d" * 64},
+        "recompute": {"image_id": "sha256:" + "e" * 64}}
+    monkeypatch.setattr(ComposeDeployment, "_prepare_metric_execution", lambda *args, **kwargs: execution)
+    runner = _Runner(0, 0, 0)
+    deployment = ComposeDeployment(REPOSITORY, environment=deployment_environment, runner=runner)
+    plan = deployment.plan(LORA, env_file=ENV_FILE)
+    services = deployment.service_spec(plan)["services"]
+    assert "OVLAB_METRIC_EXECUTION" not in services["policy-openvla"]["environment"]
+    assert "OVLAB_METRIC_EXECUTION" in services["benchmark"]["environment"]
+    result = deployment.run(plan)
+    environment = runner.calls[0]["env"]
+    assert environment["OVLAB_BENCHMARK_IMAGE"] == execution["evaluation"]["image_id"]
+    assert environment["OVLAB_POLICY_IMAGE"] == "ovlab-policy-openvla:local"
+    assert environment["OVLAB_MODULE_ARTIFACT_ROOT"] == "/opt/ovlab/module-artifact"
+    assert json.loads(environment["OVLAB_METRIC_EXECUTION"]) == execution
+    assert result["metric_execution"] == execution
 
 
 def test_reporting_failure_preserves_completed_canonical_run_and_is_not_silent(
@@ -389,6 +414,7 @@ def test_evaluation_offline_setting_is_resolved_from_yaml(tmp_path):
     shutil.copytree(REPOSITORY / "config", repository / "config")
     shutil.copytree(REPOSITORY / "experiments", repository / "experiments")
     shutil.copytree(REPOSITORY / "plugins", repository / "plugins", ignore=shutil.ignore_patterns('.cache', '__pycache__', '*.egg-info', 'build', 'dist'))
+    shutil.copytree(REPOSITORY / "modules", repository / "modules", ignore=shutil.ignore_patterns('__pycache__', '*.egg-info', 'build', 'dist'))
     environment_file = repository / "deploy/compose/.env"
     environment_file.parent.mkdir(parents=True)
     environment_file.write_text("")
@@ -769,6 +795,7 @@ def test_config_bundle_identity_changes_when_selected_yaml_changes(tmp_path):
     shutil.copytree(REPOSITORY / "config", copied / "config")
     shutil.copytree(REPOSITORY / "experiments", copied / "experiments")
     shutil.copytree(REPOSITORY / "plugins", copied / "plugins", ignore=shutil.ignore_patterns('.cache', '__pycache__', '*.egg-info', 'build', 'dist'))
+    shutil.copytree(REPOSITORY / "modules", copied / "modules", ignore=shutil.ignore_patterns('__pycache__', '*.egg-info', 'build', 'dist'))
     builder = ConfigBundleBuilder(copied)
     before = builder.build(LORA, "plugin://libero/execution/egl.yaml")
     experiment = copied / "configs/.tests/evaluation/openvla.yaml"

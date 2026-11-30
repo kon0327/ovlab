@@ -1,40 +1,25 @@
-"""Stable public API for offline OVLAB metric evaluation."""
+"""Neutral metric evaluation services; implementations belong to selected modules."""
+from importlib import import_module
 
-from .aggregation import aggregate_episode_results, aggregate_results_by_task
-from .config import (
-    ActionModificationMetricConfig,
-    ActionSequenceMetricConfig,
-    ActionSource,
-    EmptyMetricConfig,
-    GripperFlickerMetricConfig,
-    RepeatedNoOpMetricConfig,
-    SuccessRateMetricConfig,
-    canonical_config,
-    config_from_canonical,
-    config_hash,
-)
-from .descriptor import MetricDescriptor, MetricLevel, MetricScope, OptimizationDirection
-from .evaluator import MetricEvaluator
-from .plugin import EpisodeMetricPlugin, TaskMetricPlugin
-from .registry import MetricRegistry
-from .requirements import (
-    MetricRequirements,
-    MinimumSampleRequirement,
-    RequirementResolution,
-    SignalRequirement,
-    TraceField,
-    TraceFieldRequirement,
-    resolve_requirements,
-)
-from .results import MetricResult, MetricStatus, MetricSummary
+_EXPORTS = {
+    "episode_result": "_helpers", "available": "_helpers",
+    "aggregate_episode_results": "aggregation", "aggregate_results_by_task": "aggregation",
+    "canonical_config": "config", "config_hash": "config",
+    "MetricDescriptor": "descriptor", "MetricLevel": "descriptor", "MetricScope": "descriptor",
+    "OptimizationDirection": "descriptor", "MetricEvaluator": "evaluator",
+    "EpisodeMetricPlugin": "plugin", "TaskMetricPlugin": "plugin", "MetricRegistry": "registry",
+    "MetricRequirements": "requirements", "MinimumSampleRequirement": "requirements",
+    "RequirementResolution": "requirements", "SignalRequirement": "requirements",
+    "TraceField": "requirements", "TraceFieldRequirement": "requirements",
+    "resolve_requirements": "requirements", "MetricResult": "results", "MetricStatus": "results",
+    "MetricSummary": "results", "MetricUnavailableError": "errors",
+}
+__all__ = sorted(_EXPORTS)
 
-__all__ = [
-    "ActionModificationMetricConfig", "ActionSequenceMetricConfig", "ActionSource",
-    "EmptyMetricConfig", "EpisodeMetricPlugin", "GripperFlickerMetricConfig",
-    "MetricDescriptor", "MetricEvaluator", "MetricLevel", "MetricRegistry",
-    "MetricRequirements", "MetricResult", "MetricScope", "MetricStatus", "MetricSummary",
-    "MinimumSampleRequirement", "OptimizationDirection", "RepeatedNoOpMetricConfig",
-    "RequirementResolution", "SignalRequirement", "SuccessRateMetricConfig", "TaskMetricPlugin",
-    "TraceField", "TraceFieldRequirement", "aggregate_episode_results", "aggregate_results_by_task", "canonical_config",
-    "config_from_canonical", "config_hash", "resolve_requirements",
-]
+
+def __getattr__(name):
+    if name not in _EXPORTS:
+        raise AttributeError(name)
+    value = getattr(import_module("." + _EXPORTS[name], __name__), name)
+    globals()[name] = value
+    return value

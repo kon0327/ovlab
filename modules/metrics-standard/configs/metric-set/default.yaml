@@ -1,0 +1,48 @@
+schema_version: "0.1.0"
+kind: metric_set
+id: action-safe-v1
+metrics:
+  task-success:
+    config: module://metrics-standard/metrics/task-success.yaml
+    enabled: true
+    required: false
+  task-success-rate:
+    config: module://metrics-standard/metrics/task-success-rate.yaml
+    enabled: true
+    required: true
+  action-variance:
+    config: module://metrics-standard/metrics/action-variance.yaml
+    enabled: true
+    required: false
+  action-smoothness-1:
+    config: module://metrics-standard/metrics/action-smoothness-1.yaml
+    enabled: true
+    required: true
+  action-smoothness-2:
+    config: module://metrics-standard/metrics/action-smoothness-2.yaml
+    enabled: true
+    required: true
+  invalid-prediction-rate:
+    config: module://metrics-standard/metrics/invalid-prediction-rate.yaml
+    enabled: true
+    required: false
+  action-modification-rate:
+    config: module://metrics-standard/metrics/action-modification-rate.yaml
+    enabled: true
+    required: false
+  repeated-no-op-rate:
+    config: module://metrics-standard/metrics/repeated-no-op-rate.yaml
+    enabled: true
+    required: false
+  gripper-flicker-rate:
+    config: module://metrics-standard/metrics/gripper-flicker-rate.yaml
+    enabled: true
+    required: false
+  collision-rate:
+    config: module://metrics-standard/metrics/collision-rate.yaml
+    enabled: true
+    required: false
+  inference-latency:
+    config: module://metrics-standard/metrics/inference-latency.yaml
+    enabled: true
+    required: false

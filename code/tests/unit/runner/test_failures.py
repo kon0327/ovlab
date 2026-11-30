@@ -2,6 +2,7 @@
 
 import pytest
 
+from helpers.metric_modules import standard_registry
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_core.contracts import EpisodeTerminalStatus
 from ovlab_policy_sdk import PolicyInferenceError
@@ -24,7 +25,7 @@ class InterruptedPolicy(TrackingPolicy):
 def test_policy_error_persists_trace_without_fake_action_and_stop_run_fails() -> None:
     store = InMemoryRunArtifactStore()
     benchmark, policy = TrackingBenchmark(), FailingPolicy()
-    runner = ExperimentRunner(runner_plan(), benchmark, policy, store, clock=DeterministicClock())
+    runner = ExperimentRunner(runner_plan(), benchmark, policy, store, clock=DeterministicClock(), metric_registry=standard_registry())
     runner.connect()
     with pytest.raises(ExperimentExecutionError): runner.run()
     trace = next(iter(store.runs["runner-test"]["episodes"].values()))["trace"]
@@ -37,7 +38,7 @@ def test_policy_error_persists_trace_without_fake_action_and_stop_run_fails() ->
 def test_continue_task_can_start_next_episode_after_policy_failure() -> None:
     store = InMemoryRunArtifactStore()
     plan = runner_plan(rollout_count_per_task=2, episode_error_policy=EpisodeErrorPolicy.CONTINUE_TASK)
-    runner = ExperimentRunner(plan, TrackingBenchmark(), FailingPolicy(), store, clock=DeterministicClock())
+    runner = ExperimentRunner(plan, TrackingBenchmark(), FailingPolicy(), store, clock=DeterministicClock(), metric_registry=standard_registry())
     runner.connect(); runner.run()
     assert len(store.runs["runner-test"]["episodes"]) == 2
 
@@ -45,7 +46,7 @@ def test_continue_task_can_start_next_episode_after_policy_failure() -> None:
 def test_continue_run_skips_remaining_rollouts_of_failed_task(capsys) -> None:
     store = InMemoryRunArtifactStore()
     plan = runner_plan(rollout_count_per_task=2, episode_error_policy=EpisodeErrorPolicy.CONTINUE_RUN)
-    runner = ExperimentRunner(plan, TrackingBenchmark(), FailingPolicy(), store, clock=DeterministicClock())
+    runner = ExperimentRunner(plan, TrackingBenchmark(), FailingPolicy(), store, clock=DeterministicClock(), metric_registry=standard_registry())
     runner.connect(); runner.run()
     assert len(store.runs["runner-test"]["episodes"]) == 1
     final_progress = capsys.readouterr().err.splitlines()[-1]
@@ -55,7 +56,8 @@ def test_continue_run_skips_remaining_rollouts_of_failed_task(capsys) -> None:
 def test_keyboard_interrupt_preserves_aborted_trace_and_aborted_manifest() -> None:
     store = InMemoryRunArtifactStore()
     runner = ExperimentRunner(
-        runner_plan(), TrackingBenchmark(), InterruptedPolicy(), store, clock=DeterministicClock()
+        runner_plan(), TrackingBenchmark(), InterruptedPolicy(), store, clock=DeterministicClock(),
+        metric_registry=standard_registry()
     )
     runner.connect()
     with pytest.raises(KeyboardInterrupt):

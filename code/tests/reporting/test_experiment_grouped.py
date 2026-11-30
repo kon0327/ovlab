@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from helpers.metric_modules import standard_registry
 from helpers.contexts import make_run_context
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_core.contracts import TaskId
@@ -33,6 +34,7 @@ def _run(root, name, tasks):
         plan, TrackingBenchmark(task_count=2), TrackingPolicy(),
         FilesystemRunArtifactStore(root), clock=DeterministicClock(),
         configuration_snapshot=snapshot,
+        metric_registry=standard_registry(),
     )
     runner.connect()
     runner.run()

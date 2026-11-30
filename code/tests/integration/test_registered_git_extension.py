@@ -67,7 +67,8 @@ def _git_project(temporary, example):
 def _install_control_wheels(temporary):
     """Build copied distributions offline so the repository stays untouched."""
     projects = []
-    for relative in ("code/apps/benchctl", "code/packages/ovlab-policy-sdk", "code/packages/ovlab-benchmarks"):
+    for relative in ("code/apps/benchctl", "code/packages/ovlab-policy-sdk", "code/packages/ovlab-benchmarks",
+                     "code/packages/ovlab-metric-sdk"):
         destination = temporary / "wheel-sources" / Path(relative).name
         shutil.copytree(ROOT / relative, destination,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", "build", "dist"))
@@ -78,7 +79,7 @@ def _install_control_wheels(temporary):
     _run([sys.executable, "-m", "pip", "wheel", "--no-index", "--no-deps", "--no-build-isolation",
           "--wheel-dir", str(wheels), *projects], cwd=temporary, environment=environment)
     built = sorted(wheels.glob("*.whl"))
-    assert len(built) == 3
+    assert len(built) == 4
     installed = temporary / "installed-control"
     _run([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", "--no-compile",
           "--target", str(installed), *(str(wheel) for wheel in built)],
@@ -108,6 +109,8 @@ def test_registered_pinned_git_projects_freeze_into_clean_installed_worker(tmp_p
     with registry_scope(host, environment):
         for remote, pin in pins.values():
             register_extension_project(host, remote, commit=pin, registry_path=registry)
+        register_extension_project(host, str(ROOT / "modules/metrics-standard"), registry_path=registry,
+                                   category="module")
         catalog = ExtensionCatalog(host, registry_path=registry)
         for project in ("example-policy", "example-benchmark"):
             assert catalog.project_manifest(project)["version"] == ('2.0.0' if project == 'example-policy' else '1.0.0')
@@ -118,7 +121,12 @@ def test_registered_pinned_git_projects_freeze_into_clean_installed_worker(tmp_p
             shutil.copytree(frozen, worker / "configs")
 
     lock = json.loads((worker / "configs/extensions/lock.json").read_text())["lock"]
-    assert set(lock["providers"]) == {POLICY_REF, BENCHMARK_REF}
+    expected_metrics = {f"module:metric:metrics-standard/{provider}" for provider in (
+        "task-success", "task-success-rate", "action-variance", "action-smoothness-1", "action-smoothness-2",
+        "invalid-prediction-rate", "action-modification-rate", "repeated-no-op-rate", "gripper-flicker-rate",
+        "collision-rate", "inference-latency",
+    )}
+    assert set(lock["providers"]) == {POLICY_REF, BENCHMARK_REF, *expected_metrics}
     for project, source in (("example-policy", "policy-plugin"), ("example-benchmark", "benchmark-plugin")):
         assert lock["sources"][f"{project}/self"]["commit"] == pins[source][1]
 
@@ -158,8 +166,8 @@ subprocess.Popen = forbidden
 socket.create_connection = forbidden
 socket.socket = forbidden
 
-import ovlab_benchctl, ovlab_benchmarks, ovlab_policy_sdk
-for package in (ovlab_benchctl, ovlab_benchmarks, ovlab_policy_sdk):
+import ovlab_benchctl, ovlab_benchmarks, ovlab_policy_sdk, ovlab_metric_sdk
+for package in (ovlab_benchctl, ovlab_benchmarks, ovlab_policy_sdk, ovlab_metric_sdk):
     assert Path(package.__file__).resolve().is_relative_to(installed), package.__file__
 from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
@@ -173,6 +181,9 @@ policy_doc = builder.load_component('plugin://example-policy/policy.yaml', 'poli
 benchmark_doc = builder.load_component('plugin://example-benchmark/benchmark.yaml', 'benchmark')
 policy = catalog.load_provider(policy_doc['provider'], expected_kind='policy', api_version='2', contract=PolicyPlugin)
 benchmark = catalog.load_provider(benchmark_doc['provider'], expected_kind='benchmark', contract=BenchmarkPlugin)
+from ovlab_metric_sdk import MetricModule
+metric = catalog.load_provider('module:metric:metrics-standard/action-variance', expected_kind='metric', contract=MetricModule)
+assert metric.describe().metric_id == 'action.variance'
 policy.validate_policy(policy_doc, 'frozen policy')
 benchmark.validate_benchmark(benchmark_doc, 'frozen benchmark')
 deployment = benchmark.resolve_deployment(benchmark_doc, execution_profile={}, local_execution={}, devices={}, environment={}, deployment={})
@@ -182,6 +193,7 @@ for module in (example_policy.plugin, example_benchmark.plugin):
     assert Path(module.__file__).resolve().is_relative_to(root), module.__file__
 assert len(example_benchmark.plugin.catalog_data()['tasks']) == 3
 assert 'example_policy.runtime' not in sys.modules and 'example_benchmark.runtime' not in sys.modules
+assert not any(name.startswith('ovlab_metrics_standard.action') for name in sys.modules)
 assert all(not str(path).endswith('/src') for path in sys.path if 'code/' in str(path))
 print(json.dumps({'policy_api':policy.api_version, 'benchmark_api':benchmark.api_version, 'frozen':True}))
 '''

@@ -1,0 +1,9 @@
+schema_version: "0.1.0"
+kind: metric
+provider: module:metric:metrics-standard/gripper-flicker-rate
+settings:
+  action_source: "applied"
+  activation_threshold: 0.5
+  deadband: 0.1
+  maximum_stable_interval: 3
+  minimum_dwell_steps: 1

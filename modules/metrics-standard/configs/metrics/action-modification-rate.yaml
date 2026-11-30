@@ -1,0 +1,6 @@
+schema_version: "0.1.0"
+kind: metric
+provider: module:metric:metrics-standard/action-modification-rate
+settings:
+  absolute_tolerance: 1e-06
+  relative_tolerance: 1e-05

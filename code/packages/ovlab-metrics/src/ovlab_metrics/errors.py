@@ -17,5 +17,5 @@ class MetricAggregationError(MetricError):
     """Episode results cannot be aggregated safely."""
 
 
-class ActionSequenceError(MetricError):
-    """Executed actions do not form one valid contiguous sequence."""
+class MetricUnavailableError(MetricError):
+    """A valid trace cannot provide the selected metric's method input."""

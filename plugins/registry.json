@@ -27,6 +27,12 @@
         "kind": "local",
         "path": "plugins/libero"
       }
+    },
+    "metrics-standard": {
+      "source": {
+        "kind": "local",
+        "path": "modules/metrics-standard"
+      }
     }
   },
   "infrastructure": {

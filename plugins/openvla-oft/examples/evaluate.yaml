@@ -11,6 +11,6 @@ experiment:
     - "example"
 components:
   benchmark: "plugin://libero/benchmark/default.yaml"
-  metrics: "ovlab://metrics/default.yaml"
+  metrics: "module://metrics-standard/metric-set/default.yaml"
   protocol: "ovlab://protocols/smoke.yaml"
   artifacts: "ovlab://artifacts/default.yaml"

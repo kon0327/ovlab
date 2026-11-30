@@ -1,45 +1,68 @@
-"""Stable public API for synchronous in-process OVLAB execution."""
+"""Lazy public execution/artifact API; imports load only their requested owner."""
+from importlib import import_module
 
-from .artifacts import FilesystemRunArtifactStore, InMemoryRunArtifactStore, RunArtifactStore, TraceCodec
-from .connection import ConnectionReport, preflight_components
-from .configuration import RunConfigurationSnapshot
-from .errors import (
-    ArtifactError, ConnectionError, ExperimentExecutionError, RecorderError,
-    ReportingRendererError, ReportingSourceUnavailableError, RunnerError, RunnerLifecycleError,
-)
-from .lifecycle import DeterministicClock, RecorderState, RunnerState, SystemClock
-from .inspection import RunIntegrityError, inspect_run, verify_run
-from .offline_metrics import MetricRecomputationError, recompute_run_metrics
-from .reporting import regenerate_report
-from .derived import (
-    AutomaticDerivedReporter, DerivedReportEngine, ReportProfile, build_report_model,
-    builtin_profile, report_profiles,
-)
-from .exports import ExportEngine, validate_export_spec
-from .training_derived import (
-    TrainingDerivedReportEngine, build_training_performance_model,
-)
-from .unified_reports import UnifiedInteractiveReportEngine, TrainingInteractiveReportEngine
-from .plan import (
-    ActionExecutionMode, ActionExecutionPolicy, ArtifactStoreSettings, EpisodeErrorPolicy,
-    ExperimentPlan, MetricAvailabilityPolicy, TraceRecordingPolicy,
-)
-from .provenance import ProvenanceSnapshot, StaticProvenanceProvider
-from .recorder import EpisodeRecorder
-from .runner import ExperimentRunner
+_EXPORTS = {
+    'ActionExecutionMode': ('.plan', 'ActionExecutionMode'),
+    'ActionExecutionPolicy': ('.plan', 'ActionExecutionPolicy'),
+    'ArtifactError': ('.errors', 'ArtifactError'),
+    'ArtifactStoreSettings': ('.plan', 'ArtifactStoreSettings'),
+    'AutomaticDerivedReporter': ('.derived', 'AutomaticDerivedReporter'),
+    'ConnectionError': ('.errors', 'ConnectionError'),
+    'ConnectionReport': ('.connection', 'ConnectionReport'),
+    'DerivedReportEngine': ('.derived', 'DerivedReportEngine'),
+    'DeterministicClock': ('.lifecycle', 'DeterministicClock'),
+    'EpisodeErrorPolicy': ('.plan', 'EpisodeErrorPolicy'),
+    'EpisodeRecorder': ('.recorder', 'EpisodeRecorder'),
+    'ExperimentExecutionError': ('.errors', 'ExperimentExecutionError'),
+    'ExperimentPlan': ('.plan', 'ExperimentPlan'),
+    'ExperimentRunner': ('.runner', 'ExperimentRunner'),
+    'ExportEngine': ('.exports', 'ExportEngine'),
+    'FilesystemRunArtifactStore': ('.artifacts', 'FilesystemRunArtifactStore'),
+    'InMemoryRunArtifactStore': ('.artifacts', 'InMemoryRunArtifactStore'),
+    'MetricAvailabilityPolicy': ('.plan', 'MetricAvailabilityPolicy'),
+    'MetricRecomputationError': ('.offline_metrics', 'MetricRecomputationError'),
+    'ProvenanceSnapshot': ('.provenance', 'ProvenanceSnapshot'),
+    'RecorderError': ('.errors', 'RecorderError'),
+    'RecorderState': ('.lifecycle', 'RecorderState'),
+    'ReportProfile': ('.derived', 'ReportProfile'),
+    'ReportingRendererError': ('.errors', 'ReportingRendererError'),
+    'ReportingSourceUnavailableError': ('.errors', 'ReportingSourceUnavailableError'),
+    'RunArtifactStore': ('.artifacts', 'RunArtifactStore'),
+    'RunConfigurationSnapshot': ('.configuration', 'RunConfigurationSnapshot'),
+    'RunIntegrityError': ('.inspection', 'RunIntegrityError'),
+    'RunnerError': ('.errors', 'RunnerError'),
+    'RunnerLifecycleError': ('.errors', 'RunnerLifecycleError'),
+    'RunnerState': ('.lifecycle', 'RunnerState'),
+    'StaticProvenanceProvider': ('.provenance', 'StaticProvenanceProvider'),
+    'SystemClock': ('.lifecycle', 'SystemClock'),
+    'TraceCodec': ('.artifacts', 'TraceCodec'),
+    'TraceRecordingPolicy': ('.plan', 'TraceRecordingPolicy'),
+    'TrainingDerivedReportEngine': ('.training_derived', 'TrainingDerivedReportEngine'),
+    'TrainingInteractiveReportEngine': ('.unified_reports', 'TrainingInteractiveReportEngine'),
+    'UnifiedInteractiveReportEngine': ('.unified_reports', 'UnifiedInteractiveReportEngine'),
+    'build_report_model': ('.derived', 'build_report_model'),
+    'build_training_performance_model': ('.training_derived', 'build_training_performance_model'),
+    'builtin_profile': ('.derived', 'builtin_profile'),
+    'inspect_run': ('.inspection', 'inspect_run'),
+    'preflight_components': ('.connection', 'preflight_components'),
+    'recompute_run_metrics': ('.offline_metrics', 'recompute_run_metrics'),
+    'regenerate_report': ('.reporting', 'regenerate_report'),
+    'report_profiles': ('.derived', 'report_profiles'),
+    'validate_export_spec': ('.exports', 'validate_export_spec'),
+    'verify_run': ('.inspection', 'verify_run'),
+}
 
-__all__ = [
-    "ActionExecutionMode", "ActionExecutionPolicy", "ArtifactError", "ArtifactStoreSettings",
-    "ConnectionError", "ConnectionReport", "preflight_components", "DeterministicClock", "EpisodeErrorPolicy",
-    "EpisodeRecorder", "ExperimentExecutionError", "ExperimentPlan", "ExperimentRunner",
-    "FilesystemRunArtifactStore", "InMemoryRunArtifactStore", "MetricAvailabilityPolicy",
-    "MetricRecomputationError", "ProvenanceSnapshot", "RecorderError", "RecorderState", "RunArtifactStore", "RunnerError",
-    "RunConfigurationSnapshot", "RunIntegrityError", "RunnerLifecycleError", "RunnerState", "StaticProvenanceProvider", "SystemClock", "TraceCodec",
-    "TraceRecordingPolicy",
-    "inspect_run", "recompute_run_metrics", "regenerate_report", "verify_run",
-    "AutomaticDerivedReporter", "DerivedReportEngine", "ReportProfile", "build_report_model",
-    "builtin_profile", "report_profiles", "ExportEngine", "validate_export_spec",
-    "ReportingRendererError", "ReportingSourceUnavailableError",
-    "TrainingDerivedReportEngine", "build_training_performance_model",
-    "UnifiedInteractiveReportEngine", "TrainingInteractiveReportEngine",
-]
+__all__ = sorted(_EXPORTS)
+
+
+def __getattr__(name):
+    if name not in _EXPORTS:
+        raise AttributeError(name)
+    module, attribute = _EXPORTS[name]
+    value = getattr(import_module(module, __name__), attribute)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

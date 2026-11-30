@@ -186,11 +186,17 @@ def check_project(root, name, *, category="plugin"):
             from .module_catalog import load_module_config
             template_checks = []
             for kind, paths in info["config_templates"].items():
-                if kind not in {"metric", "report"}:
+                if kind not in {"metric", "metric_set", "report"}:
                     raise ConfigSchemaError(f"module {name} declares unsupported template category {kind!r}")
                 for relative in paths:
                     reference = f"module://{name}/{relative}"
-                    document = load_module_config(catalog, reference, expected_kind=kind, expected_project=name)
+                    if kind == "metric_set":
+                        from .config_bundle import ConfigBundleBuilder
+                        from .metric_selection import resolve_metric_selection
+                        document = ConfigBundleBuilder(root).load_component(reference, "metric_set")
+                        resolve_metric_selection(document, root)
+                    else:
+                        document = load_module_config(catalog, reference, expected_kind=kind, expected_project=name)
                     template_checks.append({"reference": reference, "kind": kind, "complete": True})
         else:
             template_checks = _check_templates(root, info["config_templates"], category=category, name=name)

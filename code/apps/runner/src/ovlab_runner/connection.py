@@ -37,6 +37,7 @@ class ConnectionReport:
 
 
 def connect_components(plan, benchmark, policy, metric_registry) -> ConnectionReport:
+    metric_registry.ordered_ids(plan.enabled_metric_ids)
     benchmark_caps = benchmark.initialize(plan.run_context)
     policy_caps = policy.initialize(plan.run_context)
     return preflight_components(plan, benchmark_caps, policy_caps, benchmark.list_tasks(), metric_registry)
@@ -44,6 +45,7 @@ def connect_components(plan, benchmark, policy, metric_registry) -> ConnectionRe
 
 def preflight_components(plan, benchmark_caps, policy_caps, task_catalog, metric_registry) -> ConnectionReport:
     """Check declared boundaries without initializing an adapter or simulator."""
+    metric_order = metric_registry.ordered_ids(plan.enabled_metric_ids)
     compatibility = negotiate_capabilities(benchmark_caps, policy_caps)
     compatibility.require_compatible()
     tasks_by_id = {task.task_id: task for task in task_catalog}
@@ -83,6 +85,14 @@ def preflight_components(plan, benchmark_caps, policy_caps, task_catalog, metric
             conditional.append(plugin.descriptor.metric_id)
         else:
             available.append(plugin.descriptor.metric_id)
+    # Required aggregate outputs inherit unavailable dependencies. A task-level
+    # method cannot become available merely because it declares no raw signals.
+    for metric_id in metric_order:
+        if any(item.metric_id in conditional for item in metric_registry.dependencies.get(metric_id, ())):
+            if metric_id in available:
+                available.remove(metric_id)
+            if metric_id not in conditional:
+                conditional.append(metric_id)
     blocked = sorted(set(plan.required_metric_ids) & set(conditional))
     if blocked and plan.unavailable_metric_policy is MetricAvailabilityPolicy.REQUIRE_SELECTED:
         raise ConnectionError(f"required metrics are statically unavailable: {', '.join(blocked)}")
@@ -101,6 +111,10 @@ def preflight_components(plan, benchmark_caps, policy_caps, task_catalog, metric
         plan.hash,
         {
             "metric_runtime_samples_are_conditional": True,
+            "metric_task_contexts": {str(task.task_id): {
+                "suite_name": task.suite_name, "task_name": task.task_name,
+                "task_index": task.task_index, "metadata": dict(task.metadata),
+            } for task in selected},
             "benchmark_capabilities": dict(benchmark_caps.metadata),
             "policy_capabilities": dict(policy_caps.metadata),
         },

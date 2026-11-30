@@ -117,6 +117,8 @@ def build_images(repository_root, roles=None, *, offline=False, dry_run=False, i
     from .policy_plugins import resolve_build_role
     selected = list(registry["builds"]) if roles is None else list(dict.fromkeys(resolve_build_role(role, registry) for role in roles))
     bundle = builder = None
+    metric_selection = metric_benchmark_role = None
+    metric_reporting_image = os.environ.get("OVLAB_REPORTING_IMAGE", "ovlab-reporting:local")
     if config is not None:
         from .config_bundle import ConfigBundleBuilder
         from .strict_yaml import load
@@ -134,6 +136,13 @@ def build_images(repository_root, roles=None, *, offline=False, dry_run=False, i
             benchmark = builder.load_component(document["components"]["benchmark"], "benchmark")
             owner = benchmark_for_document(benchmark, root)
             configured_roles.append(owner.descriptor.get("deployment", {}).get("role"))
+            metric_benchmark_role = owner.descriptor["deployment"]["role"]
+            # The neutral recompute role uses the registered infrastructure base,
+            # independently of the selected benchmark/model dependencies.
+            reporting_role = next((role for role in registry["builds"] if role == "@infrastructure/reporting"), None)
+            if reporting_role is not None and roles is None:
+                configured_roles.append(reporting_role)
+                metric_reporting_image = registry["builds"][reporting_role]["image"]
             if execution_profile is None:
                 renderer = document.get("deployment", {}).get("renderer")
                 execution_profile = (document.get("deployment", {}).get("execution_profile") or owner.descriptor.get("execution_profiles", {}).get(renderer)
@@ -143,6 +152,10 @@ def build_images(repository_root, roles=None, *, offline=False, dry_run=False, i
         selected = (list(dict.fromkeys(configured_roles)) if roles is None else
                     [role for role in selected if role in configured_roles or not registry["builds"][role].get("project")])
         bundle = builder.build(reference, execution_profile, kind=kind)
+        if kind == "experiment":
+            from .module_execution import metric_selection_for_experiment, verify_metric_selection_bundle
+            metric_selection = metric_selection_for_experiment(root, reference, builder=builder)
+            verify_metric_selection_bundle(bundle, metric_selection)
     unknown = set(selected) - registry["builds"].keys()
     if unknown:
         raise ConfigReferenceError(f"unknown image roles: {', '.join(sorted(unknown))}")
@@ -154,9 +167,16 @@ def build_images(repository_root, roles=None, *, offline=False, dry_run=False, i
                  "selection": dict(registry["sources"][name]),
                  "acquisition": "fetch" if registry["sources"][name]["kind"] == "git" else "copy"}
                 for name in sources] if isolated_sources else inspect_sources(root, sources, registry=registry)
-        return [{**plan, "registry_sha256": registry_sha, "isolated_sources": isolated_sources,
+        plans = [{**plan, "registry_sha256": registry_sha, "isolated_sources": isolated_sources,
                  **({"config_bundle_sha256": bundle.sha256} if bundle is not None else {})}
                 for plan in _plans(workspace, selected, registry, rows, dry_run=True)]
+        if metric_selection is not None:
+            from .module_execution import metric_execution_plan
+            for plan in plans:
+                if plan["role"] == metric_benchmark_role:
+                    plan["metric_execution"] = metric_execution_plan(metric_selection,
+                        benchmark_image=plan["image"], reporting_image=metric_reporting_image)
+        return plans
     with _build_sources(root, sources, registry, offline=offline, isolated=isolated_sources) as (workspace, source_registry, rows, copied):
         plans = _plans(workspace, selected, registry, rows, dry_run=False)
         module = runpy.run_path(str(root / "deploy/scripts/source_manifest.py"))
@@ -234,4 +254,12 @@ def build_images(repository_root, roles=None, *, offline=False, dry_run=False, i
                             isolated_sources=isolated_sources)
                 if bundle is not None:
                     plan["config_bundle_sha256"] = bundle.sha256
-        return plans
+    if metric_selection is not None:
+        from .module_execution import module_store_root, prepare_metric_execution
+        benchmark_plan = next(plan for plan in plans if plan["role"] == metric_benchmark_role)
+        execution = prepare_metric_execution(root, metric_selection,
+            benchmark_image=benchmark_plan["image"], reporting_image=metric_reporting_image,
+            store_root=module_store_root(root), offline=offline, runner=runner)
+        benchmark_plan["metric_execution"] = execution
+        benchmark_plan["execution_image"] = execution["evaluation"]["image"]
+    return plans

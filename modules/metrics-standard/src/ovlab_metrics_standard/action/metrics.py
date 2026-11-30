@@ -5,9 +5,9 @@ import numpy as np
 from .._helpers import available
 from ..action_sequence import action_spec_identity, extract_action_sequence
 from ..config import ActionSequenceMetricConfig
-from ..descriptor import MetricDescriptor, MetricLevel, MetricScope, OptimizationDirection
-from ..plugin import EpisodeMetricPlugin
-from ..requirements import MetricRequirements, MinimumSampleRequirement, TraceField, TraceFieldRequirement
+from ovlab_metrics.descriptor import MetricDescriptor, MetricLevel, MetricScope, OptimizationDirection
+from ovlab_metrics.plugin import EpisodeMetricPlugin
+from ovlab_metrics.requirements import MetricRequirements, MinimumSampleRequirement, TraceField, TraceFieldRequirement
 
 
 class _ActionMetric(EpisodeMetricPlugin):

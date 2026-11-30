@@ -51,7 +51,8 @@ def project(tmp_path, monkeypatch):
     (root / 'configs/extensions').mkdir()
     shutil.copytree(ROOT / 'examples/benchmark-plugin', root / 'examples/benchmark-plugin')
     (root / 'configs/extensions/registry.json').write_text(json.dumps({'schema_version': 'ovlab.extensions/v1',
-        'projects': {'example-benchmark': {'source': {'kind':'local','path':'examples/benchmark-plugin'}}}}))
+        'projects': {'example-benchmark': {'source': {'kind':'local','path':'examples/benchmark-plugin'}},
+                     'metrics-standard': {'source': {'kind':'local','path':str(ROOT / 'modules/metrics-standard')}}}}))
     (root / 'deploy/docker').mkdir()
     (root / 'deploy/docker/base-images.lock').write_text('fixture')
     (root / 'VERSION').write_text('0.2.0')
@@ -158,12 +159,16 @@ def test_invalid_manifest_does_not_change_registry(project):
     assert (root / 'configs/extensions/registry.json').read_bytes() == before
 
 
-def test_build_bakes_explicit_user_extensions_and_selected_plugin(project):
+def test_build_bakes_explicit_user_extensions_and_selected_plugin(project, monkeypatch):
     root, source = project
     register_project(root, str(source))
     experiment = configure_experiment(root)
     initialize(root)
     archives = []
+    # This test qualifies configured base-image/bundle construction; selected
+    # metric image composition is qualified independently.
+    monkeypatch.setattr('ovlab_benchctl.module_execution.prepare_metric_execution',
+        lambda *args, **kwargs: {'evaluation': {'image': 'selected-metrics:local'}})
 
     def docker(command, **kwargs):
         context = Path(command[-1])

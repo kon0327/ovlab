@@ -1,0 +1,2 @@
+# Qualified NumPy wheel for the Python 3.10 Linux runtime roles.
+numpy==1.26.4 --hash=sha256:ffa75af20b44f8dba823498024771d5ac50620e6915abac414251bd971b4529f

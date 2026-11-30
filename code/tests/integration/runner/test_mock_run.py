@@ -2,11 +2,13 @@
 
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from helpers.metric_modules import register_standard_project, standard_configurations, standard_registry
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from helpers.contexts import make_run_context
 from ovlab_benchctl import ConfigResolver, load
@@ -118,7 +120,7 @@ def _scientific_signature(trace, metrics):
 def test_mock_run_persists_trace_before_metrics_and_recomputes_identically() -> None:
     store = InMemoryRunArtifactStore()
     benchmark, policy = TrackingBenchmark(maximum_steps=3), TrackingPolicy()
-    runner = ExperimentRunner(runner_plan(rollout_count_per_task=2), benchmark, policy, store, clock=DeterministicClock())
+    runner = ExperimentRunner(runner_plan(rollout_count_per_task=2), benchmark, policy, store, clock=DeterministicClock(), metric_registry=standard_registry())
     report = runner.connect()
     task_results = runner.run()
     assert runner.state is RunnerState.COMPLETED
@@ -129,7 +131,7 @@ def test_mock_run_persists_trace_before_metrics_and_recomputes_identically() -> 
     for episode in run["episodes"].values():
         trace = episode["trace"]
         assert store.write_order.index(f"trace:{trace.episode_context.episode_id}") < store.write_order.index(f"episode-metrics:{trace.episode_context.episode_id}")
-        selected = MetricRegistry(tuple(MetricRegistry.default().resolve(metric) for metric in runner.plan.enabled_metric_ids))
+        selected = standard_registry(runner.plan.enabled_metric_ids)
         assert MetricEvaluator(selected).evaluate(trace) == episode["metrics"]
     assert task_results["mock-task-0"]
     assert benchmark.reset_contexts == policy.reset_contexts
@@ -152,6 +154,7 @@ def test_filesystem_run_round_trip_includes_trace_metrics_and_final_manifest(tmp
         policy,
         store,
         clock=DeterministicClock(),
+        metric_registry=standard_registry(),
     )
     runner.connect(); runner.run()
     context = benchmark.reset_contexts[0]
@@ -206,6 +209,7 @@ def test_gate_a_configured_run_is_immutable_offline_reproducible_and_determinist
     # assertions to the public smoke example's deliberately smaller limits.
     repository = tmp_path / "repository"
     shutil.copytree(REPOSITORY / "config", repository / "config")
+    register_standard_project(repository)
     (repository / "configs").mkdir()
     (repository / "experiments").mkdir()
     benchmark = load(repository / "config/benchmarks/mock.yaml")
@@ -222,7 +226,7 @@ def test_gate_a_configured_run_is_immutable_offline_reproducible_and_determinist
     assert resolved.scientific_config_hash == repeated_resolution.scientific_config_hash
     assert resolved.execution_config_hash == repeated_resolution.execution_config_hash
 
-    registry = MetricRegistry.default()
+    registry = standard_registry()
     run_signatures = []
     run_ids = ("gate-a/mock-run-1", "gate-a/mock-run-2")
     for run_id in run_ids:
@@ -230,6 +234,7 @@ def test_gate_a_configured_run_is_immutable_offline_reproducible_and_determinist
             make_run_context(run_id=run_id, seed=17),
             (TaskId("mock-task-0"), TaskId("mock-task-1")),
         )
+        plan = replace(plan, metric_configurations=standard_configurations(plan.metric_configurations))
         events = []
         benchmark = TrackingBenchmark(
             maximum_steps=resolved.benchmark_settings.maximum_episode_steps,

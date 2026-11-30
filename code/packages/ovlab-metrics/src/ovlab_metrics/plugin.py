@@ -14,6 +14,12 @@ class EpisodeMetricPlugin(ABC):
     @abstractmethod
     def evaluate(self, trace, config): ...
 
+    def evaluate_with_results(self, trace, config, results):
+        """Override when this method declares episode result dependencies."""
+        if results:
+            raise ValueError("metric must implement dependency-aware episode evaluation")
+        return self.evaluate(trace, config)
+
 
 class TaskMetricPlugin(ABC):
     descriptor: MetricDescriptor

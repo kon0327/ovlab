@@ -5,11 +5,14 @@ plugins. A module is an independent Python package with `extension.json`,
 category `module`, and metric/report providers implementing the corresponding
 SDK. Register a local directory or a Git URL with a full immutable commit.
 
-This first implementation phase qualifies control checks, configuration,
-durable artifacts and composed images. Selecting modules in production
-experiments is the next activation phase; registration alone does not replace
-the current built-in metrics or reporting engines. The staged contract and
-acceptance gates are in [MODULE_ARCHITECTURE.md](MODULE_ARCHITECTURE.md).
+Metric modules are active in production evaluation and offline replay. The
+[standard module](../modules/metrics-standard/README.md) registers 13 methods;
+`module://metrics-standard/metric-set/default.yaml` selects 11 explicitly. Generic
+core owns selection, scheduling and canonical results; scientific methods and
+their defaults belong to modules. Report SDKs, control checks and isolated builds
+are available; production report-module activation remains Phase 3. The staged
+contract and acceptance gates are in
+[MODULE_ARCHITECTURE.md](MODULE_ARCHITECTURE.md).
 
 ## Independent examples
 
@@ -23,8 +26,12 @@ SDK contracts and runtime boundaries are documented in
 The metric SDK describes scientific identity, exact method version, scopes,
 units, trace/signal requirements and scoped result dependencies. Its factory
 returns a runtime implementation and typed config; the worker validates that
-implementation against its control declaration before execution. The report
-SDK declares canonical/result compatibility and profiles, consumes recorded
+implementation against its control declaration before execution, including
+identity, taxonomy, scopes, trace/minimum-sample requirements and signal
+dtype/shape/access/required status. Factory decoding must preserve normalized
+settings. Core validates each output's canonical type, method, unit, scope,
+run/task/episode context, status, sample count and config identity before
+persistence. The report SDK declares canonical/result compatibility and profiles, consumes recorded
 data and returns a relative output inventory in core-owned staging.
 
 Control hooks and package initializers must remain dependency-light. Import
@@ -75,6 +82,37 @@ an explicit `module://` reference. Child configs cannot change the inherited
 provider or kind. All selected settings are normalized before freezing; invalid
 values fail before runtime. Unselected unavailable projects are not acquired.
 
+An experiment's `components.metrics` selects a `kind: metric_set` document.
+Its `metrics` mapping names each selection with a user alias:
+
+```yaml
+schema_version: "0.1.0"
+kind: metric_set
+id: my-length-set
+metrics:
+  length:
+    config: metrics/my-length.yaml
+    enabled: true
+    required: false
+```
+
+Each enabled config resolves to one qualified provider and scientific metric ID.
+The resolver rejects duplicate scientific IDs. `required: true` requires
+`enabled: true`; missing signals or unavailable results retain explicit statuses
+and follow the protocol's unavailable-metric policy. User metric sets can also
+`extends: module://metrics-standard/metric-set/default.yaml` and override existing
+aliases, for example to select a custom metric config or disable an optional
+method. Generic protocols, interfaces and artifacts continue to
+use `ovlab://`; LIBERO benchmark and renderer defaults use `plugin://libero/`.
+
+Selection records finite normalized JSON settings, exact method versions and
+portable provider/source locks. Dependencies name explicitly selected scientific
+IDs, exact method versions and consumed episode/task scopes. Missing selections,
+incompatible scopes and cycles fail before execution. Episode methods may also
+declare generic task summaries; task methods consume only declared results.
+Run-scope result persistence requires a future canonical storage contract and is
+rejected by production selection.
+
 ## Freeze and build
 
 Use durable artifact storage outside the checkout. The commands below are
@@ -118,6 +156,24 @@ Python environment, installs at build time and restores its runtime user. It
 retains verified control sources under `/opt/ovlab/module-artifact`; frozen code
 must not recover from host checkouts, Git, installed project locators or network.
 
+Production Docker runs prepare selected evaluation and recompute artifacts and
+compose their worker images on the host before launch. The evaluation module is
+attached to the benchmark worker; numerical module dependencies enter that
+worker and the isolated replay image during image builds. They do not enter the
+host control environment or the policy image. Workers never install packages.
+The canonical plan retains selected configs, source/method locks and immutable
+artifact, base-image and composed-image identities.
+
+`./ovlab report recompute EVALUATION_RUN_ID` verifies canonical integrity and
+recomputes the complete episode and task result sets in the exact recorded
+recompute image. It validates the frozen source/config closure and image
+provenance, then compares recorded outputs without modifying canonical data.
+Missing recorded images or locks produce an explicit failure; replay never
+substitutes a current module, mutable tag or host environment. Historical runs
+without module execution locks still support canonical integrity verification,
+but exact module replay is unavailable. Retain the recorded recompute image and
+artifact alongside canonical runs.
+
 Declare module Python dependencies in `pyproject.toml`. Additional dependencies
 can use provider metadata `execution.requirements` pointing to a project-owned
 lock such as `locks/runtime.requirements.txt`. The supported lock format is
@@ -143,6 +199,8 @@ need fixed numerical expectations, units, denominators and unavailable statuses.
 Reports must preserve canonical checksums, declare their files, invalidate cache
 when assets change, and show incompatible/missing results explicitly.
 
-Phase 1 image checks qualify these SDK boundaries. The later production
-activation gates additionally require public experiment execution, exact offline
-metric replay, report/export verification, and real GPU workflow smokes.
+Phase 2 covers explicit metric selection, frozen evaluation, complete offline
+replay and canonical/report compatibility. Validation evidence and remaining
+gates belong in the staged architecture plan. Phase 3 activates production report
+modules and qualifies their report/export path; registering a report provider
+alone does not replace the current reporting engine.

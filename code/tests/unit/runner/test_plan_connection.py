@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 
+from helpers.metric_modules import standard_registry
 from helpers.mock_policy import MockPolicy
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_core.contracts import SignalAccess, SignalRegistry, SignalSpec, TaskId
@@ -58,7 +59,7 @@ def test_plan_validation_hash_and_seed_schedule() -> None:
 
 def test_required_statically_unavailable_metric_blocks_but_optional_is_allowed() -> None:
     optional = runner_plan(enabled_metric_ids=("failure.collision_rate",))
-    runner = ExperimentRunner(optional, TrackingBenchmark(), TrackingPolicy(), InMemoryRunArtifactStore(), clock=DeterministicClock())
+    runner = ExperimentRunner(optional, TrackingBenchmark(), TrackingPolicy(), InMemoryRunArtifactStore(), clock=DeterministicClock(), metric_registry=standard_registry())
     report = runner.connect()
     assert report.potentially_unavailable_metric_ids == ("failure.collision_rate",)
     runner.close()
@@ -68,7 +69,7 @@ def test_required_statically_unavailable_metric_blocks_but_optional_is_allowed()
         unavailable_metric_policy=MetricAvailabilityPolicy.REQUIRE_SELECTED,
     )
     with pytest.raises(ConnectionError):
-        ExperimentRunner(required, TrackingBenchmark(), TrackingPolicy(), InMemoryRunArtifactStore()).connect()
+        ExperimentRunner(required, TrackingBenchmark(), TrackingPolicy(), InMemoryRunArtifactStore(), metric_registry=standard_registry()).connect()
 
 
 def test_incompatible_capabilities_block_connection() -> None:
@@ -79,6 +80,7 @@ def test_incompatible_capabilities_block_connection() -> None:
         ExperimentRunner(
             runner_plan(), TrackingBenchmark(), TrackingPolicy(capabilities_override=incompatible),
             InMemoryRunArtifactStore(),
+            metric_registry=standard_registry(),
         ).connect()
 
 
@@ -98,18 +100,18 @@ def test_metric_preflight_checks_the_declared_signal_contract(changes):
     policy_caps = policy._initialize(plan.run_context)
     tasks = benchmark._list_tasks()
     with pytest.raises(ConnectionError, match="required metrics are statically unavailable"):
-        preflight_components(plan, capabilities, policy_caps, tasks, MetricRegistry.default())
+        preflight_components(plan, capabilities, policy_caps, tasks, standard_registry())
     optional = replace(plan, required_metric_ids=())
-    report = preflight_components(optional, capabilities, policy_caps, tasks, MetricRegistry.default())
+    report = preflight_components(optional, capabilities, policy_caps, tasks, standard_registry())
     assert report.statically_available_metric_ids == ()
     assert report.potentially_unavailable_metric_ids == ("failure.collision_rate",)
     valid = replace(capabilities, signal_registry=SignalRegistry((signal,)))
-    assert preflight_components(plan, valid, policy_caps, tasks, MetricRegistry.default()).statically_available_metric_ids == ("failure.collision_rate",)
+    assert preflight_components(plan, valid, policy_caps, tasks, standard_registry()).statically_available_metric_ids == ("failure.collision_rate",)
 
 
 def test_runner_lifecycle_and_close_are_explicit() -> None:
     benchmark, policy = TrackingBenchmark(), TrackingPolicy()
-    runner = ExperimentRunner(runner_plan(), benchmark, policy, InMemoryRunArtifactStore())
+    runner = ExperimentRunner(runner_plan(), benchmark, policy, InMemoryRunArtifactStore(), metric_registry=standard_registry())
     with pytest.raises(RunnerLifecycleError): runner.run()
     runner.connect()
     with pytest.raises(RunnerLifecycleError): runner.connect()
@@ -126,6 +128,7 @@ def test_renderer_runtime_metadata_is_recorded_before_and_after_execution() -> N
         RuntimeMetadataPolicy(),
         store,
         clock=DeterministicClock(),
+        metric_registry=standard_registry(),
     )
     runner.connect()
     started = store.runs["runner-test"]["started"]["runtime"]["benchmark"]["libero_renderer"]

@@ -189,39 +189,23 @@ def validate_action_interface(doc, path):
     number(doc["control_frequency_hz"], f"{path}.control_frequency_hz")
 
 
-_PLUGIN_KEYS = {
-    "task.success": ("enabled",), "task.success_rate": ("enabled",),
-    "action.variance": ("enabled", "action_source"), "action.smoothness_1": ("enabled", "action_source"),
-    "action.smoothness_2": ("enabled", "action_source"), "failure.invalid_prediction_rate": ("enabled",),
-    "failure.action_modification_rate": ("enabled", "absolute_tolerance", "relative_tolerance"),
-    "failure.repeated_no_op_rate": ("enabled", "action_source", "norm_threshold", "minimum_consecutive_steps"),
-    "failure.gripper_flicker_rate": ("enabled", "action_source", "activation_threshold", "deadband", "flicker_window_steps", "minimum_dwell_steps"),
-    "failure.collision_rate": ("enabled", "required"), "system.inference_latency": ("enabled",),
-    "episode.length": ("enabled",), "system.control_frequency": ("enabled",),
-}
-
-
 def validate_metric_set(doc, path):
     header(doc, path, "metric_set", identified=True)
-    mapping(doc, path, required=("schema_version", "kind", "id", "required", "plugins"))
-    exact_type(doc["required"], list, f"{path}.required")
-    plugins = doc["plugins"]
-    if not isinstance(plugins, dict): raise ConfigSchemaError(f"{path}.plugins must be a mapping")
-    unknown = sorted(set(plugins) - set(_PLUGIN_KEYS))
-    if unknown: raise ConfigSchemaError(f"{path}.plugins contains unknown metric IDs: {', '.join(unknown)}")
-    for metric_id, config in plugins.items():
-        allowed = _PLUGIN_KEYS[metric_id]
-        mapping(config, f"{path}.plugins.{metric_id}", required=allowed)
-        exact_type(config["enabled"], bool, f"{path}.plugins.{metric_id}.enabled")
-        if "action_source" in config: enum(config["action_source"], ("applied", "requested"), f"{path}.plugins.{metric_id}.action_source")
-        for key in ("absolute_tolerance", "relative_tolerance", "norm_threshold", "activation_threshold", "deadband"):
-            if key in config: number(config[key], f"{path}.plugins.{metric_id}.{key}")
-        for key in ("minimum_consecutive_steps", "flicker_window_steps", "minimum_dwell_steps"):
-            if key in config: exact_type(config[key], int, f"{path}.plugins.{metric_id}.{key}")
-        if "required" in config: exact_type(config["required"], bool, f"{path}.plugins.{metric_id}.required")
-    enabled = {key for key, value in plugins.items() if value["enabled"]}
-    if any(item not in enabled for item in doc["required"]):
-        raise ConfigSchemaError(f"{path}.required must reference enabled plugins")
+    mapping(doc, path, required=("schema_version", "kind", "id", "metrics"))
+    non_empty_string(doc["id"], f"{path}.id")
+    metrics = doc["metrics"]
+    if not isinstance(metrics, dict) or not metrics:
+        raise ConfigSchemaError(f"{path}.metrics must be a non-empty mapping")
+    for alias, selection in metrics.items():
+        if not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", alias):
+            raise ConfigSchemaError(f"{path}.metrics aliases must be portable identifiers")
+        field = f"{path}.metrics.{alias}"
+        mapping(selection, field, required=("config", "enabled", "required"))
+        non_empty_string(selection["config"], field + ".config")
+        exact_type(selection["enabled"], bool, field + ".enabled")
+        exact_type(selection["required"], bool, field + ".required")
+        if selection["required"] and not selection["enabled"]:
+            raise ConfigSchemaError(f"{field}: a required metric must be enabled")
 
 
 def validate_protocol(doc, path):

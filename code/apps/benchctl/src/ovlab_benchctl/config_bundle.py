@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -46,6 +47,26 @@ def _sha256(path: Path) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _module_source_files(root):
+    """Retain selected resources beside module controls, excluding generated files."""
+    from .plugin_sources import _excluded_source_path
+    def unreadable(error):
+        raise ValueError(f"module source cannot be read: {error.filename}") from error
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=unreadable):
+        parent = Path(directory)
+        dirs[:] = sorted(name for name in dirs if not _excluded_source_path((parent / name).relative_to(root)))
+        for name in dirs:
+            if (parent / name).is_symlink():
+                raise ValueError(f"module source cannot be a symlink: {parent / name}")
+        for name in sorted(files):
+            source = parent / name
+            if _excluded_source_path(source.relative_to(root)):
+                continue
+            if source.is_symlink() or not source.is_file():
+                raise ValueError(f"module source must be a regular file: {source}")
+            yield source
 
 
 @dataclass(frozen=True)
@@ -121,7 +142,8 @@ class ConfigBundleBuilder:
         if not path.is_file() or path.is_symlink():
             raise ValueError(f"configuration must be a regular file: {path}")
         document = load(path)
-        if document.get("kind") != expected_kind:
+        if document.get("kind") != expected_kind and not (
+                expected_kind in {"metric", "metric_set"} and "extends" in document and "kind" not in document):
             raise ValueError(
                 f"{relative}.kind must equal {expected_kind!r}"
             )
@@ -141,7 +163,14 @@ class ConfigBundleBuilder:
                 raise ValueError(f"{relative}.type must match its parent")
             resolved = _merge(parent_document, document)
         if validate_document:
-            validate(resolved, relative, expected_kind, repository_root=self.repository_root)
+            if expected_kind == "metric":
+                from .extensions import ExtensionCatalog
+                from .module_catalog import normalize_module_config
+                from .policy_plugins import registry_path
+                normalize_module_config(ExtensionCatalog(self.repository_root, registry_path=registry_path(self.repository_root)),
+                                        resolved, relative, expected_kind="metric")
+            else:
+                validate(resolved, relative, expected_kind, repository_root=self.repository_root)
         return resolved
 
     @with_registry
@@ -180,9 +209,17 @@ class ConfigBundleBuilder:
             overlays[experiment_reference] = dumps(deployment_leaf)
         component_kinds = {"policy": "policy"} if kind == "deployment" else _COMPONENT_KINDS
         benchmark_provider = None
+        metric_provider_refs = set()
         for name, component_kind in component_kinds.items():
             reference = experiment_document["components"][name]
             component = self._extends_closure(reference, component_kind, selected)
+            if name == "metrics":
+                from .metric_selection import resolve_metric_selection
+                metrics = resolve_metric_selection(component, self.repository_root)
+                metric_provider_refs.update(metrics.providers.values())
+                for selection in component["metrics"].values():
+                    if selection["enabled"]:
+                        self._extends_closure(selection["config"], "metric", selected)
             if name == "benchmark" and component.get("provider"):
                 benchmark_provider = component["provider"]
                 from .benchmark_plugins import benchmark_for_document, call_benchmark
@@ -220,10 +257,13 @@ class ConfigBundleBuilder:
         plugin = (plugin_for_type(policy_doc["type"], self.repository_root, provider=policy_doc.get("provider")).descriptor
                   if policy_doc["type"] != "mock" else {})
         provider_refs = {plugin["provider_ref"]} if plugin.get("provider_ref") else set()
+        provider_refs.update(metric_provider_refs)
         project_ids = {Path(reference).parts[2] for reference in selected
                        if Path(reference).parts[:2] in {("plugins", "configs"), ("modules", "configs")} and len(Path(reference).parts) > 3}
         if plugin.get("project"):
             project_ids.add(plugin["project"])
+        from .extensions import ProviderRef
+        project_ids.update(ProviderRef.parse(ref).project for ref in metric_provider_refs)
         if kind == "experiment":
             benchmark_doc = self.load_component(experiment_document["components"]["benchmark"], "benchmark")
             if benchmark_doc.get("provider"):
@@ -266,6 +306,8 @@ class ConfigBundleBuilder:
                     candidates.append(path)
                 elif path.is_dir() and (path / "__init__.py").is_file():
                     candidates.extend(path.rglob("*"))
+            if category == "module":
+                candidates = _module_source_files(project_root)
             for source in candidates:
                 if source.is_symlink():
                     raise ValueError(f"plugin control source cannot be a symlink: {source}")
@@ -284,8 +326,14 @@ class ConfigBundleBuilder:
             for descriptor in registry_snapshot.get(table, {}).values():
                 if descriptor.get("provider_ref") in provider_refs or (not descriptor.get("provider_ref") and descriptor.get("project") in project_ids):
                     control_sources.update(descriptor.get("control_sources", []))
+        module_control_sources = set()
+        if catalog is not None:
+            for ref in metric_provider_refs:
+                module_control_sources.update(catalog.resolve_provider(ref).descriptor["control_sources"])
+        control_sources.update(module_control_sources)
         for source_id in sorted(control_sources):
-            source_root = Path(control_source_root(source_id, self.repository_root, registry_snapshot)).resolve()
+            source_root = (catalog.source_root(source_id) if source_id in module_control_sources else
+                           Path(control_source_root(source_id, self.repository_root, registry_snapshot))).resolve()
             candidates = [source_root / "pyproject.toml"]
             if (source_root / "src").is_dir():
                 candidates.extend((source_root / "src").rglob("*"))
@@ -294,12 +342,15 @@ class ConfigBundleBuilder:
                     candidates.append(path)
                 elif path.is_dir() and (path / "__init__.py").is_file():
                     candidates.extend(path.rglob("*"))
+            if source_id in module_control_sources:
+                candidates = _module_source_files(source_root)
             for source in candidates:
                 if source.is_symlink():
                     raise ValueError(f"plugin control source cannot be a symlink: {source}")
                 if not source.is_file() or "__pycache__" in source.parts or source.suffix in {".pyc", ".pyo"}:
                     continue
-                relative = f"plugins/sources/{source_id}/{source.relative_to(source_root).as_posix()}"
+                category = "modules" if source_id in module_control_sources else "plugins"
+                relative = f"{category}/sources/{source_id}/{source.relative_to(source_root).as_posix()}"
                 selected.add(relative)
                 extra_sources[relative] = source
 
@@ -315,6 +366,8 @@ class ConfigBundleBuilder:
             registry=registry_snapshot,
         )
         for source_id in control_sources:
+            if source_id in module_control_sources:
+                continue
             if registry_snapshot["sources"][source_id]["kind"] == "local":
                 registry_snapshot["sources"][source_id]["path"] = f"configs/plugins/sources/{source_id}"
         # Keep only declarations whose code/resources belong to this run.
@@ -340,6 +393,7 @@ class ConfigBundleBuilder:
             value["path"] = f"configs/plugins/projects/{owner}" if owner else f"external/{name}"
         if catalog is not None:
             refs = [value["provider_ref"] for value in descriptors if value.get("provider_ref")]
+            refs.extend(metric_provider_refs)
             config_refs = [f"{Path(reference).parts[0][:-1]}://{Path(reference).parts[2]}/{'/'.join(Path(reference).parts[3:])}"
                            for reference in selected if Path(reference).parts[:2] in {("plugins", "configs"), ("modules", "configs")}]
             snapshot = catalog.snapshot(provider_refs=refs, config_refs=config_refs)
@@ -350,7 +404,8 @@ class ConfigBundleBuilder:
                 for source_name in catalog.project_manifest(project_id).get("sources", {}):
                     source_id = f"{project_id}/{source_name}"
                     if source_id in control_sources:
-                        portable_locations["sources"][source_id] = f"configs/plugins/sources/{source_id}"
+                        category = "modules" if source_id in module_control_sources else "plugins"
+                        portable_locations["sources"][source_id] = f"configs/{category}/sources/{source_id}"
             selected_registration = {**registration, "projects": {name: value for name, value in registration["projects"].items() if name in project_ids}}
             selected_registration = deepcopy(selected_registration)
             selected_registration["infrastructure"] = {"sources": {}, "builds": {}}
@@ -388,6 +443,9 @@ class ConfigBundleBuilder:
                     if relative in overlays else _sha256(extra_sources.get(relative) or self._source(relative))
                 ),
                 **({"source_sha256": _sha256(self._source(relative))} if relative in overlays and self._source(relative).is_file() else {}),
+                **({"executable": extra_sources[relative].stat().st_mode & 0o111}
+                   if relative.startswith(("modules/projects/", "modules/sources/"))
+                   and relative in extra_sources else {}),
             }
             for relative in sorted(selected)
         )
@@ -430,7 +488,7 @@ class ConfigBundleBuilder:
                     shutil.copyfile(source, target)
                 if target.stat().st_size != item["size"] or _sha256(target) != item["sha256"]:
                     raise ValueError(f"configuration or plugin source changed after bundling: {relative}")
-                target.chmod(0o444)
+                target.chmod(0o444 | int(item.get("executable", 0)))
             manifest = root / ".ovlab-bundle.json"
             manifest.write_text(
                 json.dumps(bundle.document(), indent=2, sort_keys=True) + "\n",

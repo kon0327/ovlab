@@ -1,16 +1,34 @@
 """Validate the shared contract for plugin-provided read-only directories."""
 import csv
+from collections.abc import Mapping
 import io
 from pathlib import Path, PurePosixPath
 import re
 
 from .errors import ConfigCompatibilityError
 
-_RESERVED = tuple(map(PurePosixPath, ("/opt/ovlab/configs", "/checkpoints/resolved", "/checkpoints/base", "/var/lib/ovlab/training-run", "/run/ovlab", "/tmp")))
+_RESERVED = tuple(map(PurePosixPath, ("/opt/ovlab/configs", "/opt/ovlab/module-artifact", "/usr/share/ovlab",
+                                   "/checkpoints/resolved", "/checkpoints/base", "/var/lib/ovlab/training-run", "/run/ovlab", "/tmp")))
 _ENV_RESERVED = {"OVLAB_ROOT", "OVLAB_EXTENSION_REGISTRY", "OVLAB_PLUGIN_REGISTRY", "OVLAB_EXPERIMENT_CONFIG",
                  "OVLAB_CONFIG_BUNDLE_PATH", "OVLAB_CONFIG_BUNDLE_SHA256", "OVLAB_RESOLVED_CHECKPOINT_ID",
                  "OVLAB_RESOLVED_CHECKPOINT_CONTAINER_PATH", "OVLAB_CHECKPOINT_REVISION", "OVLAB_CHECKPOINT_SHA256",
-                 "OVLAB_LOCAL_PROFILE", "OVLAB_EXECUTION_PROFILE", "OVLAB_DEPLOYMENT_PROFILE"}
+                 "OVLAB_LOCAL_PROFILE", "OVLAB_EXECUTION_PROFILE", "OVLAB_DEPLOYMENT_PROFILE",
+                 "OVLAB_METRIC_EXECUTION", "OVLAB_MODULE_ARTIFACT_ROOT", "OVLAB_MODULE_STORE"}
+
+
+def _reserved_environment(key):
+    return key in _ENV_RESERVED or key.startswith(("OVLAB_CHECKPOINT_", "OVLAB_RESOLVED_"))
+
+
+def validate_runtime_environment(environment):
+    """Plugin variables cannot replace core controls inherited from an image."""
+    if not isinstance(environment, Mapping) or any(
+        not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+        or not isinstance(value, str) or _reserved_environment(key)
+        for key, value in environment.items()
+    ):
+        raise ConfigCompatibilityError("plugin environment contains invalid or OVLAB-reserved runtime controls")
+    return dict(environment)
 
 
 def validate_runtime_mounts(mounts, *, check_files=False, protect_tmp=True):
@@ -34,7 +52,7 @@ def validate_runtime_mounts(mounts, *, check_files=False, protect_tmp=True):
         targets.append(container)
         key = mount.get("environment")
         if key is not None:
-            if not isinstance(key, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", key) or key in _ENV_RESERVED or key.startswith(("OVLAB_CHECKPOINT_", "OVLAB_RESOLVED_")) or key in environment:
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", key) or _reserved_environment(key) or key in environment:
                 raise ConfigCompatibilityError("plugin mount environment variable is invalid, reserved or duplicated")
             environment.add(key)
         required = mount.get("required_files", [])

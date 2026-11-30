@@ -1,0 +1,165 @@
+{
+  "schema_version": "ovlab.extension/v1",
+  "id": "metrics-standard",
+  "category": "module",
+  "version": "0.2.0",
+  "description": "Standard scientific metrics for immutable OVLAB traces.",
+  "sources": {},
+  "providers": {
+    "task-success": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:task_success",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "task-success-rate": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:task_success_rate",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "action-variance": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:action_variance",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "action-smoothness-1": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:action_smoothness_1",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "action-smoothness-2": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:action_smoothness_2",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "invalid-prediction-rate": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:invalid_prediction_rate",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "action-modification-rate": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:action_modification_rate",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "repeated-no-op-rate": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:repeated_no_op_rate",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "gripper-flicker-rate": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:gripper_flicker_rate",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "collision-rate": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:collision_rate",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "inference-latency": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:inference_latency",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "episode-length": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:episode_length",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    },
+    "control-frequency": {
+      "kind": "metric",
+      "api_version": "1",
+      "entrypoint": "ovlab_metrics_standard.plugin:control_frequency",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {
+        "requirements": "locks/runtime.requirements.txt"
+      }
+    }
+  },
+  "configs": {
+    "root": "configs",
+    "templates": {
+      "metric": [
+        "metrics/task-success.yaml",
+        "metrics/task-success-rate.yaml",
+        "metrics/action-variance.yaml",
+        "metrics/action-smoothness-1.yaml",
+        "metrics/action-smoothness-2.yaml",
+        "metrics/invalid-prediction-rate.yaml",
+        "metrics/action-modification-rate.yaml",
+        "metrics/repeated-no-op-rate.yaml",
+        "metrics/gripper-flicker-rate.yaml",
+        "metrics/collision-rate.yaml",
+        "metrics/inference-latency.yaml",
+        "metrics/episode-length.yaml",
+        "metrics/control-frequency.yaml",
+        "examples/metric.yaml"
+      ],
+      "metric_set": [
+        "metric-set/default.yaml",
+        "examples/metric-set.yaml"
+      ]
+    }
+  }
+}

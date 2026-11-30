@@ -2,6 +2,7 @@
 
 import pytest
 
+from helpers.metric_modules import standard_registry
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_runner import (
     ActionExecutionMode, ActionExecutionPolicy, DeterministicClock, ExperimentRunner,
@@ -20,7 +21,7 @@ from ovlab_runner import (
 def test_chunk_modes_preserve_prediction_and_chunk_indices(policy, horizon, expected_indices, expected_predictions) -> None:
     store = InMemoryRunArtifactStore()
     plan = runner_plan(action_execution_policy=policy)
-    runner = ExperimentRunner(plan, TrackingBenchmark(maximum_steps=3), TrackingPolicy(horizon=horizon), store, clock=DeterministicClock())
+    runner = ExperimentRunner(plan, TrackingBenchmark(maximum_steps=3), TrackingPolicy(horizon=horizon), store, clock=DeterministicClock(), metric_registry=standard_registry())
     runner.connect()
     runner.run()
     episode = next(iter(store.runs["runner-test"]["episodes"].values()))
@@ -43,6 +44,7 @@ def test_early_termination_discards_remaining_chunk() -> None:
     runner = ExperimentRunner(
         runner_plan(action_execution_policy=ActionExecutionPolicy(ActionExecutionMode.OPEN_LOOP_CHUNK)),
         TrackingBenchmark(maximum_steps=1), TrackingPolicy(horizon=3), store, clock=DeterministicClock(),
+        metric_registry=standard_registry(),
     )
     runner.connect(); runner.run()
     trace = next(iter(store.runs["runner-test"]["episodes"].values()))["trace"]

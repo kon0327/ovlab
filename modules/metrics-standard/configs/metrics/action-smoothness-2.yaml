@@ -1,0 +1,5 @@
+schema_version: "0.1.0"
+kind: metric
+provider: module:metric:metrics-standard/action-smoothness-2
+settings:
+  action_source: "applied"

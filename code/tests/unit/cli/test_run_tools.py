@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from helpers.metric_modules import standard_registry
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_benchctl.application import _readable_run_id
 from ovlab_runner import (
@@ -50,6 +51,7 @@ def completed_run(tmp_path):
     runner = ExperimentRunner(
         runner_plan(), TrackingBenchmark(maximum_steps=3), TrackingPolicy(), store,
         clock=DeterministicClock(),
+        metric_registry=standard_registry(),
         configuration_snapshot=RunConfigurationSnapshot(
             'schema_version: "0.1.0"\nkind: scientific_experiment\n',
             f'scientific_config_hash: {HASH_A}\nexecution_config_hash: {HASH_B}\n',
@@ -111,11 +113,13 @@ def test_integrity_inventory_detects_report_tampering(completed_run):
 
 def test_offline_recomputation_preserves_trace_and_complete_results(completed_run):
     before = _tree_hash(completed_run)
-    result = recompute_run_metrics(completed_run)
-    assert result["metric_api"] == "ovlab-metrics/offline@0.1.0"
+    result = recompute_run_metrics(completed_run, registry=standard_registry())
+    assert result["metric_api"] == "ovlab-metrics/offline@0.2.0"
     assert result["all_results_agree"] is True
     assert result["original_trace_modified"] is False
     assert result["episode_count"] == 1
+    assert result["checked_scopes"] == ["episode", "task"]
+    assert result["task_count"] == 1 and result["task_comparisons"][0]["agree"]
     comparison = result["comparisons"][0]
     assert comparison["recorded"] == comparison["recomputed"]
     assert _tree_hash(completed_run) == before
@@ -123,7 +127,6 @@ def test_offline_recomputation_preserves_trace_and_complete_results(completed_ru
 
 @pytest.mark.parametrize(("arguments", "expected"), [
     (("run", "--verify"), "verified"),
-    (("report", "recompute"), True),
 ])
 def test_run_tools_json_subprocess_contract(completed_run, arguments, expected):
     completed = subprocess.run(
@@ -134,7 +137,20 @@ def test_run_tools_json_subprocess_contract(completed_run, arguments, expected):
     assert completed.returncode == 0 and completed.stderr == ""
     payload = json.loads(completed.stdout)
     assert payload["status"] == "success"
-    if arguments == ("run", "--verify"):
-        assert payload["result"]["verified_runs"][0]["integrity"] == expected
-    else:
-        assert payload["result"]["all_results_agree"] is expected
+    assert payload["result"]["verified_runs"][0]["integrity"] == expected
+
+
+def test_public_recompute_rejects_historical_run_without_locked_execution(completed_run):
+    before = _tree_hash(completed_run)
+    completed = subprocess.run(
+        [str(REPOSITORY / "ovlab"), "report", "recompute", str(completed_run), "--json"],
+        cwd=REPOSITORY,
+        env={**os.environ, "OVLAB_RUNS_ROOT": str(completed_run.parent), "OVLAB_REPORTING_RUNTIME": "host"},
+        text=True, capture_output=True,
+    )
+    assert completed.returncode != 0
+    payload = json.loads(completed.stdout)
+    assert payload["status"] == "error"
+    assert "no locked metric providers" in payload["errors"][0]["message"]
+    assert "recomputation is unavailable" in payload["errors"][0]["message"]
+    assert _tree_hash(completed_run) == before

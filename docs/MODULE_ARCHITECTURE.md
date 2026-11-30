@@ -1,7 +1,7 @@
 # Metric and report modules: implementation plan
 
-Status: audited plan; **phase 1 foundation implemented and qualified below**.
-Production metric/report activation remains in phases 2 and 3. Baseline:
+Status: **phases 1 and 2 implemented and qualified below**.
+Independent report activation is in progress in phase 3. Baseline:
 `ce0e4d34ae991b584873d8d0f08d473cda457b9a`, 2026-11-25.
 The preceding plugin migration and its qualification are recorded in
 [EXTENSION_ARCHITECTURE.md](EXTENSION_ARCHITECTURE.md). Rebuilt-image CLI
@@ -332,3 +332,60 @@ frozen check output, runtime proof, retained source artifacts and negative-contr
 output. The developer entry point is [MODULES.md](MODULES.md). These checks qualify
 the new foundation and isolated SDK execution; they do not claim that existing
 production experiments already select module metrics/reports.
+
+
+## Phase 2 implementation and qualification
+
+All 13 standard methods and their configuration classes now live in the
+independent `modules/metrics-standard` project, selected through the common
+registry. The default set retains the previous 11 methods. Core owns generic
+requirements, result validation and an explicit scope-aware dependency DAG; it
+contains no success/success-rate dispatch or default concrete registry.
+Scientific method bodies, units and defaults are unchanged. Run-scope execution
+is explicitly rejected until its canonical persistence contract is available.
+
+Evaluation freezes the selected methods/configuration/source closure before
+native initialization and composes it over the benchmark image. Offline
+recomputation uses a separate, exact recorded neutral image and durable artifact;
+it compares both episode and task results. Missing exact sources fail before
+factory execution. Frozen source handoff preserves project resources and
+executable bits, and identical relocated source namespaces are rebound without
+purging SDK or standard-library modules.
+
+The broad regression gate passed **1514 tests, with two optional browser skips**.
+The final source-closure gate passed **47 tests**. QuIC qualification uses the
+registered vendor commit rather than the older package installed on the host.
+
+Real CLI qualification on 2026-11-26 rebuilt all ten production role images
+through isolated remote source acquisition, then passed:
+
+- Independent CPU model/benchmark plugin evaluation: three episodes and three
+  task aggregates. Recompute agreed in both scopes; all **58 canonical files**
+  retained their hashes. Report and isolated export integrity passed.
+- QuIC training -> finalized checkpoint -> native LIBERO evaluation -> report
+  and export. Training performed three optimizer steps; checkpoint verification
+  passed. Recompute agreed for the episode and task; all **43 evaluation** and
+  **28 training canonical files** retained their hashes. This tests pipeline
+  behavior, not trained policy quality.
+- Both recomputations succeeded with an intentionally invalid mutable
+  `OVLAB_REPORTING_IMAGE` override, proving selection of the exact recorded
+  recompute image rather than a current reporting tag.
+
+The GPU workflow is
+`plugin-pipeline-smoke_2026-11-26_18-52-33_cff83ff12b`; finalized checkpoint
+`checkpoint-9cf00be2436b8982489f02b1cc65e831`. CPU and GPU evaluations used the
+same metric module hash
+`f9f1be9b90ccb50d1b15984c47dbfe6ac6f04df92bc26673ee4b77adc6334115`
+and exact recompute image
+`sha256:65119c4498b00c0a13eff60bcf95e5ee6b9fef9f380bf8ed2fee26ed9dc6a812`.
+The evaluation and recompute artifacts are respectively
+`module-ff8eee71f25cad07f98ef51bbb76f27a9cb85fc84b951d1407176c0e463ccb24`
+and `module-9777998604035d1e024ca899f6ae1f8ef990de3a09ed91c55287c691b3202a5f`.
+
+Local logs, image identities and structured CPU/GPU evidence are retained under
+`/tmp/ovlab-phase2-qualification/`. Successful GPU canonical runs, checkpoint,
+reports and exact execution artifacts are retained in the configured data root.
+Temporary CPU authoring configs and CPU-only images were removed. Existing user
+containers, external checkouts and local deployment settings were preserved.
+Production reports in this phase still use the existing presentation engines;
+independent report activation is the next commit gate.

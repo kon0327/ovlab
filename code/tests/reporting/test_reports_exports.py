@@ -14,12 +14,13 @@ from urllib.parse import unquote, urlsplit
 import numpy as np
 import pytest
 
+from helpers.metric_modules import standard_registry
 from helpers.contexts import make_run_context
 from helpers.mock_specs import mock_action_spec
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_benchctl.application import OvlabApplication
 from ovlab_core.contracts import ActionPrediction, ExecutedAction, PredictionId, StepId
-from ovlab_metrics import ActionSequenceMetricConfig, ActionSource
+from ovlab_metrics_standard.config import ActionSequenceMetricConfig, ActionSource
 from ovlab_runner import (
     ArtifactError, AutomaticDerivedReporter, DerivedReportEngine, DeterministicClock,
     ExperimentRunner, ExportEngine, FilesystemRunArtifactStore, ReportProfile,
@@ -282,7 +283,8 @@ def test_interactive_eval_chunk_alignment_and_script_escaping(tmp_path):
     run_id = _run_id("interactive-chunk")
     plan = runner_plan(run_context=make_run_context(run_id=run_id, seed=5))
     runner = ExperimentRunner(plan, TrackingBenchmark(maximum_steps=3), TrackingPolicy(horizon=2),
-        FilesystemRunArtifactStore(tmp_path / "runs"), clock=DeterministicClock(), configuration_snapshot=_snapshot())
+        FilesystemRunArtifactStore(tmp_path / "runs"), clock=DeterministicClock(), configuration_snapshot=_snapshot(),
+        metric_registry=standard_registry())
     runner.connect(); runner.run()
     source = tmp_path / "runs" / run_id
     model = build_eval_dashboard(source, build_report_model(source))
@@ -379,6 +381,7 @@ def _canonical_run(
     runner = ExperimentRunner(
         plan, benchmark_type(maximum_steps=maximum_steps), TrackingPolicy(), FilesystemRunArtifactStore(root),
         clock=DeterministicClock(), configuration_snapshot=_snapshot(),
+        metric_registry=standard_registry(),
     )
     runner.connect(); runner.run()
     return run_id, root / run_id
@@ -548,6 +551,7 @@ def test_time_limit_is_visible_non_success_with_terminal_reason_table(tmp_path):
         plan, TrackingBenchmark(maximum_steps=2, terminal_outcomes=("time_limit",)),
         TrackingPolicy(), FilesystemRunArtifactStore(runs), clock=DeterministicClock(),
         configuration_snapshot=_snapshot(),
+        metric_registry=standard_registry(),
     )
     runner.connect(); runner.run()
 
@@ -587,6 +591,7 @@ def test_failed_task_is_distinct_from_report_or_infrastructure_failure(tmp_path)
         plan, TrackingBenchmark(maximum_steps=2, terminal_outcomes=("failure",)),
         TrackingPolicy(), FilesystemRunArtifactStore(runs), clock=DeterministicClock(),
         configuration_snapshot=_snapshot(),
+        metric_registry=standard_registry(),
     )
     runner.connect(); runner.run()
     model = build_report_model(runs / run_id)
@@ -610,6 +615,7 @@ def test_interrupted_partial_run_renders_available_evidence(tmp_path):
         plan, TrackingBenchmark(maximum_steps=3), InterruptedPolicy(),
         FilesystemRunArtifactStore(runs), clock=DeterministicClock(),
         configuration_snapshot=_snapshot(),
+        metric_registry=standard_registry(),
     )
     runner.connect()
     with pytest.raises(KeyboardInterrupt):
@@ -634,6 +640,7 @@ def test_automatic_partial_then_final_report_lifecycle(tmp_path):
     runner = ExperimentRunner(
         plan, TrackingBenchmark(maximum_steps=2), TrackingPolicy(), FilesystemRunArtifactStore(runs),
         clock=DeterministicClock(), postprocessor=reporter, configuration_snapshot=_snapshot(),
+        metric_registry=standard_registry(),
     )
     runner.connect(); runner.run()
     profile_root = derived / run_id / "libero-task-default"

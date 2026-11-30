@@ -106,6 +106,8 @@ def external_plugin(tmp_path, monkeypatch):
     (root / 'deploy/docker/base-images.lock').write_text('fixture base lock')
     (root / 'VERSION').write_text('0.2.0')
     shutil.copytree(ROOT / 'examples/benchmark-plugin', root / 'examples/benchmark-plugin')
+    shutil.copytree(ROOT / 'modules/metrics-standard', root / 'modules/metrics-standard',
+                    ignore=shutil.ignore_patterns('__pycache__', '*.egg-info', 'build', 'dist'))
     registry = json.loads((ROOT / 'examples/benchmark-plugin/registry.json').read_text())
     shutil.copyfile(ROOT / 'examples/policy-plugin/configs/resources.yaml', root / 'configs/resources/registry.yaml')
     write_registry(root, registry)
@@ -391,12 +393,13 @@ def test_bundled_experiment_resolves_and_serves_without_git_or_source_inspection
     import ovlab_remote_policy.service
 
     root = external_plugin
-    registry = registry_document(root)
+    manifest_path = root / 'examples/policy-plugin/extension.json'
+    registry = json.loads(manifest_path.read_text())
     remote = {'kind': 'git', 'url': 'https://example.invalid/model.git', 'commit': 'a' * 40}
     registry['sources']['remote-model'] = remote
-    registry['plugins']['plugin:policy:example-policy/constant']['sources'].append('remote-model')
-    registry['builds']['example-policy/policy-example']['sources'].append('remote-model')
-    write_registry(root, registry)
+    registry['providers']['constant']['sources'].append('remote-model')
+    registry['builds']['policy-example']['sources'].append('remote-model')
+    manifest_path.write_text(json.dumps(registry))
     experiment = 'experiments/evaluation/example-plugin.yaml'
     resolver = ConfigResolver(root / 'configs', repository_root=root)
     host = resolver.resolve(experiment, local_profile='configs/local/example.yaml', environment={})
@@ -404,7 +407,7 @@ def test_bundled_experiment_resolves_and_serves_without_git_or_source_inspection
     bundle = builder.build(experiment, None)
     # Image source trees have no checkout metadata. A local project can also
     # differ from the frozen bundle after it was built on the host.
-    copied = root / 'external/remote-model'
+    copied = root / 'external/extensions/example-policy/remote-model'
     copied.mkdir(parents=True)
     (copied / 'model.py').write_text('# copied into the image without .git\n')
     (root / 'examples/policy-plugin/README.md').write_text('changed after bundling')
@@ -431,6 +434,7 @@ def test_bundled_experiment_resolves_and_serves_without_git_or_source_inspection
         shutil.copytree(config, worker_root / 'configs')
         config = worker_root / 'configs'
         environment = {
+            'OVLAB_EXTENSION_REGISTRY': str(config / 'extensions/registry.json'),
             'OVLAB_PLUGIN_REGISTRY': str(config / 'plugins/registry.json'),
             'OVLAB_LOCAL_PROFILE': str(config / 'plugins/runtime-profile.yaml'),
         }
@@ -439,7 +443,7 @@ def test_bundled_experiment_resolves_and_serves_without_git_or_source_inspection
         )
         assert worker.scientific_config == host.scientific_config
         assert worker.scientific_config_hash == host.scientific_config_hash
-        assert worker.scientific_config['policy_plugin']['sources']['remote-model'] == remote
+        assert worker.scientific_config['policy_plugin']['sources']['example-policy/remote-model'] == remote
         # Exercise the evaluation service path too; standalone deploy uses a
         # different resolver and did not expose this regression.
         app = OvlabApplication(worker_root, environment=environment)

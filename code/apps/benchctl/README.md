@@ -10,8 +10,10 @@ select a concrete model implicitly.
 
 | Reference | Owner |
 | --- | --- |
-| `ovlab://metrics/default.yaml` | Tracked OVLAB defaults under `config/`. |
+| `ovlab://protocols/default.yaml` | Generic OVLAB defaults under `config/`, alongside interfaces and artifacts. |
 | `plugin://openvla/policy/default.yaml` | Defaults in a registered plugin project. |
+| `plugin://libero/benchmark/default.yaml` | Benchmark defaults in the LIBERO project. |
+| `module://metrics-standard/metric-set/default.yaml` | The metric module's explicit default 11-method selection. |
 | `policy/my-model.yaml` | An explicit user extension under ignored `configs/`. |
 | `experiments/my-study.yaml` | An ignored user experiment selected by path. |
 
@@ -22,8 +24,17 @@ The maintained verification scenarios live in `examples/experiments/`.
 
 The strict YAML subset rejects duplicate/unknown keys, anchors, aliases, tags,
 multi-document files and reference traversal. Relative `extends` stays within
-its configuration origin; explicit `plugin://` and `ovlab://` references cross
-origins. Mappings merge recursively; sequences and scalars replace their parent.
+its configuration origin; explicit `plugin://`, `module://` and `ovlab://`
+references cross origins. Mappings merge recursively; sequences and scalars
+replace their parent.
+
+A `metric_set` maps user aliases to metric `config` references with explicit
+`enabled` and `required` flags. The standard module registers 13 methods; its
+default selects 11. Users can `extends` a metric config to override provider-owned
+`settings`, then select it from an extended metric set. Resolution records finite
+normalized JSON settings, exact method versions and selected provider/source
+locks. Dependencies must be explicitly selected with compatible scopes and exact
+method versions; aliases do not change scientific identities.
 
 `ConfigResolver.resolve()` composes complete documents, resolves checkpoint,
 device and artifact resources through an explicitly selected machine profile,
@@ -37,6 +48,11 @@ Docker deployments freeze the selected transitive configuration closure and
 required plugin control code into a deterministic read-only bundle. Both workers
 receive the same bundle. Checkpoints are verified separately and mounted
 read-only; large weights stay outside plugin Git projects and runtime images.
+The host freezes selected metric modules and composes evaluation and recompute
+images over their role bases. Numerical module dependencies are installed during
+image builds and execute in the selected workers; they are not added to the host
+control environment or policy image. Workers validate factory identity, scopes,
+requirements, normalized config and each result before canonical persistence.
 
 ## CLI and developer workflow
 
@@ -64,7 +80,13 @@ phase evidence and checkpoint bindings. Persistent model services use `deploy`;
 `deploy serve` runs a foreground service and `deploy connect` checks its
 compatibility with an explicit experiment. Plugin commands select project IDs;
 variants and supported options appear in `plugin inspect`. `report recompute`
-audits recorded episode metrics without modifying canonical data. See
+audits the complete recorded episode and task result sets without modifying
+canonical data. It requires the run's exact recorded recompute image, artifact,
+source/config locks and method versions; it never substitutes a latest module
+or host runtime. Historical runs without those locks retain canonical integrity
+verification, but exact module replay is unavailable. Report SDK registration
+and isolated builds are available; production report-module activation remains
+Phase 3. See
 [CLI_README.md](CLI_README.md) for selectors, transport and configuration modes.
 
 `OVLAB_LOCAL_PROFILE` or the explicit profile option selects machine settings;

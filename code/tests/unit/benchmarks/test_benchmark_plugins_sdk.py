@@ -1,4 +1,5 @@
 """Independent benchmark control contracts and a CPU runner/report smoke."""
+
 from dataclasses import dataclass, replace
 import hashlib
 import json
@@ -7,6 +8,7 @@ import sys
 
 import pytest
 
+from helpers.metric_modules import standard_registry
 from helpers.contexts import make_run_context
 from helpers.mock_benchmark import MockBenchmark
 from helpers.mock_policy import MockPolicy
@@ -229,7 +231,8 @@ def test_cpu_plugin_runs_through_metrics_canonical_verification_and_report(tmp_p
     resolved = f"scientific_config_hash: {scientific_hash}\nexecution_config_hash: {execution_hash}\n"
     snapshot = RunConfigurationSnapshot(source, resolved, scientific_hash, execution_hash)
     runner = ExperimentRunner(plan, benchmark, MockPolicy(), store, clock=DeterministicClock(),
-                              configuration_snapshot=snapshot)
+                              configuration_snapshot=snapshot,
+        metric_registry=standard_registry())
     try:
         connection = runner.connect()
         validate_runtime_capabilities(plugin.describe_capabilities(settings), benchmark.capabilities)
@@ -239,7 +242,7 @@ def test_cpu_plugin_runs_through_metrics_canonical_verification_and_report(tmp_p
     assert tuple(task.task_id for task in connection.selected_tasks) == selected.task_ids
     run_path = store._run_path(plan.run_context.run_id)
     assert verify_run(run_path)["integrity"] == "verified"
-    recomputed = recompute_run_metrics(run_path)
+    recomputed = recompute_run_metrics(run_path, registry=standard_registry())
     assert recomputed["all_results_agree"] and recomputed["episode_count"] == 2
     report = build_run_report(run_path)
     assert report["status"] == "completed" and len(report["episodes"]) == 2
@@ -257,10 +260,10 @@ def test_static_preflight_checks_opaque_tasks_without_initializing_adapters():
     policy_capabilities = policy._initialize(make_run_context())
     plan = runner_plan(selected_task_ids=(TaskId("toy/push"),))
     report = preflight_components(plan, plugin.describe_capabilities(settings), policy_capabilities,
-                                  catalog.tasks, MetricRegistry.default())
+                                  catalog.tasks, standard_registry())
     assert report.selected_tasks[0].task_id == TaskId("toy/push")
     assert policy.state is AdapterState.CREATED
     with pytest.raises(ConnectionError, match="do not exist"):
         preflight_components(runner_plan(selected_task_ids=(TaskId("unknown/task"),)),
                              plugin.describe_capabilities(settings), policy_capabilities,
-                             catalog.tasks, MetricRegistry.default())
+                             catalog.tasks, standard_registry())

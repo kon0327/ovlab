@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from helpers.training_profiles import make_repository, training_document
+from helpers.metric_modules import standard_registry
 from helpers.evaluation_fixtures import write_evaluation_fixtures
 from ovlab_core.experiment_scope import ExperimentScope
 from ovlab_benchctl.checkpointing import checkpoint_spec_from_snapshot, CheckpointResolutionError
@@ -318,6 +319,7 @@ def run_fixture_workflow(resources, monkeypatch, *, finalized=True):
             parent = ExperimentScope(instance, tuple(node.split('/'))).runs_root(resources.data / 'runs', 'evaluate')
             artifacts = FilesystemRunArtifactStore(parent)
             runner = ExperimentRunner(runner_plan(), TrackingBenchmark(maximum_steps=2), TrackingPolicy(), artifacts,
+                metric_registry=standard_registry(),
                 clock=DeterministicClock(), configuration_snapshot=RunConfigurationSnapshot(
                     'schema_version: "0.1.0"\nkind: scientific_experiment\n',
                     'scientific_config_hash: ' + 'a'*64 + '\nexecution_config_hash: ' + 'b'*64 + '\n', 'a'*64, 'b'*64))
