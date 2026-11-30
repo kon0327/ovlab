@@ -516,8 +516,8 @@ local machine profile and deployment `.env` were preserved.
 
 Structured local/Git/final-recipe evidence, matrix results, negative-control
 output and the scoped cleanup receipt are retained under
-`/tmp/ovlab-phase4-qualification/`. The initially blocked native fresh build is qualified in the GitHub checkout
-follow-up below. Optional browser automation remains unqualified. Extracting model/benchmark projects into
+`/tmp/ovlab-phase4-qualification/`. The initially blocked native fresh build and optional report browser checks
+are qualified in the GitHub checkout and browser follow-ups below. Extracting model/benchmark projects into
 separate remote repositories is subsequent work; modules already support those
 registered source contracts, and generic bundled modules can remain in OVLAB.
 
@@ -577,5 +577,44 @@ removed. Successful canonical/report/module artifacts and exact images remain
 available; pre-existing user containers and their volume were preserved.
 Build/runtime logs, source and image receipts, copied verification inputs and
 cleanup evidence are retained in `/tmp/ovlab-github-build-3krw65zi/`.
-This closes the earlier fresh LIBERO build qualification gap. Optional browser
-automation remains the outstanding verification item.
+This closes the earlier fresh LIBERO build qualification gap. The browser
+follow-up below closes the remaining report UI verification item.
+
+
+### Automated report browser qualification
+
+On 2026-11-30, the previously optional report browser gate passed with real
+headless Chromium. The qualified environment is a standalone CPU venv built
+from `ovlab-tester` Python 3.10.20, with no inherited site packages and no Torch,
+TensorFlow, Transformers or LIBERO installation. Rendering uses the existing
+hashed reporting requirements; optional tooling pins pytest 9.1.1,
+Playwright 1.65.2 and greenlet 3.5.6. Chromium is **159.0.8154.6** (Playwright
+headless-shell revision 1255). No production renderer changes were needed.
+
+All **11 browser tests passed with zero skips** through the new explicit
+`deploy/scripts/test-report-browser.sh` command. The complete reporting suite
+also passed **55 tests with zero skips** in that same CPU environment. Coverage
+includes keyboard reference selection and zero/missing values, mobile table
+scrolling, Escape/focus behavior for figure previews, exact small numbers, sparse
+series, parameter filtering, mobile stage labels and lazy evaluation/training
+and complete-evidence loading.
+
+The explicit gate verifies that Chromium launches before test collection.
+Negative controls confirmed failure when either Playwright or its matching
+browser is absent, rather than successful execution through skips. Setup and
+repeatable commands are documented in the tester environment README; browser
+packages and binaries remain outside production images and Git.
+
+A separate real-artifact smoke opened the native LIBERO evaluation report from
+the clean GitHub build above and the qualified QuIC training report. Both worked
+at a 390-pixel viewport with the browser context offline, without document
+horizontal overflow, JavaScript errors or HTTP/HTTPS requests. Episode and
+training data loaded only on request.
+The evaluate canonical input retained all **43 files** unchanged.
+The train canonical input retained all **28 files** unchanged.
+
+The usable browser environment and binary cache are retained under ignored
+`.ovlab-env/` for subsequent checks; temporary browser contexts were closed.
+Logs, exact package/browser identities, missing-dependency controls and mobile
+screenshots are retained in `/tmp/ovlab-browser-qualification/`. Both outstanding
+verification items from the module rollout are now closed.

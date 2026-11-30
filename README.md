@@ -215,6 +215,11 @@ conda run -n ovlab-tester deploy/scripts/test.sh \
 
 GPU and policy-specific smoke tests remain isolated in their corresponding policy environments.
 
+Automated report UI checks use Playwright and headless Chromium. Follow the
+[browser environment setup](deploy/environments/ovlab-tester/README.md#report-browser-tests),
+then run `bash deploy/scripts/test-report-browser.sh -q`. This explicit gate
+fails when the browser is unavailable instead of treating skipped tests as a pass.
+
 The experimental QuIC integration, portable method, isolated images and
 supported migration scope are described in [QuIC migration](docs/QUIC_MIGRATION.md).
 Shared training variants use the [ablation workflow](docs/ABLATIONS.md).
