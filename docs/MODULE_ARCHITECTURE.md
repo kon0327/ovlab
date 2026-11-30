@@ -516,8 +516,8 @@ local machine profile and deployment `.env` were preserved.
 
 Structured local/Git/final-recipe evidence, matrix results, negative-control
 output and the scoped cleanup receipt are retained under
-`/tmp/ovlab-phase4-qualification/`. Native fresh-build and optional browser limits
-remain explicitly recorded in phase 3. Extracting model/benchmark projects into
+`/tmp/ovlab-phase4-qualification/`. The initially blocked native fresh build is qualified in the GitHub checkout
+follow-up below. Optional browser automation remains unqualified. Extracting model/benchmark projects into
 separate remote repositories is subsequent work; modules already support those
 registered source contracts, and generic bundled modules can remain in OVLAB.
 
@@ -537,3 +537,45 @@ isolated execution, and training/evaluation workflow export regeneration.
 All **58 CPU** and **76 workflow canonical files** retained their hashes.
 Temporary report state was restored and the local override removed. Evidence
 is retained in `/tmp/ovlab-review-report-20261130/`.
+
+
+### Clean GitHub checkout and fresh LIBERO build
+
+On 2026-11-30, a separate temporary clone of
+`https://github.com/kon0327/ovlab.git`, branch
+`feat/benchmark-plugin-architecture`, was checked out at
+`25f42d080b370105e3501574563d648cdcde4e0b`. It initially contained no
+`external/`, local profile or Compose `.env`. Public `plugin check libero`
+passed there without initializing the native runtime.
+
+The unmodified public build helper ran `libero/benchmark` with its standard
+isolated Git acquisition. A temporary Docker CLI wrapper added only
+`--no-cache` to `docker build`. System packages, all locked Python dependencies,
+OVLAB packages and the LIBERO plugin were rebuilt over the registered official
+PyTorch base; no existing OVLAB/native-refresh image was used as the parent.
+Ubuntu archive/security endpoints were available and the build passed without
+changing Dockerfiles or dependency locks. Upstream LIBERO was acquired from
+GitHub at `8f1084e3132a39270c3a13ebe37270a43ece2a01` inside the disposable context.
+
+Qualified image: `sha256:0445c1ef30f3369f8caf628afab720767dfff48ffad7d7617aec565d7ec5450f`; retained as `ovlab-benchmark-libero:local`.
+Source content SHA-256: `11585ead05d2bff9bd56d9d11fd4288a06a8dbb77e4cc8d0c9d813ed16821779`.
+The combined manifest retains `dirty: true` for the locally registered
+in-tree plugin project. Its root Git status was empty before/after execution;
+the upstream Git source matched its exact commit and had no local edits.
+
+A temporary explicit machine profile and Compose environment then ran the public
+CLI from that clone, reusing cached checkpoint weights and the existing qualified
+policy/reporting role images. The fresh benchmark image was verified as the
+metric evaluation worker's recorded base. One real LIBERO episode executed two
+steps with merged-LoRA 4bit inference. Evaluation, workflow integrity, HTML,
+isolated export and exact recorded episode/task metric replay all passed.
+Workflow: `github-clean-libero-smoke_2026-11-30_20-40-27_4de34875e1`. All **43 canonical evaluation files** retained their hashes.
+The clone stayed clean and never materialized its own `external/`.
+
+The temporary clone, isolated upstream checkout and wrapper directory were
+removed. Successful canonical/report/module artifacts and exact images remain
+available; pre-existing user containers and their volume were preserved.
+Build/runtime logs, source and image receipts, copied verification inputs and
+cleanup evidence are retained in `/tmp/ovlab-github-build-3krw65zi/`.
+This closes the earlier fresh LIBERO build qualification gap. Optional browser
+automation remains the outstanding verification item.
