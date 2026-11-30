@@ -856,9 +856,9 @@ _SUMMARY_FIELDS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("files", ("verified_file_count",)),
     ),
     "train report": (
-        ("training run", ("training_run_id",)), ("build", ("derived_build_id",)),
+        ("training run", ("name", "training_run_id")), ("build", ("derived_build_id",)),
         ("integrity", ("integrity",)), ("output", ("output",)), ("reused", ("reused",)),
-        ("interactive", ("interactive_output",)), ("interactive integrity", ("interactive_integrity",)),
+        ("provider", ("provider",)),
     ),
     "checkpoint export": (
         ("checkpoint", ("checkpoint_id",)), ("format", ("format",)),

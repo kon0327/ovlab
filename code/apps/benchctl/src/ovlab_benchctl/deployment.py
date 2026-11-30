@@ -698,7 +698,7 @@ class ComposeDeployment:
             catalog=ExtensionCatalog(self.repository_root, environment=self.environment, offline=plan.offline))
         validate_report_capabilities(selected,
             output_kinds=("isolated", "html") if plan.reporting_enabled else ("isolated",),
-            run_categories=("evaluate",))
+            run_categories=("evaluate",), canonical_schemas=("ovlab-run/1.0.0",))
         return selected
 
     def _prepare_report_execution(self, plan, image_ids):

@@ -51,7 +51,8 @@ from example_report.plugin import plugin as report
 assert metric.api_version == report.api_version == "1"
 assert metric.describe().metric_id == "example.trace_length"
 assert metric.normalize_config({"multiplier": 2}, "fixture") == {"multiplier": 2.0}
-assert report.describe().output_kinds == ("json",)
+assert report.describe().output_kinds == ("json", "html", "isolated")
+assert "ovlab-run/1.0.0" in report.describe().canonical_schemas
 assert report.normalize_config({"title": "  A title  "}, "fixture")["title"] == "A title"
 ''', extra_paths=[EXAMPLES / case[0] / "src" for case in CASES])
 
@@ -127,7 +128,9 @@ else: raise AssertionError("invalid scientific config was accepted")
 ''', json.dumps(settings), extra_paths=(EXAMPLES / "metric-example/src",))
 
 
-def test_report_preserves_recorded_values_without_loading_metric_code(tmp_path):
+@pytest.mark.parametrize("output_kind", ("json", "html", "isolated"))
+@pytest.mark.parametrize("scoped", (False, True))
+def test_report_preserves_recorded_values_without_loading_metric_code(tmp_path, output_kind, scoped):
     canonical = tmp_path / "canonical"
     staging = tmp_path / "staging"
     canonical.mkdir()
@@ -146,20 +149,30 @@ class Reject(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, Reject())
 from example_report.plugin import plugin
 from ovlab_report_sdk.runtime import CanonicalRunView, ReportRequest
-root, staging = map(Path, sys.argv[1:])
+root, staging = map(Path, sys.argv[1:3])
+output_kind, scoped = sys.argv[3], json.loads(sys.argv[4])
 recorded = {"metric_id":"uninstalled.metric", "metric_version":"42", "status":"unavailable",
-            "value":None, "reason":"optional signal absent", "metric_config":{"threshold":0.25}}
-view = CanonicalRunView(category="evaluate", run_id="fixture-run", schema_version="ovlab-report/1.0.0",
-                        root=root, manifest={"status":"completed"}, metric_results=(recorded,))
+            "value":None, "reason":"optional signal absent", "metric_config":{"threshold":0.25},
+            "task_id":"task-a"}
+other = {**recorded, "task_id":"task-b"}
+view = CanonicalRunView(category="evaluate", run_id="fixture-run", schema_version="ovlab-run/1.0.0",
+                        root=root, manifest={"status":"completed"}, metric_results=(recorded,other))
 request = ReportRequest(runs=(view,), staging=staging, profile_id="summary",
-                        config={"title":"Independent report"}, output_kinds=("json",))
+                        config={"title":"/Independent <script> & report"}, output_kinds=(output_kind,),
+                        context={"selection":{"task_id":"task-a"}} if scoped else {})
 output = plugin.render(request)
-assert len(output.files) == 1 and output.files[0].path == "summary.json"
+assert len(output.files) == (1 if output_kind == "json" else 2)
+assert output.files[0].path == "summary.json"
 summary = json.loads((staging / "summary.json").read_text())
-assert summary["runs"][0]["metric_results"] == [recorded]
-assert summary["title"] == "Independent report"
+assert summary["runs"][0]["metric_results"] == ([recorded] if scoped else [recorded,other])
+assert summary["title"] == "/Independent <script> & report"
+if output_kind != "json":
+    page = (staging / "index.html").read_text()
+    assert "<script>" not in page and "&lt;script&gt;" in page and "&amp;" in page
+    assert 'href="summary.json"' in page
+assert {item.path for item in output.files} == {p.name for p in staging.iterdir()}
 print(json.dumps(summary))
-''', canonical, staging, extra_paths=(EXAMPLES / "report-example/src",))
+''', canonical, staging, output_kind, json.dumps(scoped), extra_paths=(EXAMPLES / "report-example/src",))
     assert json.loads(result.stdout)["runs"][0]["run_id"] == "fixture-run"
     assert sentinel.read_bytes() == before
     assert {path.name for path in canonical.iterdir()} == {"manifest.json"}

@@ -32,7 +32,7 @@ def _reference(arguments):
         return explicit
     # RUN is the first positional argument for report publish/verify/recompute
     # and isolated exports. Group selectors require an explicit report config.
-    takes_value = {"--config", "--task", "--report-enabled", "--build", "--category", "--episode", "--parameters"}
+    takes_value = {"--config", "--task", "--report-enabled", "--build", "--category", "--episode"}
     skip = False
     for value in arguments[2:]:
         if skip:

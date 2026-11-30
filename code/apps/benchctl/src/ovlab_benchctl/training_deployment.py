@@ -101,6 +101,7 @@ class TrainingDeployment:
         catalog = ExtensionCatalog(self.repository_root, environment=self.environment, offline=offline)
         selected = resolve_report_selection(reference, self.repository_root, catalog=catalog)
         validate_report_capabilities(selected, run_categories=("train",),
+            canonical_schemas=("ovlab.training-run/v1",),
             output_kinds=("html", "isolated") if ExperimentScope.from_environment(self.environment) is not None else ("html",))
         def runner(command, **kwargs):
             return self.runner(command, env=dict(self.environment), **kwargs)

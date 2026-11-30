@@ -29,6 +29,11 @@ explicitly; absent optional results must retain their recorded reasons. Support
 training/evaluation categories and export-only output explicitly when provided.
 Core owns compatibility checks, execution identity, locking and publication.
 
+Current production canonical view schemas are `ovlab-run/1.0.0` for evaluation
+and `ovlab.training-run/v1` for training. Declare the inputs you actually support;
+a module's own JSON output schema is a separate contract. New evaluation and
+training preflight checks these declarations before their expensive workloads.
+
 
 `ReportRequest.context` is an immutable finite JSON snapshot, separate from
 provider-owned configuration. A context-only request is permitted for workflow

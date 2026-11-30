@@ -1,4 +1,4 @@
-"""Read-only JSON presentation with no concrete metric dependency."""
+"""Read-only recorded-result presentation with no concrete metric dependency."""
 
 from collections.abc import Mapping
 
@@ -10,11 +10,11 @@ class SummaryModule(ReportModule):
         return ReportDefinition(
             report_id="example.summary",
             display_name="Recorded metric summary",
-            description="JSON inventory of recorded metric results for evaluation or training.",
-            canonical_schemas=("ovlab-report/1.0.0", "ovlab.training-run/v1"),
+            description="JSON and browser presentation of recorded evaluation or training results.",
+            canonical_schemas=("ovlab-run/1.0.0", "ovlab.training-run/v1"),
             run_categories=("evaluate", "train"),
-            profiles=(ReportProfile("summary", "A compact JSON summary without HTML."),),
-            output_kinds=("json",),
+            profiles=(ReportProfile("summary", "A compact summary of recorded results."),),
+            output_kinds=("json", "html", "isolated"),
             config_schema={
                 "type": "object",
                 "additionalProperties": False,

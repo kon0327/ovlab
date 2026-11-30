@@ -32,5 +32,8 @@ core metric-ID branch. Its default config is
 `module://example-metric/default.yaml`; user overrides can extend that reference
 and change `settings.multiplier` explicitly.
 
-This is a phase 1 SDK fixture. Production experiment selection and automatic
-metric pipeline activation are qualified in the subsequent migration phase.
+This project is qualified through production CPU evaluation, generic task
+aggregation and exact offline replay, with both local and pinned-Git
+registration. The runnable recipe is in the
+[module developer guide](../../../docs/MODULES.md#run-an-independent-module-pipeline).
+The report example displays its recorded results without importing this package.

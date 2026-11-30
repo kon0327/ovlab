@@ -3,7 +3,7 @@
   "id": "example-report",
   "category": "module",
   "version": "1.0.0",
-  "description": "Independent read-only JSON report authoring example.",
+  "description": "Independent recorded-result report for JSON, HTML and isolated export.",
   "sources": {},
   "providers": {
     "summary": {

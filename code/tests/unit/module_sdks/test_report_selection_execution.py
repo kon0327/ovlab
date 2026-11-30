@@ -154,10 +154,22 @@ def test_builds_only_report_artifact_and_image_and_reuses_exact_bytes(selected):
 
 def test_capability_mismatch_fails_without_build_or_runtime_effects(selected):
     validate_report_capabilities(selected.selection, output_kinds=("json",), run_categories=("evaluate", "train"))
-    with pytest.raises(ConfigCompatibilityError, match="required output kinds.*html.*isolated"):
-        validate_report_capabilities(selected.selection, output_kinds=("html", "isolated"), run_categories=("evaluate",))
+    with pytest.raises(ConfigCompatibilityError, match="required output kinds.*grouped.*overview"):
+        validate_report_capabilities(selected.selection, output_kinds=("grouped", "overview"), run_categories=("evaluate",))
     with pytest.raises(ConfigCompatibilityError, match="required run categories.*future"):
         validate_report_capabilities(selected.selection, output_kinds=("json",), run_categories=("future",))
+    assert not selected.docker.calls and not selected.store.exists()
+
+
+def test_new_workload_rejects_unsupported_canonical_schema_before_build(selected):
+    from dataclasses import replace
+    validate_report_capabilities(selected.selection, output_kinds=("html", "isolated"),
+        run_categories=("evaluate",), canonical_schemas=("ovlab-run/1.0.0",))
+    incompatible = replace(selected.selection, definition={**selected.selection.definition,
+        "canonical_schemas": ("ovlab.training-run/v1",)})
+    with pytest.raises(ConfigCompatibilityError, match="required canonical schemas.*ovlab-run"):
+        validate_report_capabilities(incompatible, output_kinds=("html", "isolated"),
+            run_categories=("evaluate",), canonical_schemas=("ovlab-run/1.0.0",))
     assert not selected.docker.calls and not selected.store.exists()
 
 

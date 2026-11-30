@@ -25,7 +25,7 @@ def report_execution_plan(selection, *, reporting_image):
             "side_effects_performed": False}
 
 
-def validate_report_capabilities(selection, *, output_kinds, run_categories):
+def validate_report_capabilities(selection, *, output_kinds, run_categories, canonical_schemas=()):
     """Reject an unsupported production path before image builds or GPU work."""
     requested_kinds, requested_categories = set(output_kinds), set(run_categories)
     unknown_kinds = requested_kinds - set(selection.definition.get("output_kinds", ()))
@@ -36,6 +36,10 @@ def validate_report_capabilities(selection, *, output_kinds, run_categories):
     if unknown_categories:
         raise ConfigCompatibilityError(
             f"report provider {selection.provider} does not support required run categories: {sorted(unknown_categories)}")
+    unknown_schemas = set(canonical_schemas) - set(selection.definition.get("canonical_schemas", ()))
+    if unknown_schemas:
+        raise ConfigCompatibilityError(
+            f"report provider {selection.provider} does not support required canonical schemas: {sorted(unknown_schemas)}")
 
 
 def validate_report_execution(document):

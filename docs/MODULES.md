@@ -192,6 +192,111 @@ verified control sources, while external binary dependencies can be installed
 in the role base. Extend that loader contract explicitly before claiming support
 for a module whose runtime requires generated files inside its source package.
 
+## Run an independent module pipeline
+
+This CPU recipe uses the independently packaged policy/benchmark examples plus
+the example metric and report. No edits to core or Docker recipes are needed.
+The report supports single-run HTML/isolated jobs; use direct `eval run` rather
+than the workflow command, which also needs overview support.
+
+Prepare private model/benchmark registration and local paths, then register the
+two modules in that same registry:
+
+```bash
+python examples/benchmark-plugin/configure.py --data-root /tmp/ovlab-module-example
+./ovlab module register examples/module-extensions/metric-example --registry configs/extensions/cpu-example.json
+./ovlab module register examples/module-extensions/report-example --registry configs/extensions/cpu-example.json
+./ovlab module check example-metric --registry configs/extensions/cpu-example.json
+./ovlab module check example-report --registry configs/extensions/cpu-example.json
+mkdir -p configs/metrics configs/reports configs/evaluation
+```
+
+Create `configs/metrics/example-length.yaml`:
+
+```yaml
+extends: module://example-metric/default.yaml
+settings:
+  multiplier: 2.5
+```
+
+Create `configs/metrics/example-set.yaml`:
+
+```yaml
+schema_version: "0.1.0"
+kind: metric_set
+id: example-length-set
+metrics:
+  length:
+    config: metrics/example-length.yaml
+    enabled: true
+    required: true
+```
+
+Create `configs/reports/example-summary.yaml`:
+
+```yaml
+extends: module://example-report/default.yaml
+settings:
+  title: My recorded metric results
+  indent: 3
+```
+
+Create `configs/evaluation/module-example.yaml`:
+
+```yaml
+schema_version: "0.1.0"
+kind: experiment
+extends: plugin://example-benchmark/evaluate.yaml
+experiment:
+  id: independent-module-example
+components:
+  metrics: metrics/example-set.yaml
+reporting:
+  config: reports/example-summary.yaml
+```
+
+Build the neutral reporting base separately, then the two CPU plugin roles and
+run the explicit selection. Module images are composed automatically:
+
+```bash
+bash deploy/scripts/build-images.sh reporting
+export OVLAB_EXTENSION_REGISTRY="$PWD/configs/extensions/cpu-example.json"
+export OVLAB_LOCAL_PROFILE="$PWD/configs/local/cpu-plugin-example.yaml"
+export OVLAB_COMPOSE_ENV_FILE="$PWD/configs/local/cpu-plugin-example.env"
+bash deploy/scripts/build-images.sh example-policy/policy-example example-benchmark/benchmark-example --config configs/evaluation/module-example.yaml
+./ovlab eval run configs/evaluation/module-example.yaml --json
+```
+
+Use the returned canonical run path and the configured data roots for follow-up
+operations:
+
+```bash
+export OVLAB_RUNS_ROOT=/tmp/ovlab-module-example/runs
+export OVLAB_EXPORTS_ROOT=/tmp/ovlab-module-example/exports
+./ovlab report recompute RUN
+./ovlab report publish RUN --task calibration:alpha
+./ovlab report verify RUN
+./ovlab export verify RUN --kind isolated
+```
+
+The example metric records accepted action count times the configured multiplier;
+generic task aggregation and exact replay use the same selected method. The
+report displays recorded rows without importing that metric. Its canonical
+input schema is `ovlab-run/1.0.0`; its own JSON output has a separate schema.
+Retain the exact execution images and durable module artifacts. Once published,
+`report publish` without `--config` reuses the recorded report selection/image,
+even after the authoring projects and registry are unavailable. Explicit
+`--config` instead resolves a new authoring selection. Verification needs no
+renderer, while recompute always uses its separately recorded metric image.
+
+For Git qualification, start with a fresh copy of the CPU registry template and
+register each example from its repository URL with `--commit FULL_COMMIT`.
+An already registered project cannot be silently rebound to another source.
+Both local and pinned-Git paths were qualified through public CLI evaluation,
+then replayed offline after removing original projects, registry and owned Git
+cache. The Git transport proof used `file://` repositories, requiring no remote
+hosting service; GitHub HTTPS/SSH uses the same pinned source contract.
+
 ## Qualification expectations
 
 Test control imports without numerical/native dependencies, invalid semantic
