@@ -9,8 +9,10 @@ Metric modules are active in production evaluation and offline replay. The
 [standard module](../modules/metrics-standard/README.md) registers 13 methods;
 `module://metrics-standard/metric-set/default.yaml` selects 11 explicitly. Generic
 core owns selection, scheduling and canonical results; scientific methods and
-their defaults belong to modules. Report SDKs, control checks and isolated builds
-are available; production report-module activation remains Phase 3. The staged
+their defaults belong to modules. The independent
+[standard report project](../modules/reports-standard/README.md) owns presentation
+for evaluation, training, comparisons and workflow overviews. Core owns immutable
+publication and renderer-free integrity verification. The staged
 contract and acceptance gates are in
 [MODULE_ARCHITECTURE.md](MODULE_ARCHITECTURE.md).
 
@@ -67,7 +69,7 @@ settings:
   multiplier: 1.0
 ```
 
-Report configurations use `kind: report`, their report provider and an optional
+Report configurations use `kind: report`, their report provider and an explicit
 declared `profile`. The provider owns the schema and semantic normalization of
 `settings`. A local file, for example `configs/metrics/my-length.yaml`, can be:
 
@@ -199,8 +201,70 @@ need fixed numerical expectations, units, denominators and unavailable statuses.
 Reports must preserve canonical checksums, declare their files, invalidate cache
 when assets change, and show incompatible/missing results explicitly.
 
-Phase 2 covers explicit metric selection, frozen evaluation, complete offline
-replay and canonical/report compatibility. Validation evidence and remaining
-gates belong in the staged architecture plan. Phase 3 activates production report
-modules and qualifies their report/export path; registering a report provider
-alone does not replace the current reporting engine.
+## Select a production report module
+
+An evaluation document explicitly selects its presentation:
+
+```yaml
+reporting:
+  config: module://reports-standard/report/evaluation.yaml
+  enabled: true
+  on_task_finalize: true
+  on_run_finalize: true
+  failure_policy: warn
+```
+
+A workflow also selects a top-level `reporting.config` for its overview and
+training/comparison jobs. Each evaluation can select its own report config.
+`reporting.enabled: false` suppresses HTML while keeping isolated export; that
+provider must declare `isolated`. Direct training uses `train run PROFILE
+--report-config CONFIG`, separate from the hashed trainer profile.
+
+```bash
+./ovlab report publish RUN --config module://reports-standard/report/default.yaml
+./ovlab train report RUN --config module://reports-standard/report/training.yaml
+./ovlab export isolated RUN --config module://reports-standard/report/default.yaml
+./ovlab export grouped comparison --runs RUN_A RUN_B --config configs/reports/local.yaml
+./ovlab report verify RUN
+./ovlab train report RUN --verify
+```
+
+Local report configs use `extends: module://reports-standard/report/default.yaml`
+and override only owned `settings`. The host resolves/normalizes those settings
+and freezes the selected project, assets and dependency lock. Report code is
+composed over the reporting base, separately from evaluation/recompute closures;
+no report source/config selection enters the scientific metric lock.
+
+CLI browser jobs are `html`, `isolated`, `grouped`, and `overview`; a provider
+explicitly declares the jobs and run categories it supports. Each such job must
+return an `index.html` entrypoint and its complete relative output inventory.
+Other SDK jobs, such as `json`, remain available for standalone module execution.
+The core validates supported production jobs before expensive workloads start.
+
+A report receives immutable canonical views and a finite JSON `context` snapshot.
+Structural selectors use `context.selection.task_id`/`episode_id`; comparison
+requests use `context.comparison.name`/`scope` (`experiment` or `standalone`).
+These are request fields, not required keys in a provider's config schema.
+Overview requests may have no completed runs yet, with the initial/running/failed
+workflow recorded in context. A renderer must explain unsupported selectors
+rather than silently producing a different scope.
+
+The generic publisher checks the complete file inventory, canonical before/after
+hashes, assets, normalized config, source/dependency/image identities and context.
+It publishes immutable content-addressed builds and atomically advances
+`latest.json`. Failed rendering preserves previous builds. Evaluation/training
+HTML lives under `exports/.../html/RUN/BUILD`; isolated/grouped exports have their
+own similarly versioned namespaces. The workflow's root `index.html` points to
+its current overview. Canonical storage is mounted read-only; report mounts
+retain host path geometry so relative links work with separate run/export roots.
+
+`report publish RUN` without an explicit override reuses the selected execution
+of an existing locked report, including its exact image. This allows re-rendering
+after authoring sources/registry are removed. To change presentation, pass
+`--config` explicitly. Missing exact images fail clearly. `report verify`,
+`train report --verify` and `export verify` require neither the old renderer nor
+current profile/assets. Historical formats use bounded readers and their stored
+inventories; provenance is never invented for an unlocked historical report.
+
+Qualification evidence and remaining gates are recorded in
+[MODULE_ARCHITECTURE.md](MODULE_ARCHITECTURE.md).

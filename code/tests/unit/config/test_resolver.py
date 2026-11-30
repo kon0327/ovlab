@@ -71,6 +71,7 @@ def scenario(root, *, model="vanilla", quantization="none", suite="libero_10", r
     return write(root, "experiments/local.yaml", {"schema_version": "0.1.0", "kind": "experiment",
         "extends": f"plugin://{project}/evaluate/default.yaml",
         "deployment": {"renderer": renderer},
+        "reporting": {"config": "module://reports-standard/report/default.yaml"},
         "experiment": {"id": "local-eval", "name": "Local evaluation", "tags": ["test"]},
         "components": {"policy": "policy/local.yaml", "benchmark": "benchmark/local.yaml",
             "metrics": "module://metrics-standard/metric-set/default.yaml", "protocol": "ovlab://protocols/default.yaml",
@@ -375,6 +376,13 @@ def test_reporting_changes_only_derived_identity(workspace, tmp_path):
     assert enabled.scientific_config_hash == disabled.scientific_config_hash
     assert enabled.execution_config_hash == disabled.execution_config_hash
     assert enabled.reporting_settings.enabled and not disabled.reporting_settings.enabled
+    # Report resolution belongs to its own worker, even for an unavailable
+    # external project. This reference must never enter the scientific closure.
+    update(experiment, lambda d: d["reporting"].update(config="module://unavailable-report/report/custom.yaml"))
+    different_report = resolve(workspace, experiment, tmp_path)
+    assert different_report.scientific_config_hash == enabled.scientific_config_hash
+    assert different_report.execution_config_hash == enabled.execution_config_hash
+    assert different_report.reporting_settings.config == "module://unavailable-report/report/custom.yaml"
 
 
 def test_explicit_local_execution_profile_is_composed_frozen_and_used(workspace, tmp_path):

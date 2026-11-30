@@ -121,8 +121,8 @@ class ProtocolSettings:
 
 @dataclass(frozen=True, slots=True)
 class ReportingSettings:
+    config: str
     enabled: bool = True
-    profile: str = "libero-task-default"
     on_task_finalize: bool = True
     on_run_finalize: bool = True
     failure_policy: str = "warn"
@@ -130,10 +130,15 @@ class ReportingSettings:
     def __post_init__(self) -> None:
         if any(type(getattr(self, key)) is not bool for key in ("enabled", "on_task_finalize", "on_run_finalize")):
             raise TypeError("reporting enable/finalization settings must be booleans")
-        if not isinstance(self.profile, str) or not self.profile:
-            raise ValueError("reporting profile must be a non-empty string")
+        if not isinstance(self.config, str) or not self.config:
+            raise ValueError("reporting config must be an explicit non-empty reference")
         if self.failure_policy != "warn":
             raise ValueError("reporting failure_policy must be warn")
+
+    def document(self):
+        return {"config": self.config, "enabled": self.enabled,
+                "on_task_finalize": self.on_task_finalize, "on_run_finalize": self.on_run_finalize,
+                "failure_policy": self.failure_policy}
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,13 +176,7 @@ class ResolvedExperimentConfig:
             "execution_config_hash": self.execution_config_hash,
             "scientific_config": self.scientific_config,
             "execution_config": self.execution_config,
-            "reporting": {
-                "enabled": self.reporting_settings.enabled,
-                "profile": self.reporting_settings.profile,
-                "on_task_finalize": self.reporting_settings.on_task_finalize,
-                "on_run_finalize": self.reporting_settings.on_run_finalize,
-                "failure_policy": self.reporting_settings.failure_policy,
-            },
+            "reporting": self.reporting_settings.document(),
         }
 
     def configuration_snapshot(self) -> RunConfigurationSnapshot:

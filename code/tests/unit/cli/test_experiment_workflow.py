@@ -24,11 +24,24 @@ from helpers.configuration_fixtures import training_config, evaluation_config
 ROOT = Path(__file__).resolve().parents[4]
 
 
+@pytest.fixture(autouse=True)
+def selected_overview_worker(monkeypatch):
+    # Unit orchestration fakes only workload processes. Render the selected
+    # presentation through the production SDK/publisher without launching Docker.
+    from ovlab_benchctl import report_workflow
+    def invoke(root, environment, plan_path, result_path, output, config, *, runner=None):
+        return report_workflow.render_workflow_overview(root, environment,
+            json.loads(Path(plan_path).read_text()), json.loads(Path(result_path).read_text()),
+            output, reporting={"config": config})
+    monkeypatch.setattr(report_workflow, "_invoke_overview_worker", invoke)
+
+
 def _spec():
     train = training_config()
     train["patch"]["training"]["seed"] = 0
     return {
         "schema_version": "ovlab.experiment/v1", "kind": "workflow",
+        "reporting": {"config": "module://reports-standard/report/workflow.yaml"},
         "id": "models-on-libero", "name": "Models on shared LIBERO tasks",
         "config": {
             "train": train,
@@ -121,7 +134,8 @@ def test_invalid_yaml_fails_before_creating_artifacts(tmp_path, source):
 
 def test_yaml_run_preserves_original_source_and_canonical_json(tmp_path):
     document = {
-        "schema_version": "ovlab.experiment/v1", "kind": "workflow", "id": "yaml-test", "name": "YAML workflow",
+        "schema_version": "ovlab.experiment/v1", "kind": "workflow",
+        "reporting": {"config": "module://reports-standard/report/workflow.yaml"}, "id": "yaml-test", "name": "YAML workflow",
         "config": {"evaluate": {"profile": "examples/experiments/mock-smoke.yaml"}}, "execute": ["evaluate"],
     }
     path = tmp_path / "experiment.yml"
@@ -261,7 +275,10 @@ def test_run_scopes_children_publishes_grouped_and_cleans_ephemeral_yaml(tmp_pat
     assert json.loads((manifest / "plan.json").read_text())["nodes"][1]["configuration"]["evaluate"]["document"]["kind"] == "experiment"
     assert json.loads((manifest / "result.json").read_text())["status"] == "completed"
     assert (tmp_path / "exports" / result["experiment_id"] / "experiment.json").is_file()
-    overview = (tmp_path / "exports" / result["experiment_id"] / "index.html").read_text()
+    root = tmp_path / "exports" / result["experiment_id"]
+    latest = json.loads((root / "overview/latest.json").read_text())["build_id"]
+    assert f"overview/{latest}/index.html" in (root / "index.html").read_text()
+    overview = (root / "overview" / latest / "index.html").read_text()
     assert "Models on shared LIBERO tasks" in overview
     assert "model-a" in overview and "model-b" in overview
     assert "<details" not in overview
@@ -272,7 +289,8 @@ def test_run_scopes_children_publishes_grouped_and_cleans_ephemeral_yaml(tmp_pat
 
 def test_independent_phases_run_in_parallel_and_dependencies_wait(tmp_path):
     spec = {
-        "schema_version": "ovlab.experiment/v1", "kind": "workflow", "id": "parallel", "name": "Parallel",
+        "schema_version": "ovlab.experiment/v1", "kind": "workflow",
+        "reporting": {"config": "module://reports-standard/report/workflow.yaml"}, "id": "parallel", "name": "Parallel",
         "config": {"evaluate": evaluation_config()},
         "children": [
             {"id": "a", "execute": ["evaluate"]},
@@ -341,7 +359,8 @@ def test_sequential_mode_runs_one_phase_at_a_time(tmp_path):
 
 def test_parallel_failure_preserves_completed_run_and_blocks_dependents(tmp_path):
     spec = {
-        "schema_version": "ovlab.experiment/v1", "kind": "workflow", "id": "parallel-failure", "name": "Failure",
+        "schema_version": "ovlab.experiment/v1", "kind": "workflow",
+        "reporting": {"config": "module://reports-standard/report/workflow.yaml"}, "id": "parallel-failure", "name": "Failure",
         "config": {"train": training_config(),
                    "evaluate": evaluation_config()},
         "children": [
@@ -423,7 +442,8 @@ def test_dry_run_writes_nothing(tmp_path):
 
 def test_run_executes_train_then_eval_with_valid_materialized_profiles(tmp_path):
     spec = {
-        "schema_version": "ovlab.experiment/v1", "kind": "workflow", "id": "train-eval-tree", "name": "Train and evaluate",
+        "schema_version": "ovlab.experiment/v1", "kind": "workflow",
+        "reporting": {"config": "module://reports-standard/report/workflow.yaml"}, "id": "train-eval-tree", "name": "Train and evaluate",
         "config": {
             "train": training_config(),
             "evaluate": evaluation_config(),
@@ -476,7 +496,8 @@ def test_run_executes_train_then_eval_with_valid_materialized_profiles(tmp_path)
 
 def test_host_evaluation_publishes_report_after_run(tmp_path):
     spec = {
-        "schema_version": "ovlab.experiment/v1", "kind": "workflow", "id": "host-eval", "name": "Host evaluation",
+        "schema_version": "ovlab.experiment/v1", "kind": "workflow",
+        "reporting": {"config": "module://reports-standard/report/workflow.yaml"}, "id": "host-eval", "name": "Host evaluation",
         "config": {"evaluate": {"profile": "examples/experiments/mock-smoke.yaml"}},
         "execute": ["evaluate"],
     }
@@ -537,59 +558,28 @@ def test_experiment_index_links_to_isolated_html_when_available(tmp_path):
         "model-a": {"evaluate": {"run_id": "one", "run_path": "/outside/one", "result": {}}}
     }, "grouped": {}}
     markup = build_experiment_index(plan, result, output)
-    assert 'href="evaluate/model-a/isolated/one/index.html"' in markup
+    assert 'href="../../evaluate/model-a/isolated/one/index.html"' in markup
     assert 'href="evaluate/model-a/isolated/one/metadata.json"' not in markup
 
 
-def test_training_export_cli_infers_scope_from_selected_run(tmp_path, monkeypatch):
+def test_training_export_cli_routes_category_to_selected_service(monkeypatch):
     from ovlab_benchctl import cli
-    import ovlab_runner.training_exports as training_exports
-
-    runs = tmp_path / "runs"
-    exports = tmp_path / "exports"
-    instance = "model-study_2026-11-09_abcdef01"
-    selected = {
-        "first": runs / instance / "train" / "model" / "task-a" / "first",
-        "second": runs / instance / "train" / "model" / "task-b" / "second",
-    }
     calls = []
-
     class App:
-        def _data_roots(self):
-            return runs, exports / "evaluate" / "derived", exports
-
-        def _training_run(self, reference):
-            return SimpleNamespace(run_id=reference, path=selected[reference])
-
-    class Engine:
-        def __init__(self, _runs, _exports, *, scope=None):
-            calls.append(("scope", scope.experiment_id if scope else None, scope.node_path if scope else None))
-
-        def generate_isolated(self, run_id):
+        def export_isolated(self, run_id, **kwargs):
+            calls.append(("isolated", run_id, kwargs))
             return {"run_id": run_id}
-
-        def generate_grouped(self, group_name, *, run_ids):
-            return {"name": group_name, "run_ids": run_ids}
-
-        def verify(self, kind, name):
-            return {"kind": kind, "name": name}
-
+        def export_grouped(self, name, **kwargs):
+            calls.append(("grouped", name, kwargs))
+            return {"name": name}
+        def export_verify(self, kind, name, **kwargs):
+            calls.append(("verify", name, kwargs))
+            return {"kind": kind}
     monkeypatch.setattr(cli, "_application", lambda: App())
-    monkeypatch.setattr(training_exports, "TrainingExportEngine", Engine)
-    monkeypatch.delenv("OVLAB_EXPERIMENT_ID", raising=False)
-    monkeypatch.delenv("OVLAB_EXPERIMENT_NODE", raising=False)
-    args = cli._parser().parse_args(["export", "isolated", "--category", "train", "--run", "first"])
-    assert cli._dispatch(args)[0]["run_id"] == "first"
-    assert calls[-1] == ("scope", instance, "model/task-a")
-    args = cli._parser().parse_args(["export", "grouped", "--category", "train", "--name", "tasks", "--runs", "first", "second"])
-    assert cli._dispatch(args)[0]["run_ids"] == ["first", "second"]
-    assert calls[-1] == ("scope", instance, "model")
-    args = cli._parser().parse_args(["export", "verify", "--category", "train", "--kind", "isolated", "--name", "second"])
-    assert cli._dispatch(args)[0]["kind"] == "isolated"
-    assert calls[-1] == ("scope", instance, "model/task-b")
-    metadata = exports / instance / "train" / "model" / "grouped" / "tasks" / "metadata.json"
-    metadata.parent.mkdir(parents=True)
-    metadata.write_text("{}")
-    args = cli._parser().parse_args(["export", "verify", "--category", "train", "--kind", "grouped", "--name", "tasks"])
-    assert cli._dispatch(args)[0]["kind"] == "grouped"
-    assert calls[-1] == ("scope", instance, "model")
+    for command in (["export", "isolated", "--category", "train", "--run", "first"],
+                    ["export", "grouped", "--category", "train", "--name", "tasks", "--runs", "first", "second"],
+                    ["export", "verify", "--category", "train", "--kind", "isolated", "--name", "second"]):
+        cli._dispatch(cli._parser().parse_args(command))
+    assert [call[0] for call in calls] == ["isolated", "grouped", "verify"]
+    assert all(call[2]["category"] == "train" for call in calls)
+    assert calls[1][2]["run_ids"] == ["first", "second"]

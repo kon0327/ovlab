@@ -423,3 +423,34 @@ def test_forced_archive_retains_collision_and_symlink_checks(tmp_path):
     with pytest.raises(DataSafetyError, match="symbolic link"):
         manager.archive(run_id="active-run", force=True)
     assert active.is_dir()
+
+
+def test_module_report_and_export_bundles_are_listed_and_archived(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    exports = data / "exports"
+    for category, family, name in (("evaluate", "html", "evaluation-one"),
+                                   ("train", "html", "training-one"),
+                                   ("evaluate", "isolated", "evaluation-one"),
+                                   ("train", "isolated", "training-one")):
+        namespace = exports / category / family / name
+        build = namespace / "build-one"
+        build.mkdir(parents=True)
+        (build / "index.html").write_text("immutable output")
+        (build / "manifest.json").write_text(json.dumps({
+            "schema_version": "ovlab.report-bundle/v1", "build_id": build.name,
+            "identity_inputs": {"output_kinds": [family]},
+        }))
+        (namespace / "latest.json").write_text(json.dumps({
+            "schema_version": "ovlab.report-bundle/v1", "build_id": build.name,
+        }))
+    manager = DataManager(data, data / "runs")
+    listed = manager.list()["items"]
+    assert len(listed) == 4
+    assert {row["state"] for row in listed} == {"generated"}
+    assert {row["id"] for row in listed if row["kind"] == "report"} == {
+        "evaluate/html/evaluation-one", "train/html/training-one"}
+    manager.archive(all_data=True)
+    assert manager.list()["items"] == []
+    assert len(manager.list(archived=True)["items"]) == 4
+    assert (data / "archive/exports/train/html/training-one/build-one/index.html").read_text() == "immutable output"

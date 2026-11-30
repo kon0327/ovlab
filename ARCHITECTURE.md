@@ -19,9 +19,11 @@ resolver or new Compose service stanzas. Specialized training components retain
 their own training algorithms and configuration interfaces.
 
 The [extension migration and qualification record](docs/EXTENSION_ARCHITECTURE.md)
-tracks the staged rollout. The current API v2/LIBERO integration is being
-qualified; describing these boundaries does not establish a completed native or
-image smoke gate. Metric/report runtime modularization is subsequent work.
+tracks the plugin rollout. Metrics and reports use the same catalog through
+independent module SDKs; their implementation and real CLI qualification are
+recorded in [MODULE_ARCHITECTURE.md](docs/MODULE_ARCHITECTURE.md). The explicit
+selection graph is model plugin -> benchmark plugin -> metric modules -> report
+module. Registering metadata alone does not qualify a runtime implementation.
 
 ## 1. Design goals
 
@@ -73,7 +75,7 @@ flowchart TB
         Checkpoints[("checkpoints/")]
         Datasets[("datasets/")]
         Runs[("runs/evaluate/ canonical evaluation evidence")]
-        Exports[("exports/{derived,interactive,isolated,grouped}/")]
+        Exports[("exports/{html,isolated,grouped,overview}/")]
         TrainingRuns[("runs/train/ canonical training evidence")]
     end
 
@@ -91,7 +93,6 @@ flowchart TB
     Checkpoints -->|resolved snapshot, read-only| Policy
     Benchmark -->|write| Runs
     Runs -->|read-only| Reporting
-    Reporting --> Derived
     Reporting --> Exports
     Datasets --> TrainingRuns
     Checkpoints --> TrainingRuns
@@ -117,6 +118,7 @@ ovlab/
 │   ├── apps/          CLI composition root and experiment runner
 │   └── tests/         unit, contract, integration and marked real tests
 ├── plugins/           independent policy/benchmark projects and shared model support
+├── modules/           independent metric and report projects, defaults and assets
 ├── config/            tracked OVLAB component defaults (ovlab://)
 ├── configs/           ignored user component extensions
 ├── experiments/       ignored user experiment specifications
@@ -134,7 +136,11 @@ flowchart BT
     Bench["ovlab-benchmarks<br/>benchmark SDK + catalog contracts"]
     Libero["ovlab-libero<br/>concrete benchmark + dataset provider"]
     PolicySDK["ovlab-policy-sdk<br/>policy lifecycle boundary"]
-    Metrics["ovlab-metrics<br/>pure offline metric plug-ins"]
+    Metrics["ovlab-metrics<br/>generic evaluation and result contracts"]
+    MetricSDK["ovlab-metric-sdk<br/>control + runtime boundary"]
+    ReportSDK["ovlab-report-sdk<br/>control + read-only rendering boundary"]
+    StandardMetrics["metrics-standard<br/>scientific methods + defaults"]
+    StandardReports["reports-standard<br/>presentation + assets"]
     Common["ovlab-openvla-common<br/>prompt, observation and action codecs"]
     Remote["ovlab-remote-policy<br/>AF_UNIX protocol and proxy"]
     Vanilla["ovlab-openvla-vanilla"]
@@ -149,6 +155,12 @@ flowchart BT
     Libero --> Core
     PolicySDK --> Core
     Metrics --> Core
+    MetricSDK --> Metrics
+    StandardMetrics --> MetricSDK
+    StandardReports --> ReportSDK
+    Runner --> ReportSDK
+    Benchctl --> MetricSDK
+    Benchctl --> ReportSDK
     Common --> Core
     Remote --> Core
     Remote --> PolicySDK
@@ -196,9 +208,13 @@ Important ownership rules are:
 - Task catalogs contain portable descriptions. Concrete projects bind native
   task handles/initial states at runtime and recheck their capabilities and
   selected task identities against the declared contract.
-- The production report engine currently lives in `ovlab-runner` because it
-  consumes runner artifacts. It reads canonical runs as immutable inputs and
-  writes reports and exports under the managed data root.
+- Metric/report SDK control imports use only the standard library. Numerical
+  and presentation dependencies load in their selected runtime workers.
+- `metrics-standard` owns scientific algorithms and typed method settings;
+  `ovlab-metrics` owns generic requirements, scheduling and result validation.
+- `reports-standard` owns concrete presentation for evaluation, training and
+  comparisons. `ovlab-runner` owns canonical readers, bounded staging, immutable
+  publication and verification without loading a renderer.
 
 ## 4. Configuration architecture
 
@@ -539,7 +555,8 @@ on a database transaction.
 
 ## 11. Metrics, reporting and exports
 
-`ovlab-metrics` evaluates pure plug-ins from an `EpisodeTrace`. Results include
+`ovlab-metrics` evaluates explicitly selected metric modules from an
+`EpisodeTrace`, using a scope-aware dependency graph. Results include
 metric ID/version, scope, status, value, unit, sample count, full typed
 configuration and its hash. Expected absence is explicit:
 
@@ -557,12 +574,12 @@ instead of mixing them.
 flowchart LR
     Run["finalized canonical run"]
     Verify["checksum + schema verification"]
-    Recompute["offline metric recomputation"]
+    Recompute["exact recorded metric image + artifact"]
     Compare["complete MetricResult equality"]
-    Report["DerivedReportEngine"]
+    Report["selected report module + generic publisher"]
     Isolated["isolated run/episode export"]
     Grouped["explicit grouped comparison"]
-    Derived["exports/evaluate/derived/<run>/<profile>/<build>"]
+    Derived["exports/evaluate/html/<run>/<build>"]
     Exports["exports/evaluate/isolated or grouped"]
 
     Run --> Verify
@@ -572,11 +589,16 @@ flowchart LR
     Verify --> Grouped --> Exports
 ```
 
-The reporting image mounts `runs/` read-only and has write access only to
-`exports/`. Derived HTML reports are self-contained and use
+The selected reporting image mounts `runs/` read-only and has write access only
+to `exports/`. The standard module's HTML reports use
 interactive SVG charts with labeled axes, cursor inspection, zoom/pan and
-descriptive statistics. Report build identity depends on canonical inputs,
-profile, templates and renderer implementation.
+descriptive statistics. Report build identity includes canonical inputs,
+normalized settings, source/config lock, assets, SDK/publisher contracts,
+request context and exact execution image. Report configuration does not change
+scientific identity or policy/training images. Durable artifacts retain selected
+code; workers never acquire Git sources or install packages. Exact offline
+metric replay compares both recorded episode and task results and never falls
+back to current implementations. Integrity verification needs no renderer.
 
 Isolated exports cover one run or one episode. Grouped exports are created only
 on explicit request and can select all runs, the same model or a manual run set.
@@ -708,25 +730,29 @@ carry their own explicit version.
 
 ### Add a metric
 
-1. Implement a pure episode or task plug-in with a versioned descriptor.
+1. Create an independent module project implementing `ovlab-metric-sdk`.
 2. Declare trace/signal/sample requirements and typed configuration.
 3. Return an explicit status for missing, insufficient or irrelevant evidence.
-4. Register it deterministically and test online/offline result equality.
+4. Register its local directory or pinned Git commit through `ovlab module
+   register`, select its config explicitly and test online/offline result equality.
 
 ### Add a report or export
 
-Read only finalized, verified canonical runs. Put reusable behavior in the
-reporting engine. Give templates and selection rules stable identities; never
-repair source evidence while rendering.
+Create an independent module project implementing `ovlab-report-sdk`, declaring
+canonical/result compatibility, profiles, assets and supported output kinds.
+Read verified canonical views, write only into provided staging and return the
+complete output inventory. Core publishes and verifies the bundle. The
+[module developer guide](docs/MODULES.md) documents registration, local config
+extensions, isolated builds and source-absent execution.
 
 ## 16. Current constraints
 
 - The experiment runner is synchronous and single-policy; it does not schedule
   parallel benchmark workers or resume a partial run.
-- Production deployment supports Vanilla/merged-LoRA and OFT profiles. QuIC is
-  still an experimental provider/contract boundary rather than a qualified
-  Compose topology.
-- The reporting implementation is packaged with `ovlab-runner`.
+- Production deployment has smoke coverage for Vanilla, merged LoRA, OFT and
+  QuIC; bounded smoke episodes do not establish model quality.
+- Run-scope metric persistence and module-owned native build products are not
+  yet qualified. Their explicit limitations are in the module developer guide.
 - GLFW requires a display server. EGL remains the supported unattended path.
 - Real evaluation and training require locally available compatible GPU,
   checkpoint and dataset resources.
@@ -749,8 +775,10 @@ repair source evidence while rendering.
 | RPC protocol/service | `code/packages/ovlab-remote-policy/src/ovlab_remote_policy/` |
 | Runner and episode loop | `code/apps/runner/src/ovlab_runner/runner.py`, `execution.py` |
 | Trace persistence | `code/apps/runner/src/ovlab_runner/artifacts/` |
-| Metrics | `code/packages/ovlab-metrics/src/ovlab_metrics/` |
-| Reporting and exports | `code/apps/runner/src/ovlab_runner/derived.py`, `exports.py` |
+| Metric SDK/services | `code/packages/ovlab-metric-sdk/`, `code/packages/ovlab-metrics/src/ovlab_metrics/` |
+| Standard scientific methods | `modules/metrics-standard/` |
+| Report SDK/presentation | `code/packages/ovlab-report-sdk/`, `modules/reports-standard/` |
+| Canonical readers/publication/verification | `code/apps/runner/src/ovlab_runner/canonical_readers.py`, `report_publication.py`, `report_verification.py` |
 | Runtime topology | `code/apps/benchctl/src/ovlab_benchctl/plugins/compose-template.json` |
 | Portable experiments | `examples/experiments/` and ignored user `experiments/` |
 | Resource identities | Plugin-owned `configs/registry/default.yaml` and explicit user catalogs |

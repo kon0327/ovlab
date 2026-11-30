@@ -54,6 +54,7 @@ class Docker:
                 "io.github.ovlab.module-build.sha256": signature,
                 "io.github.ovlab.module-purpose": artifact.purpose,
                 "io.github.ovlab.module-base.image": base,
+                "io.github.ovlab.deployment.contract": "canonical-readonly-reporting-v2",
             })
         return result
 
@@ -245,7 +246,7 @@ def test_launcher_uses_recorded_recompute_image_and_read_only_canonical_mount(se
     assert image in executed and "wrong-current-default:local" not in executed
     assert "none" == executed[executed.index("--network") + 1]
     assert "--read-only" in executed
-    assert f"type=bind,source={roots},target=/var/lib/ovlab/runs,readonly" in executed
+    assert f"type=bind,source={roots},target={roots},readonly" in executed
     assert not any("source=" + str(setup[3]) in item for item in executed)
 
 
@@ -268,5 +269,5 @@ def test_launcher_missing_locked_image_preserves_structured_json_failure(setup, 
     assert error["result"] is None
     assert "unavailable locally" in error["errors"][0]["message"]
     assert execution["recompute"]["image_id"] in error["errors"][0]["message"]
-    assert "metric replay" in result.stderr
+    assert "reporting" in result.stderr
 

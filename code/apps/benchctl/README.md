@@ -84,9 +84,10 @@ audits the complete recorded episode and task result sets without modifying
 canonical data. It requires the run's exact recorded recompute image, artifact,
 source/config locks and method versions; it never substitutes a latest module
 or host runtime. Historical runs without those locks retain canonical integrity
-verification, but exact module replay is unavailable. Report SDK registration
-and isolated builds are available; production report-module activation remains
-Phase 3. See
+verification, but exact module replay is unavailable. Report publication selects
+its own `reporting.config`, freezes a separate report closure and executes it in
+a composed reporting image. Verification reads recorded inventories without
+loading a renderer. See
 [CLI_README.md](CLI_README.md) for selectors, transport and configuration modes.
 
 `OVLAB_LOCAL_PROFILE` or the explicit profile option selects machine settings;

@@ -227,6 +227,9 @@ class OvlabApplication:
                 runs, str(reference), category="train", label="training run",
             )
         except RunReferenceUnavailableError:
+            candidate = Path(reference).expanduser()
+            if candidate.is_absolute() and candidate.parent.resolve() == legacy.resolve():
+                return resolve_run_reference_across((legacy,), candidate.name, label="training run")
             return resolve_run_reference_across(
                 (runs / "train", legacy), str(reference), label="training run",
             )
@@ -248,44 +251,6 @@ class OvlabApplication:
         if not path.is_file():
             raise ConfigReferenceError(f"training profile does not exist: {path.resolve()}")
         return path.resolve(), load_training_profile(path, config_root=(self.repository_root / "experiments" if path.is_relative_to(self.repository_root / "experiments") else self.config_root))
-
-    def _report_profile(self, reference):
-        from ovlab_runner import ArtifactError, ReportProfile, builtin_profile
-        if reference == "libero-task-default":
-            return builtin_profile(reference)
-        path = Path(reference).expanduser()
-        if not path.is_absolute():
-            path = self.repository_root / path
-        if not path.is_file():
-            raise ConfigReferenceError(f"report profile does not exist: {path.resolve()}")
-        try:
-            def unique_pairs(pairs):
-                result = {}
-                for key, value in pairs:
-                    if key in result:
-                        raise ValueError(f"duplicate JSON key: {key}")
-                    result[key] = value
-                return result
-            document = (json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
-                        if path.suffix.lower() == ".json" else load(path.resolve()))
-            return ReportProfile.from_mapping(document, template_base=path.resolve().parent)
-        except (ArtifactError, ValueError, UnicodeError) as exc:
-            from .errors import ConfigSchemaError
-            raise ConfigSchemaError(f"invalid report profile: {exc}") from exc
-
-    def _training_report_parameters(self, reference):
-        from ovlab_runner import ArtifactError
-        from ovlab_runner.key_parameters import load_key_parameters
-        from .errors import ConfigSchemaError
-        path = Path(reference).expanduser()
-        if not path.is_absolute():
-            path = self.repository_root / path
-        if not path.is_file():
-            raise ConfigReferenceError(f"training report parameter JSON does not exist: {path}")
-        try:
-            return load_key_parameters(path, "train")
-        except ArtifactError as exc:
-            raise ConfigSchemaError(f"invalid training report parameters: {exc}") from exc
 
     @with_registry
     def resolve(
@@ -599,8 +564,7 @@ class OvlabApplication:
         from ovlab_core.contracts import RunContext, RunId
         from ovlab_remote_policy import RemotePolicyAdapter, UnixPolicyClient
         from ovlab_runner import (
-            AutomaticDerivedReporter, DerivedReportEngine, ExperimentRunner, ExportEngine,
-            FilesystemRunArtifactStore,
+            ExperimentRunner, FilesystemRunArtifactStore,
         )
 
         resolved = self._resolved_experiment(config, local_profile=local_profile)
@@ -665,19 +629,9 @@ class OvlabApplication:
             )
         if scope is None and output_root is None and root.name == "runs":
             root = root / "evaluate"
-        if postprocessing_mode == "internal" and scope is None:
-            common_root = root.parent if root.name == "evaluate" else root
-            _, derived_root, exports_root = self._data_roots(runs_root=common_root)
-            report_engine = None
-            if reporting.enabled:
-                profile = self._report_profile(reporting.profile)
-                report_engine = DerivedReportEngine(common_root, derived_root, profile)
-            postprocessor = AutomaticDerivedReporter(
-                report_engine,
-                on_task_finalize=reporting.on_task_finalize,
-                on_run_finalize=reporting.on_run_finalize,
-                isolated_export_engine=ExportEngine(common_root, exports_root),
-            )
+        if postprocessing_mode == "internal":
+            from .report_services import SelectedRunReporter
+            postprocessor = SelectedRunReporter(self, reporting, root)
         socket = self.default_socket(config)
         policy = RemotePolicyAdapter(UnixPolicyClient(socket))
         from .benchmark_plugins import benchmark_for_document, create_adapter
@@ -698,8 +652,6 @@ class OvlabApplication:
         finally:
             runner.close()
         run_path = FilesystemRunArtifactStore(root)._run_path(run_id)
-        if postprocessing_mode == "internal" and scope is not None:
-            self.report_publish(str(run_id), reporting.profile, report_enabled=reporting.enabled)
         return {
             "run_id": str(run_id),
             "run_path": str(run_path),
@@ -730,161 +682,108 @@ class OvlabApplication:
             execution=plan["metadata"].get("metric_execution"))
         return recompute_run_metrics(run_path, registry=registry, configurations=configurations)
 
-    def report_generate(self, run, profile="libero-task-default", *, task_id=None, output=None):
-        from ovlab_runner import DerivedReportEngine, UnifiedInteractiveReportEngine
-        runs, derived, exports = self._data_roots()
-        selected = self._benchmark_run(run)
+    def report_generate(self, run, config=None, *, task_id=None, output=None):
+        from .report_services import ReportService
         if output is not None:
-            from ovlab_runner import regenerate_report
-            report = regenerate_report(selected.path, output)
-            display_root = self.environment.get("OVLAB_EXPORTS_DISPLAY_ROOT")
-            container_root = self.environment.get("OVLAB_EXPORTS_ROOT")
-            if display_root and container_root:
-                path = Path(report["output"]).resolve()
-                root = Path(container_root).resolve()
-                if path.is_relative_to(root):
-                    report["output"] = str(Path(display_root) / path.relative_to(root))
-            return report
-        scope = ExperimentScope.from_run_path(runs, selected.path, "evaluate")
-        selected_profile = self._report_profile(profile)
-        if scope is not None:
-            return UnifiedInteractiveReportEngine(
-                runs, scope.exports_root(exports, "evaluate") / "interactive", selected_profile,
-            ).generate(selected.path, task_id=task_id)
-        return DerivedReportEngine(runs, derived, selected_profile).generate(selected.run_id, task_id=task_id)
+            raise ConfigCompatibilityError("report output is selected by its module and immutable publication namespace")
+        return ReportService(self).publish_run(run, config=config,
+            context={"selection": {"task_id": task_id}} if task_id is not None else None)
 
-    def report_publish(self, run, profile="libero-task-default", *, report_enabled=True,
-                       task_id=None, output=None):
-        """Generate the selected report and publish its isolated export."""
-        from ovlab_runner import ExportEngine
-        runs, _, exports = self._data_roots()
+    def report_publish(self, run, config=None, *, report_enabled=True, task_id=None, output=None):
+        from .report_services import ReportService
+        report = self.report_generate(run, config, task_id=task_id, output=output) if report_enabled else None
+        isolated = ReportService(self).publish_run(run, kind="isolated", config=config)
+        return {"schema_version": "ovlab.postprocessing-result/v1", "run_id": isolated["name"],
+                "canonical_run_modified": False, "report": report, "isolated_export": isolated,
+                "status": "completed"}
+
+    def report_verify(self, run, config=None, *, build_id=None):
+        from .report_services import ReportService
         selected = self._benchmark_run(run)
-        run_id = selected.run_id
-        scope = ExperimentScope.from_run_path(runs, selected.path, "evaluate")
-        report = None
-        if report_enabled:
-            options = {"task_id": task_id}
-            if output is not None:
-                options["output"] = output
-            report = self.report_generate(selected.path, profile, **options)
-        isolated = ExportEngine(runs, exports, scope=scope).generate_isolated(run_id)
-        return {
-            "schema_version": "ovlab.postprocessing-result/v1",
-            "run_id": run_id,
-            "canonical_run_modified": False,
-            "report": report,
-            "isolated_export": isolated,
-            "status": "completed",
-        }
+        return ReportService(self).verify(category="evaluate", kind="html", name=selected.run_id,
+            build_id=build_id, run_path=selected.path)
 
-    def report_verify(self, run, profile="libero-task-default", *, build_id=None):
-        from ovlab_runner import DerivedReportEngine, UnifiedInteractiveReportEngine
-        runs, derived, exports = self._data_roots()
-        selected = self._benchmark_run(run)
-        run_id = selected.run_id
-        report_profile = self._report_profile(profile)
-        scope = ExperimentScope.from_run_path(runs, selected.path, "evaluate")
-        if scope is not None:
-            return UnifiedInteractiveReportEngine(
-                runs, scope.exports_root(exports, "evaluate") / "interactive",
-                report_profile,
-            ).verify(selected.path, build_id=build_id)
-        suffix = Path(run_id) / report_profile.identifier / build_id if build_id is not None else Path(run_id)
-        if not (derived / suffix).is_dir() and (exports / "derived" / suffix).is_dir():
-            derived = exports / "derived"
-        engine = DerivedReportEngine(runs, derived, report_profile)
-        if derived == exports / "derived" and engine.display_root.parent.name == "evaluate":
-            engine.display_root = engine.display_root.parent.parent / "derived"
-        return engine.verify(run_id, build_id=build_id)
+    def report_profiles(self):
+        from .extensions import ExtensionCatalog
+        from .module_catalog import load_module
+        from .policy_plugins import registry_path
+        catalog = ExtensionCatalog(self.repository_root, registry_path=registry_path(self.repository_root))
+        profiles = []
+        references = [reference for project in catalog.list_projects(category="module")
+                      for reference in project["providers"] if reference.startswith("module:report:")]
+        for reference in references:
+            definition = load_module(catalog, reference, expected_kind="report").describe()
+            for profile in definition.profiles:
+                profiles.append({"id": profile.profile_id, "provider": str(reference),
+                                 "description": profile.description})
+        return {"schema_version": "ovlab.report-profiles/v1", "profiles": profiles}
 
-    @staticmethod
-    def report_profiles():
-        from ovlab_runner import report_profiles
-        return {"schema_version": "ovlab.report-profiles/v1", "profiles": list(report_profiles())}
+    def export_isolated(self, run_id, *, episode_id=None, config=None, category="evaluate"):
+        from .report_services import ReportService
+        return ReportService(self).publish_run(run_id, category=category, kind="isolated", config=config,
+            context={"selection": {"episode_id": episode_id}} if episode_id is not None else None)
 
-    def export_generate(self, spec):
-        from ovlab_runner import ArtifactError, ExportEngine, validate_export_spec
-        path = Path(spec).expanduser()
-        if not path.is_absolute():
-            path = self.repository_root / path
-        if not path.is_file():
-            raise ConfigReferenceError(f"export specification does not exist: {path.resolve()}")
-        runs, _, exports = self._data_roots()
-        try:
-            document = validate_export_spec(load(path.resolve()))
-        except ArtifactError as exc:
-            from .errors import ConfigSchemaError
-            raise ConfigSchemaError(f"invalid export specification: {exc}") from exc
-        selection = document.get("selection", {})
-        if selection.get("run_ids"):
-            document = {
-                **document,
-                "selection": {
-                    **selection,
-                    "run_ids": [self._benchmark_run_id(value) for value in selection["run_ids"]],
-                },
-            }
-        return ExportEngine(runs, exports).generate(document)
-
-    def export_isolated(self, run_id, *, episode_id=None, template="isolated-default-v1"):
-        from ovlab_runner import ExportEngine
-        runs, _, exports = self._data_roots()
-        selected = self._benchmark_run(run_id)
-        scope = ExperimentScope.from_run_path(runs, selected.path, "evaluate")
-        return ExportEngine(runs, exports, scope=scope).generate_isolated(
-            selected.run_id, episode_id=episode_id, template=template,
-        )
-
-    def export_grouped(
-        self, group_name, *, all_runs=False, run_ids=(), same_model_as=None,
-        suite=None, template="grouped-default-v1",
-    ):
-        from ovlab_runner import ExportEngine
-        runs, _, exports = self._data_roots()
-        selected = tuple(self._benchmark_run(value) for value in run_ids)
-        run_ids = tuple(item.run_id for item in selected)
+    def export_grouped(self, group_name, *, run_ids=(), config=None, category="evaluate", **selectors):
+        from ovlab_runner.canonical_readers import open_evaluation_run, open_training_run
+        from .report_services import ReportService
+        all_runs, same_model_as, suite = (selectors.get(key) for key in ("all_runs", "same_model_as", "suite"))
+        if category == "train" and (all_runs or same_model_as or suite):
+            raise ConfigCompatibilityError("training grouped exports require explicit --runs")
+        if all_runs or same_model_as:
+            if run_ids:
+                raise ConfigCompatibilityError("choose --runs or one automatic run selector")
+            from ovlab_runner.canonical_readers import read_json
+            runs, _, _ = self._data_roots()
+            expected = None
+            if same_model_as:
+                reference = self._benchmark_run(same_model_as)
+                expected = read_json(reference.path / "plan.json").get("metadata", {}).get("policy_configuration")
+                if expected is None:
+                    raise ConfigCompatibilityError("reference run has no recorded policy configuration for --same-model-as")
+            candidates = []
+            for manifest in sorted(runs.rglob("manifest.completed.json")):
+                candidate = self._benchmark_run(manifest.parent)
+                metadata = read_json(candidate.path / "plan.json").get("metadata", {})
+                if expected is not None and metadata.get("policy_configuration") != expected:
+                    continue
+                if suite and suite not in metadata.get("benchmark_task_set", {}).get("suite_ids", []):
+                    continue
+                candidates.append(str(candidate.path))
+            run_ids = tuple(candidates)
+        elif suite:
+            from ovlab_runner.canonical_readers import read_json
+            run_ids = tuple(value for value in run_ids if suite in read_json(
+                self._benchmark_run(value).path / "plan.json").get("metadata", {}).get("benchmark_task_set", {}).get("suite_ids", []))
+        if len(run_ids) < 2:
+            raise ConfigCompatibilityError("grouped exports require at least two canonical runs")
+        selected = [(self._training_run(value) if category == "train" else self._benchmark_run(value))
+                    for value in run_ids]
+        runs, _, _ = self._data_roots()
+        locations = [ExperimentScope.from_run_path(runs, item.path, category) if item.path.is_relative_to(runs)
+                     else None for item in selected]
         scope = ExperimentScope.from_environment(self.environment)
-        if scope is None and selected:
-            locations = [ExperimentScope.from_run_path(runs, item.path, "evaluate") for item in selected]
-            if all(item is not None for item in locations):
-                experiment_ids = {item.experiment_id for item in locations}
-                if len(experiment_ids) != 1:
-                    raise ConfigCompatibilityError("grouped comparison requires runs from one experiment")
-                common = list(locations[0].node_parts)
-                for item in locations[1:]:
-                    common = common[:next((index for index, (left, right) in enumerate(zip(common, item.node_parts))
-                                            if left != right), min(len(common), len(item.node_parts)))]
-                scope = ExperimentScope(locations[0].experiment_id, tuple(common))
-            elif any(item is not None for item in locations):
-                raise ConfigCompatibilityError("grouped comparison cannot mix legacy and scoped runs")
-        if same_model_as is not None:
-            reference = self._benchmark_run(same_model_as)
-            same_model_as = reference.run_id
-            if scope is None:
-                scope = ExperimentScope.from_run_path(runs, reference.path, "evaluate")
-        return ExportEngine(runs, exports, scope=scope).generate_grouped(
-            group_name, all_runs=all_runs, run_ids=run_ids,
-            same_model_as=same_model_as, suite=suite, template=template,
-        )
+        if scope is None and all(item is not None for item in locations):
+            if len({item.experiment_id for item in locations}) != 1:
+                raise ConfigCompatibilityError("grouped comparison requires runs from one experiment")
+            common = list(locations[0].node_parts)
+            for item in locations[1:]:
+                while common and tuple(common) != item.node_parts[:len(common)]:
+                    common.pop()
+            scope = ExperimentScope(locations[0].experiment_id, tuple(common))
+        elif any(item is not None for item in locations) and any(item is None for item in locations):
+            raise ConfigCompatibilityError("grouped comparison cannot mix legacy and scoped runs")
+        reader = open_training_run if category == "train" else open_evaluation_run
+        return ReportService(self).publish_views(tuple(reader(item.path) for item in selected),
+            kind="grouped", name=group_name, category=category, config=config, scope=scope,
+            context={"comparison": {"name": group_name, "scope": "experiment" if scope is not None else "standalone"}})
 
-    def export_verify(self, kind, name):
-        from ovlab_runner import ExportEngine
-        runs, _, exports = self._data_roots()
-        scope = ExperimentScope.from_environment(self.environment)
-        if kind == "isolated":
-            selected = self._benchmark_run(name)
-            name = selected.run_id
-            scope = ExperimentScope.from_run_path(runs, selected.path, "evaluate")
-        elif scope is None:
-            if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) is None:
-                raise ConfigCompatibilityError("grouped export name must be a portable identifier")
-            candidates = [path for path in exports.glob(f"*/evaluate/**/grouped/{name}/metadata.json") if path.is_file()]
-            if len(candidates) > 1:
-                raise ConfigCompatibilityError("grouped export name is ambiguous across experiments")
-            if candidates:
-                parts = candidates[0].parent.relative_to(exports).parts
-                scope = ExperimentScope(parts[0], parts[2:-2])
-        return ExportEngine(runs, exports, scope=scope).verify(kind, name)
+    def export_verify(self, kind, name, *, category="evaluate", build_id=None):
+        from .report_services import ReportService
+        selected = ((self._training_run(name) if category == "train" else self._benchmark_run(name))
+                    if kind == "isolated" else None)
+        return ReportService(self).verify(category=category, kind=kind,
+            name=selected.run_id if selected is not None else name, build_id=build_id,
+            run_path=selected.path if selected is not None else None)
 
     def data_list(self, *, kind="all", archived=False, detail=False):
         return self._data_manager().list(kind=kind, archived=archived, detail=detail)
@@ -1066,34 +965,14 @@ class OvlabApplication:
         resolved = self._training_run(run_id)
         return TrainingRunStore(self._model_data_root(), training_runs_root=resolved.path.parent).verify(resolved.run_id)
 
-    def train_report(self, run_id, *, verify=False, build_id=None, parameters=None):
-        from ovlab_runner import TrainingDerivedReportEngine, TrainingInteractiveReportEngine
-        runs, _, exports = self._data_roots()
-        derived = exports / "train" / "derived"
-        training_run = self._training_run(run_id)
-        configuration = self._training_report_parameters(parameters) if parameters is not None else None
-        scope = (ExperimentScope.from_run_path(runs, training_run.path, "train")
-                 if training_run.path.is_relative_to(runs) else None)
-        if scope is not None:
-            engine = TrainingInteractiveReportEngine(
-                runs, scope.exports_root(exports, "train") / "interactive",
-                **({"key_parameters": configuration} if configuration is not None else {}),
-            )
-            return (engine.verify(training_run.path, build_id=build_id) if verify
-                    else engine.generate(training_run.path))
-        suffix = Path(training_run.run_id) / "system-performance" / build_id if build_id is not None else Path(training_run.run_id)
-        legacy_suffix = Path("training") / suffix
-        if verify and not (derived / suffix).is_dir() and (exports / "derived" / legacy_suffix).is_dir():
-            derived = exports / "derived"
-        engine = TrainingDerivedReportEngine(
-            training_run.path.parent, derived,
-            **({"key_parameters": configuration} if configuration is not None else {}),
-        )
-        if derived == exports / "derived" and engine.display_root.parent.name == "train":
-            engine.display_root = engine.display_root.parent.parent / "derived"
+    def train_report(self, run_id, *, verify=False, build_id=None, config=None):
+        from .report_services import ReportService
+        selected = self._training_run(run_id)
+        service = ReportService(self)
         if verify:
-            return engine.verify(training_run.run_id, build_id=build_id)
-        return engine.generate(training_run.run_id)
+            return service.verify(category="train", kind="html", name=selected.run_id,
+                                  build_id=build_id, run_path=selected.path)
+        return service.publish_run(selected.path, category="train", config=config)
 
     def checkpoint_list(self):
         from .training_runs import CheckpointBundleStore

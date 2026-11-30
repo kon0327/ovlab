@@ -1,0 +1,13 @@
+extends: default.yaml
+schema_version: "0.1.0"
+kind: report
+id: standard-training
+provider: module:report:reports-standard/standard
+profile: standard
+settings:
+  presentation:
+    charts:
+      - id: vram_tracking
+        builder: vram_timeseries
+      - id: estimated_compute
+        builder: estimated_compute_timeseries

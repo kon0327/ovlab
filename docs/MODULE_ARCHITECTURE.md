@@ -1,7 +1,7 @@
 # Metric and report modules: implementation plan
 
-Status: **phases 1 and 2 implemented and qualified below**.
-Independent report activation is in progress in phase 3. Baseline:
+Status: **phases 1–3 implemented and qualified below**.
+External author qualification and final cleanup are in progress in phase 4. Baseline:
 `ce0e4d34ae991b584873d8d0f08d473cda457b9a`, 2026-11-25.
 The preceding plugin migration and its qualification are recorded in
 [EXTENSION_ARCHITECTURE.md](EXTENSION_ARCHITECTURE.md). Rebuilt-image CLI
@@ -389,3 +389,69 @@ Temporary CPU authoring configs and CPU-only images were removed. Existing user
 containers, external checkouts and local deployment settings were preserved.
 Production reports in this phase still use the existing presentation engines;
 independent report activation is the next commit gate.
+
+## Phase 3 implementation and qualification
+
+Standard presentation is now the independent `modules/reports-standard` project:
+control declaration, normalized settings, numerical presentation methods, HTML,
+CSS, JavaScript, templates, profiles and its pinned dependency lock. Core routes
+all evaluation/training reports, isolated/grouped exports and workflow overviews
+through the selected report SDK. It retains bounded canonical readers, atomic
+publication, locks, complete inventories and renderer-free verification. The old
+concrete presentation implementations and obsolete export service/CLI path were
+removed from core rather than retained as parallel dispatch.
+
+Evaluation and workflow examples now select `reporting.config` explicitly.
+Training presentation is separate from the scientific trainer profile. Report
+source/config/assets/dependencies/image affect only derived-output identity.
+Structural task/episode/comparison requests use SDK context; provider-owned
+configuration remains opaque to core. Canonical storage is mounted read-only at
+its host paths so relative media links retain their geometry with independently
+configured run and export roots. Browser output kinds require an `index.html`.
+Failed rendering leaves earlier builds available. Export-only operation retains
+isolated export without requesting the full HTML report.
+
+On 2026-11-30 the public CLI passed both production qualification paths:
+
+- Independent CPU policy/benchmark: three episodes and three task aggregates;
+  report, isolated export and exact-image metric replay passed. All **58 canonical
+  files** retained identical hashes.
+- QuIC: **three optimizer steps**, finalized checkpoint, one native LIBERO
+  episode, training/evaluation reports, isolated exports and workflow overview.
+  Canonical/checkpoint integrity and exact-image episode/task metric replay
+  passed. All **43 evaluation** and **28 training canonical files** retained
+  identical hashes. This qualifies pipeline integration, not policy quality.
+- A report rendered from a private local copy, then replayed after both its
+  original project and registry were removed. A changed task selector forced a
+  new HTML render, not only a cache hit. Both paths succeeded with an invalid
+  current reporting image override, selecting the exact recorded worker image.
+
+GPU workflow: `plugin-pipeline-smoke_2026-11-30_13-28-49_292fec5829`;
+checkpoint: `checkpoint-4da54717e7d2c172298d3aca2195a724`.
+Exact recompute image:
+`sha256:3aca0453811317f3d451fdff1cdb94fdc3a6b7e2113f1dd50d186aec972cabcd`.
+The source-absent report proof used
+`sha256:195dbf076d0246ceafbbac5a1a05d2b5b96033bfdd825756a6e934f04a49cf39`.
+Local structured evidence, image/source receipts and CLI logs are in
+`/tmp/ovlab-phase3-qualification/`; successful GPU artifacts remain in the
+configured data root.
+
+Nine production roles built through the standard isolated build script. A fresh
+LIBERO native-base build could not obtain Ubuntu package indices: archive and
+security endpoints timed out over both tested network paths. Qualification
+therefore reused the previously qualified, immutable native base
+`sha256:316fa46e761138c52af835189f9b54ec46aa4b5d41588fdebf71ee6629614a0e`
+and replaced only current OVLAB packages offline. Its registered plugin recipe
+identity, native library pins and upstream source bytes were unchanged. This
+qualified image is
+`sha256:c03ee1d9ebbc73c12cf14132c1771c7f2519b74ae244b728d7389064c3ad650b`;
+its explicit parent/source/build receipt is retained with the evidence. This is
+not evidence that a fresh apt-based native build succeeded.
+
+The final regression passed **1579 tests**, with four optional/manual skips;
+all **12 QuIC method tests** passed in a separate clean process with the original
+CUDA environment. The workflow builder passed **21 Node tests**. Publication,
+compatibility, frozen renderer isolation and fixed numerical presentation oracles
+are covered; the optional browser automation was unavailable. Temporary CPU
+authoring configs and the copied native build context were removed. The qualified
+LIBERO refresh is also tagged `ovlab-benchmark-libero:local` for subsequent runs.

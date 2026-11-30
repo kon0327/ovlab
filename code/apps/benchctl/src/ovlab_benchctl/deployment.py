@@ -78,7 +78,7 @@ class ComposeDeploymentPlan:
     offline: bool
     benchmark_service: str
     reporting_enabled: bool
-    reporting_profile: str
+    reporting_config: str
     compose_files: tuple[str, ...]
     config_command: tuple[str, ...]
     up_command: tuple[str, ...]
@@ -112,7 +112,7 @@ class ComposeDeploymentPlan:
             "offline": self.offline,
             "benchmark_service": self.benchmark_service,
             "reporting_enabled": self.reporting_enabled,
-            "reporting_profile": self.reporting_profile,
+            "reporting_config": self.reporting_config,
             "compose_files": list(self.compose_files),
             "config_command": list(self.config_command),
             "up_command": list(self.up_command),
@@ -328,7 +328,9 @@ class ComposeDeployment:
         offline = configured.get("offline", False) if offline is None else offline
         reporting = experiment_doc.get("reporting", {})
         reporting_enabled = reporting.get("enabled", True)
-        reporting_profile = reporting.get("profile", "libero-task-default")
+        reporting_config = reporting.get("config") or self.environment.get("OVLAB_REPORT_CONFIG")
+        if not isinstance(reporting_config, str) or not reporting_config:
+            raise ValueError("experiment requires an explicit reporting.config report module selection")
 
         policy_reference = experiment_doc["components"]["policy"]
         policy_path = resolver.references.source(policy_reference)
@@ -418,7 +420,7 @@ class ComposeDeployment:
             offline=offline,
             benchmark_service=benchmark,
             reporting_enabled=reporting_enabled,
-            reporting_profile=reporting_profile,
+            reporting_config=reporting_config,
             compose_files=tuple(str(path) for path in files),
             config_command=tuple((*common, "config", "--quiet")),
             up_command=tuple((
@@ -688,6 +690,36 @@ class ComposeDeployment:
             offline=plan.offline, runner=runner,
             catalog=ExtensionCatalog(self.repository_root, environment=self.environment, offline=plan.offline))
 
+    def _report_selection(self, plan):
+        from .extensions import ExtensionCatalog
+        from .report_execution import validate_report_capabilities
+        from .report_selection import resolve_report_selection
+        selected = resolve_report_selection(plan.reporting_config, self.repository_root,
+            catalog=ExtensionCatalog(self.repository_root, environment=self.environment, offline=plan.offline))
+        validate_report_capabilities(selected,
+            output_kinds=("isolated", "html") if plan.reporting_enabled else ("isolated",),
+            run_categories=("evaluate",))
+        return selected
+
+    def _prepare_report_execution(self, plan, image_ids):
+        from .extensions import ExtensionCatalog
+        from .module_execution import module_store_root
+        from .report_execution import prepare_report_execution
+        selected = self._report_selection(plan)
+        values = dict(self.environment)
+        for key in ("OVLAB_MODULE_STORE", "OVLAB_DATA_ROOT"):
+            value = self._environment_value(plan, key)
+            if value is not None:
+                values[key] = value
+        def runner(command, **kwargs):
+            return self.runner(command, cwd=self.repository_root, env=dict(self.environment), **kwargs)
+        execution = prepare_report_execution(self.repository_root, selected,
+            reporting_image=image_ids.get("reporting") or self._environment_value(plan, "OVLAB_REPORTING_IMAGE") or "ovlab-reporting:local",
+            store_root=module_store_root(self.repository_root, environment=values, runs_root=self._bind_source(plan, "OVLAB_RUNS_ROOT")),
+            offline=plan.offline, runner=runner,
+            catalog=ExtensionCatalog(self.repository_root, environment=self.environment, offline=plan.offline))
+        return selected, execution
+
     def _managed_checkpoint_root(self, plan: ComposeDeploymentPlan) -> Path:
         explicit = self._environment_value(plan, "OVLAB_MANAGED_CHECKPOINTS_ROOT")
         if explicit:
@@ -765,6 +797,7 @@ class ComposeDeployment:
         )
         if dry_run:
             from .module_execution import metric_execution_plan
+            from .report_execution import report_execution_plan
             benchmark = self._benchmark(plan).descriptor["deployment"]
             return {
                 **plan.document(side_effects_performed=False),
@@ -773,11 +806,14 @@ class ComposeDeployment:
                 "metric_execution": metric_execution_plan(self._metric_selection(plan),
                     benchmark_image=self._environment_value(plan, benchmark["image_env"]) or benchmark["image"],
                     reporting_image=self._environment_value(plan, "OVLAB_REPORTING_IMAGE") or "ovlab-reporting:local"),
+                "report_execution": report_execution_plan(self._report_selection(plan),
+                    reporting_image=self._environment_value(plan, "OVLAB_REPORTING_IMAGE") or "ovlab-reporting:local"),
             }
         self._preflight_bind_sources(plan)
         datasets_root = self._bind_source(plan, "OVLAB_DATASETS_PATH")
         image_ids = self._preflight_images(plan) or {}
         metric_execution = self._prepare_metric_execution(plan, image_ids, bundle=bundle)
+        report_execution = self._prepare_report_execution(plan, image_ids)
         if metric_execution is not None:
             benchmark_role = self._benchmark(plan).descriptor["deployment"]["role"]
             image_ids[benchmark_role] = metric_execution["evaluation"]["image_id"]
@@ -809,6 +845,9 @@ class ComposeDeployment:
                 "OVLAB_CHECKPOINT_REPOSITORY": checkpoint.spec.repo_id,
                 "OVLAB_CHECKPOINT_REVISION": checkpoint.spec.revision,
                 "OVLAB_CHECKPOINT_SHA256": checkpoint.spec.expected_sha256,
+                "OVLAB_REPORT_RUNS_CONTAINER_ROOT": str(self._bind_source(plan, "OVLAB_RUNS_ROOT")),
+                "OVLAB_REPORT_EXPORTS_CONTAINER_ROOT": str(self._bind_source(plan, "OVLAB_EXPORTS_ROOT")
+                    or self._bind_source(plan, "OVLAB_RUNS_ROOT").parent / "exports"),
             }
             deploy = self._plugin(plan).descriptor["deployment"]
             if metric_execution is not None:
@@ -878,11 +917,20 @@ class ComposeDeployment:
             postprocess_environment = {
                 **environment,
                 "OVLAB_REPORT_RUN_ID": run_path.name,
-                "OVLAB_REPORT_PROFILE": plan.reporting_profile,
+                "OVLAB_REPORT_CONFIG": plan.reporting_config,
                 "OVLAB_REPORT_ENABLED": "true" if plan.reporting_enabled else "false",
                 "OVLAB_DERIVED_DISPLAY_ROOT": str(derived_root),
                 "OVLAB_EXPORTS_DISPLAY_ROOT": str(exports_root),
             }
+            if report_execution is not None:
+                selected_report, report_receipt = report_execution
+                postprocess_environment.update({
+                    "OVLAB_REPORTING_IMAGE": report_receipt["report"]["image_id"],
+                    "OVLAB_REPORTING_IMAGE_DIGEST": report_receipt["report"]["image_id"],
+                    "OVLAB_REPORT_SELECTION": json.dumps(selected_report.document(), sort_keys=True, separators=(",", ":")),
+                    "OVLAB_REPORT_EXECUTION": json.dumps(report_receipt, sort_keys=True, separators=(",", ":")),
+                    "OVLAB_MODULE_ARTIFACT_ROOT": "/opt/ovlab/module-artifact",
+                })
             published = self._execute(plan.postprocess_command, postprocess_environment)
             if published.returncode != 0:
                 raise ComposeDeploymentError(
@@ -909,7 +957,7 @@ class ComposeDeployment:
                 "service": "reporting",
                 "run_id": Path(new_runs[0]).name,
                 "report_enabled": plan.reporting_enabled,
-                "report_profile": plan.reporting_profile,
+                "report_config": plan.reporting_config,
                 "canonical_run_modified": False,
             },
             "service_statuses": list(service_statuses),

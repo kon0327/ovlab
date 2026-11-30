@@ -81,195 +81,79 @@ def test_application_resolves_benchmark_and_training_hash_namespaces(tmp_path):
     assert app._training_run_id("9876fedc") == training_id
 
 
-def test_application_routes_nested_experiment_reports_to_interactive_only(tmp_path, monkeypatch):
-    import ovlab_runner
-
+def test_application_routes_categories_through_the_selected_service(tmp_path, monkeypatch):
+    from ovlab_benchctl import report_services
     data = tmp_path / "data"
-    evaluation = _run(data / "runs" / "exp-1" / "evaluate" / "model-a", "eval-1")
+    evaluation = _run(data / "runs/exp-1/evaluate/model-a", "eval-1")
     (evaluation / "manifest.started.json").write_text("{}")
-    training = _run(data / "runs" / "exp-1" / "train" / "model-a", "train-1")
+    training = _run(data / "runs/exp-1/train/model-a", "train-1")
     (training / "training-plan.json").write_text("{}")
-    repository = tmp_path / "repository"
-    (repository / "configs").mkdir(parents=True)
-    app = OvlabApplication(repository, environment={"OVLAB_DATA_ROOT": str(data)})
+    app = OvlabApplication(tmp_path, environment={"OVLAB_DATA_ROOT": str(data)})
     calls = []
-
-    def evaluation_engine(runs_root, interactive_root, profile):
-        calls.append(("evaluation-root", Path(interactive_root)))
-        return type("Engine", (), {
-            "generate": lambda self, run, task_id=None: calls.append(("evaluation-generate", Path(run))) or {"ok": True},
-            "verify": lambda self, run, build_id=None: calls.append(("evaluation-verify", Path(run))) or {"ok": True},
-        })()
-
-    def training_engine(runs_root, interactive_root):
-        calls.append(("training-root", Path(interactive_root)))
-        return type("Engine", (), {
-            "generate": lambda self, run: calls.append(("training-generate", Path(run))) or {"ok": True},
-            "verify": lambda self, run, build_id=None: calls.append(("training-verify", Path(run))) or {"ok": True},
-        })()
-
-    monkeypatch.setattr(ovlab_runner, "UnifiedInteractiveReportEngine", evaluation_engine)
-    monkeypatch.setattr(ovlab_runner, "TrainingInteractiveReportEngine", training_engine)
-    monkeypatch.setattr(app, "_report_profile", lambda _: object())
-
+    class Service:
+        def __init__(self, app): self.app = app
+        def publish_run(self, reference, *, category="evaluate", **kwargs):
+            run = self.app._training_run(reference) if category == "train" else self.app._benchmark_run(reference)
+            calls.append(("render", category, run.path))
+            return {"ok": True}
+        def verify(self, *, category, run_path, **kwargs):
+            calls.append(("verify", category, run_path))
+            return {"ok": True}
+    monkeypatch.setattr(report_services, "ReportService", Service)
     assert app.report_generate("eval-1") == {"ok": True}
     assert app.report_verify("eval-1") == {"ok": True}
     assert app.train_report("train-1") == {"ok": True}
     assert app.train_report("train-1", verify=True) == {"ok": True}
-    assert calls == [
-        ("evaluation-root", data / "exports" / "exp-1" / "evaluate" / "model-a" / "interactive"),
-        ("evaluation-generate", evaluation.resolve()),
-        ("evaluation-root", data / "exports" / "exp-1" / "evaluate" / "model-a" / "interactive"),
-        ("evaluation-verify", evaluation.resolve()),
-        ("training-root", data / "exports" / "exp-1" / "train" / "model-a" / "interactive"),
-        ("training-generate", training.resolve()),
-        ("training-root", data / "exports" / "exp-1" / "train" / "model-a" / "interactive"),
-        ("training-verify", training.resolve()),
-    ]
+    assert calls == [("render", "evaluate", evaluation), ("verify", "evaluate", evaluation),
+                     ("render", "train", training), ("verify", "train", training)]
 
 
-def test_application_resolves_hash_before_runner_reporting_and_export_calls(
-    tmp_path, monkeypatch,
-):
+def test_application_resolves_hash_before_canonical_and_metric_operations(tmp_path, monkeypatch):
     import ovlab_runner
     import ovlab_benchctl.metric_runtime as metric_runtime
-
     data = tmp_path / "data"
     run_id = "benchmark_2026-07-30_15-18-22_1234abcd"
-    run_path = _run(data / "runs", run_id)
-    repository = tmp_path / "repository"
-    (repository / "configs").mkdir(parents=True)
-    app = OvlabApplication(repository, environment={"OVLAB_DATA_ROOT": str(data)})
+    run = _run(data / "runs", run_id)
+    (run / "plan.json").write_text(json.dumps({"metadata": {}}))
+    app = OvlabApplication(tmp_path, environment={"OVLAB_DATA_ROOT": str(data)})
     calls = []
-    (run_path / "plan.json").write_text(json.dumps({"metadata": {}}))
-    selection, registry, configurations = object(), object(), {}
-    monkeypatch.setattr(metric_runtime, "recorded_selection", lambda *args, **kwargs: selection)
-    monkeypatch.setattr(metric_runtime, "runtime_registry", lambda *args, **kwargs: (registry, configurations))
-
-    monkeypatch.setattr(
-        ovlab_runner, "inspect_run",
-        lambda path: calls.append(("inspect", Path(path))) or {"run_id": run_id},
-    )
-    monkeypatch.setattr(
-        ovlab_runner, "verify_run",
-        lambda path: calls.append(("verify-run", Path(path))) or {"run_id": run_id},
-    )
-    monkeypatch.setattr(
-        ovlab_runner, "recompute_run_metrics",
-        lambda path, **kwargs: calls.append(("metrics", Path(path))) or {"run_id": run_id},
-    )
-    monkeypatch.setattr(
-        ovlab_runner.DerivedReportEngine, "generate",
-        lambda self, value, **kwargs: calls.append(("report-generate", value)) or {"run_id": value},
-    )
-    monkeypatch.setattr(
-        ovlab_runner.DerivedReportEngine, "verify",
-        lambda self, value, **kwargs: calls.append(("report-verify", value)) or {"run_id": value},
-    )
-    monkeypatch.setattr(
-        ovlab_runner.ExportEngine, "generate_isolated",
-        lambda self, value, **kwargs: calls.append(("export-isolated", value)) or {"run_id": value},
-    )
-    monkeypatch.setattr(
-        ovlab_runner.ExportEngine, "generate_grouped",
-        lambda self, name, **kwargs: calls.append(("export-grouped", kwargs)) or {"name": name},
-    )
-    monkeypatch.setattr(
-        ovlab_runner.ExportEngine, "verify",
-        lambda self, kind, name: calls.append(("export-verify", name)) or {"name": name},
-    )
-
+    monkeypatch.setattr(metric_runtime, "recorded_selection", lambda *a, **k: object())
+    monkeypatch.setattr(metric_runtime, "runtime_registry", lambda *a, **k: (object(), {}))
+    for name in ("inspect_run", "verify_run", "recompute_run_metrics"):
+        monkeypatch.setattr(ovlab_runner, name,
+            lambda path, _name=name, **kwargs: calls.append((_name, path)) or {"run_id": run_id})
     app.inspect("1234abcd")
     app.verify("1234abcd")
     app.recompute_metrics("1234abcd")
-    app.report_generate("1234abcd")
-    app.report_verify("1234abcd")
-    app.export_isolated("1234abcd")
-    app.export_grouped("study", run_ids=("1234abcd",))
-    app.export_grouped("study", same_model_as="1234abcd")
-    app.export_verify("isolated", "1234abcd")
-
-    assert calls[:4] == [
-        ("inspect", run_path.resolve()),
-        ("verify-run", run_path.resolve()),
-        ("verify-run", run_path.resolve()),
-        ("metrics", run_path.resolve()),
-    ]
-    assert ("report-generate", run_id) in calls
-    assert ("report-verify", run_id) in calls
-    assert ("export-isolated", run_id) in calls
-    grouped = [value for kind, value in calls if kind == "export-grouped"]
-    assert grouped[0]["run_ids"] == (run_id,)
-    assert grouped[1]["same_model_as"] == run_id
-    assert ("export-verify", run_id) in calls
+    assert calls == [("inspect_run", run), ("verify_run", run), ("verify_run", run), ("recompute_run_metrics", run)]
 
 
-def test_report_publish_calls_shared_report_generator_and_exports(tmp_path, monkeypatch):
-    import ovlab_runner
-
-    data = tmp_path / "data"
-    evaluation = _run(data / "runs", "eval-1")
-    (evaluation / "manifest.started.json").write_text("{}")
-    app = OvlabApplication(tmp_path / "repository", environment={"OVLAB_DATA_ROOT": str(data)})
+def test_report_publish_always_exports_with_the_same_explicit_config(tmp_path, monkeypatch):
+    from ovlab_benchctl import report_services
+    app = OvlabApplication(tmp_path, environment={})
     calls = []
-    monkeypatch.setattr(app, "report_generate", lambda run, profile, task_id=None:
-                        calls.append(("generate", Path(run), profile, task_id)) or {"output": "/report"})
-
-    class Export:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def generate_isolated(self, run):
-            calls.append(("export", run))
-            return {"output": "/export"}
-
-    monkeypatch.setattr(ovlab_runner, "ExportEngine", Export)
-    result = app.report_publish("eval-1", "profile-a", task_id="task-1")
+    def generate(run, config, **kwargs):
+        calls.append(("html", run, config, kwargs.get("task_id")))
+        return {"output": "/report"}
+    monkeypatch.setattr(app, "report_generate", generate)
+    class Service:
+        def __init__(self, app): pass
+        def publish_run(self, run, **kwargs):
+            calls.append((kwargs["kind"], run, kwargs.get("config")))
+            return {"name": run, "output": "/export"}
+    monkeypatch.setattr(report_services, "ReportService", Service)
+    reference = "module://external/report/default.yaml"
+    result = app.report_publish("eval-1", reference, task_id="task-1")
     assert result["report"]["output"] == "/report"
-    assert result["isolated_export"]["output"] == "/export"
-    assert calls == [("generate", evaluation.resolve(), "profile-a", "task-1"), ("export", "eval-1")]
+    assert calls == [("html", "eval-1", reference, "task-1"), ("isolated", "eval-1", reference)]
     calls.clear()
-    result = app.report_publish("eval-1", report_enabled=False)
-    assert result["report"] is None and calls == [("export", "eval-1")]
+    result = app.report_publish("eval-1", reference, report_enabled=False)
+    assert result["report"] is None
+    assert calls == [("isolated", "eval-1", reference)]
 
 
-def test_report_publish_preserves_machine_report_output(tmp_path, monkeypatch):
-    import ovlab_runner
-
-    data = tmp_path / "data"
-    evaluation = _run(data / "runs", "eval-1")
-    (evaluation / "manifest.started.json").write_text("{}")
-    app = OvlabApplication(tmp_path / "repository", environment={"OVLAB_DATA_ROOT": str(data)})
-    calls = []
-    monkeypatch.setattr(ovlab_runner, "regenerate_report", lambda run, output:
-                        calls.append(("generate", Path(run), output)) or {"output": output})
-
-    class Export:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def generate_isolated(self, run):
-            calls.append(("export", run))
-            return {"output": "/export"}
-
-    monkeypatch.setattr(ovlab_runner, "ExportEngine", Export)
-    result = app.report_publish("eval-1", output="/report.json")
-    assert result["report"]["output"] == "/report.json"
-    assert calls == [("generate", evaluation.resolve(), "/report.json"), ("export", "eval-1")]
-
-
-def test_machine_report_displays_host_export_path(tmp_path, monkeypatch):
-    import ovlab_runner
-
-    data = tmp_path / "data"
-    evaluation = _run(data / "runs", "eval-1")
-    (evaluation / "manifest.started.json").write_text("{}")
-    exports = data / "exports"
-    app = OvlabApplication(tmp_path / "repository", environment={
-        "OVLAB_DATA_ROOT": str(data), "OVLAB_EXPORTS_ROOT": str(exports),
-        "OVLAB_EXPORTS_DISPLAY_ROOT": "/host/exports",
-    })
-    monkeypatch.setattr(ovlab_runner, "regenerate_report",
-                        lambda run, output: {"output": str(Path(output).resolve())})
-    result = app.report_generate("eval-1", output=exports / "machine")
-    assert result["output"] == "/host/exports/machine"
+def test_report_output_is_owned_by_immutable_publisher(tmp_path):
+    from ovlab_benchctl.errors import ConfigCompatibilityError
+    app = OvlabApplication(tmp_path, environment={})
+    with pytest.raises(ConfigCompatibilityError, match="publication namespace"):
+        app.report_generate("run", output="/arbitrary/report.json")

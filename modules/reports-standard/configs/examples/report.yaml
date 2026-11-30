@@ -1,0 +1,10 @@
+extends: module://reports-standard/report/evaluation.yaml
+schema_version: "0.1.0"
+kind: report
+id: evaluation-with-provenance
+provider: module:report:reports-standard/standard
+profile: standard
+settings:
+  presentation:
+    options:
+      include_raw_provenance: true

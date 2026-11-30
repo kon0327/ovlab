@@ -1,0 +1,10 @@
+extends: default.yaml
+schema_version: "0.1.0"
+kind: report
+id: standard-workflow
+provider: module:report:reports-standard/standard
+profile: standard
+settings:
+  presentation:
+    sections: [overview]
+    charts: []

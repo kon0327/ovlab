@@ -59,13 +59,18 @@ class ReportRequest:
     profile_id: str
     config: Mapping = field(default_factory=dict)
     output_kinds: tuple[str, ...] = ("html",)
+    context: Mapping = field(default_factory=dict)
 
     def __post_init__(self):
         if not isinstance(self.runs, (tuple, list)):
             raise ReportModuleValidationError("runs must be a sequence")
         runs = tuple(self.runs)
-        if not runs or any(not isinstance(run, CanonicalRunView) for run in runs):
+        if any(not isinstance(run, CanonicalRunView) for run in runs):
             raise ReportModuleValidationError("runs must contain canonical views")
+        if not isinstance(self.context, Mapping):
+            raise ReportModuleValidationError("context must be a mapping")
+        if not runs and not self.context:
+            raise ReportModuleValidationError("a report requires canonical runs or a workflow context")
         if len({(run.category, run.run_id) for run in runs}) != len(runs):
             raise ReportModuleValidationError("runs contains duplicate canonical identities")
         staging = Path(self.staging).resolve()
@@ -79,6 +84,7 @@ class ReportRequest:
         object.__setattr__(self, "runs", runs)
         object.__setattr__(self, "staging", staging)
         object.__setattr__(self, "config", _freeze(self.config))
+        object.__setattr__(self, "context", _freeze(self.context, "report context"))
         object.__setattr__(self, "output_kinds", _strings(self.output_kinds, "output_kinds"))
         for kind in self.output_kinds:
             _identifier(kind, "output kind")

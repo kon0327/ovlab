@@ -8,11 +8,12 @@ import subprocess
 import sys
 
 from helpers.metric_modules import standard_registry
+from helpers.report_modules import ReportFixture, STANDARD_CONFIG
 from helpers.contexts import make_run_context
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_core.contracts import TaskId
 from ovlab_runner import (
-    DeterministicClock, ExperimentRunner, ExportEngine, FilesystemRunArtifactStore,
+    DeterministicClock, ExperimentRunner, FilesystemRunArtifactStore,
     RunConfigurationSnapshot,
 )
 
@@ -52,10 +53,10 @@ def test_scoped_grouped_compares_only_shared_tasks(tmp_path, monkeypatch):
     second = _run(runs / "study-1/evaluate/model-b", "second", (1,))
     monkeypatch.setenv("OVLAB_EXPERIMENT_ID", "study-1")
     monkeypatch.delenv("OVLAB_EXPERIMENT_NODE", raising=False)
-    engine = ExportEngine(runs, tmp_path / "exports")
+    engine = ReportFixture(runs, tmp_path / "exports")
 
     published = engine.generate_grouped("models", run_ids=(first, second))
-    target = tmp_path / "exports/study-1/evaluate/grouped/models"
+    target = Path(published["output"])
     assert published["integrity"] == "verified"
     metadata = json.loads((target / "metadata.json").read_text())
     assert metadata["comparison"]["status"] == "comparable"
@@ -79,10 +80,10 @@ def test_scoped_grouped_marks_no_common_tasks_without_comparison_figures(tmp_pat
     second = _run(runs / "study-1/evaluate/model-b", "second", (1,))
     monkeypatch.setenv("OVLAB_EXPERIMENT_ID", "study-1")
     monkeypatch.delenv("OVLAB_EXPERIMENT_NODE", raising=False)
-    engine = ExportEngine(runs, tmp_path / "exports")
+    engine = ReportFixture(runs, tmp_path / "exports")
 
-    engine.generate_grouped("models", run_ids=(first, second))
-    target = tmp_path / "exports/study-1/evaluate/grouped/models"
+    published = engine.generate_grouped("models", run_ids=(first, second))
+    target = Path(published["output"])
     metadata = json.loads((target / "metadata.json").read_text())
     assert metadata["comparison"]["status"] == "no_shared_tasks"
     assert not (target / "tables/comparison-summary.csv").exists()
@@ -100,7 +101,7 @@ def test_host_cli_publishes_only_interactive_and_isolated_for_scoped_eval(tmp_pa
     environment = {
         **os.environ,
         "OVLAB_PYTHON": sys.executable,
-        "OVLAB_REPORTING_RUNTIME": "host",
+        "OVLAB_REPORTING_RUNTIME": "host", "OVLAB_REPORT_CONFIG": STANDARD_CONFIG,
         "OVLAB_DATA_ROOT": str(tmp_path),
         "OVLAB_RUNS_ROOT": str(runs),
         "OVLAB_EXPORTS_ROOT": str(exports),
@@ -110,11 +111,11 @@ def test_host_cli_publishes_only_interactive_and_isolated_for_scoped_eval(tmp_pa
         cwd=repository, env=environment, check=True, capture_output=True, text=True,
     )
     published = json.loads(result.stdout)["result"]
-    report = Path(published["report"]["interactive_output"])
+    report = Path(published["report"]["output"])
     isolated = Path(published["isolated_export"]["output"])
-    assert report.is_relative_to(exports / "study-1/evaluate/model-a/task-0/interactive")
+    assert report.is_relative_to(exports / "study-1/evaluate/model-a/task-0/html")
     assert (report / "index.html").is_file()
-    assert isolated == exports / "study-1/evaluate/model-a/task-0/isolated" / run_id
+    assert isolated.parent == exports / "study-1/evaluate/model-a/task-0/isolated" / run_id
     assert not list(exports.rglob("derived"))
 
 
@@ -134,7 +135,7 @@ def test_report_automatically_exports_completed_experiment_as_group(tmp_path):
         },
     }))
     (manifest.parent / "plan.json").write_text(json.dumps({
-        "experiment_id": "study-auto", "id": "study", "nodes": [
+        "experiment_id": "study-auto", "id": "study", "reporting": {"config": STANDARD_CONFIG}, "nodes": [
             {"id": "study", "path": "", "children": ["family", "other"]},
             {"id": "family", "path": "family", "children": ["model-a", "model-b"]},
             {"id": "model-a", "path": "family/model-a", "children": []},
@@ -143,7 +144,7 @@ def test_report_automatically_exports_completed_experiment_as_group(tmp_path):
         ],
     }))
     environment = {
-        **os.environ, "OVLAB_PYTHON": sys.executable, "OVLAB_REPORTING_RUNTIME": "host",
+        **os.environ, "OVLAB_PYTHON": sys.executable, "OVLAB_REPORTING_RUNTIME": "host", "OVLAB_REPORT_CONFIG": STANDARD_CONFIG,
         "OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_RUNS_ROOT": str(runs),
         "OVLAB_EXPORTS_ROOT": str(tmp_path / "exports"), "MPLCONFIGDIR": str(tmp_path / "mpl"),
     }
@@ -157,8 +158,11 @@ def test_report_automatically_exports_completed_experiment_as_group(tmp_path):
     assert all(item["integrity"] == "verified" for item in exports)
     assert (Path(groups["family"]["output"]) / "tables/run-summary.csv").is_file()
     assert (Path(groups[""]["output"]) / "tables/run-summary.csv").is_file()
-    overview = (tmp_path / "exports/study-auto/index.html").read_text()
+    root = tmp_path / "exports/study-auto"
+    build = json.loads((root / "overview/latest.json").read_text())["build_id"]
+    overview = (root / "overview" / build / "index.html").read_text()
     assert 'Open grouped report' in overview
     assert 'Not scheduled' not in overview
-    assert 'href="v/' in overview
+    relative = os.path.relpath(Path(groups["family"]["output"]) / "index.html", root / "overview" / build)
+    assert f'href="{relative}"' in overview
     assert '<script src=' not in overview  # no individual dashboards or episode payloads on the overview.

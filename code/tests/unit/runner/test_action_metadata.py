@@ -1,4 +1,4 @@
-from ovlab_runner.action_metadata import component_names
+from ovlab_reports_standard.action_metadata import component_names
 
 
 def test_action_labels_follow_explicit_indices_and_joint_representation():

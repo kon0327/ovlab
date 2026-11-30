@@ -5,7 +5,7 @@ import pytest
 from helpers.metric_modules import standard_registry
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_runner import (
-    AutomaticDerivedReporter, DeterministicClock, ExperimentRunner,
+    DeterministicClock, ExperimentRunner,
     InMemoryRunArtifactStore, RunnerState,
 )
 
@@ -54,40 +54,21 @@ def test_automatic_reporting_cannot_be_configured_to_reclassify_a_run():
         )
 
 
-def test_completed_run_automatically_generates_isolated_export_only_at_run_finalization():
-    class Reporter:
-        def __init__(self):
-            self.generated = []
-
-        def generate(self, run_id):
-            self.generated.append(run_id)
-
-        def record_failure(self, run_id, scope, exc):
-            raise AssertionError("unexpected failure")
-
-    class Exporter:
-        def __init__(self):
-            self.generated = []
-
-        def generate_isolated(self, run_id):
-            self.generated.append(run_id)
-
-    reporter, exporter = Reporter(), Exporter()
-    postprocessor = AutomaticDerivedReporter(
-        reporter, on_task_finalize=True, on_run_finalize=True,
-        isolated_export_engine=exporter,
-    )
-    postprocessor.task_finalized("run-1", "task-1")
-    assert reporter.generated == ["run-1"]
-    assert exporter.generated == []
-    postprocessor.run_finalized("run-1", "completed")
-    assert reporter.generated == ["run-1", "run-1"]
-    assert exporter.generated == ["run-1"]
-    postprocessor.run_finalized("run-2", "failed")
-    assert exporter.generated == ["run-1"]
-
-    export_only = Exporter()
-    reporting_disabled = AutomaticDerivedReporter(None, isolated_export_engine=export_only)
-    reporting_disabled.task_finalized("run-3", "task-1")
-    reporting_disabled.run_finalized("run-3", "completed")
-    assert export_only.generated == ["run-3"]
+def test_selected_reporting_preserves_lifecycle_and_export_only(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from ovlab_benchctl.report_services import SelectedRunReporter
+    calls = []
+    monkeypatch.setattr(SelectedRunReporter, "_run",
+                        lambda self, run_id, isolated=False: calls.append((run_id, isolated)))
+    settings = SimpleNamespace(enabled=True, on_task_finalize=True, on_run_finalize=True,
+                               config="module://independent/report/default.yaml")
+    reporter = SelectedRunReporter(None, settings, tmp_path)
+    reporter.task_finalized("run-1", "task-1")
+    reporter.run_finalized("run-1", "completed")
+    reporter.run_finalized("run-2", "failed")
+    assert calls == [("run-1", False), ("run-1", False), ("run-1", True), ("run-2", False)]
+    calls.clear()
+    settings.enabled = False
+    reporter.task_finalized("run-3", "task-1")
+    reporter.run_finalized("run-3", "completed")
+    assert calls == [("run-3", True)]

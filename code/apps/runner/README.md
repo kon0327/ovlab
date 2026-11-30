@@ -4,7 +4,8 @@
 one `BenchmarkAdapter`, one `PolicyAdapter`, immutable traces, offline metric
 plug-ins, and an injected artifact store. It contains no concrete LIBERO or
 OpenVLA dependency and does not implement RPC, CLI composition, Docker,
-parallel execution, reporting, or resume/retry.
+parallel execution or resume/retry. It also owns generic canonical readers and
+report publication; concrete presentation belongs to independent report modules.
 
 ## Lifecycle and connection
 
@@ -60,8 +61,9 @@ benchmark resources so continuation is possible after a policy failure.
 The raw trace is finalized and persisted before metrics run. Metric errors
 cannot delete or rewrite it. Episode results are stored separately, then
 homogeneous results are macro-aggregated per task. The benchmark provides
-authoritative success, the runner records it, and `task.success` validates it;
-the runner never infers success from reward.
+authoritative success, which the runner records independently of metric
+selection. A selected metric may validate that evidence; the runner never
+infers success from reward.
 
 Inference duration comes from `ActionPrediction`. Runner call timing is
 closed-loop telemetry stored on each executed action as start, finish, and
@@ -111,6 +113,17 @@ The filesystem and in-memory stores persist it before the plan and connection
 report. Existing third-party `RunArtifactStore` implementations remain usable
 without snapshots; stores must implement `write_configuration()` only when a
 caller supplies one.
+
+## Report module boundary
+
+`canonical_readers` exposes verified evaluation/training views through
+`ovlab-report-sdk`. `ReportPublisher` supplies bounded staging, validates complete
+output inventories and unchanged canonical inputs, and atomically publishes
+immutable builds and latest pointers. `report_verification` verifies new and
+supported historical bundles without importing a renderer. Module source,
+normalized config, assets, execution image and SDK context contribute to output
+identity. Charts, tables, templates, HTML, scripts and styles live in the selected
+module; the standard implementation is `modules/reports-standard`.
 
 The optional real test uses pinned LIBERO plus a deterministic no-checkpoint
 policy:

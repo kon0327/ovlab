@@ -265,8 +265,8 @@ class ExperimentMigration:
                 verifier = self.verify_evaluation
         else:
             if self.verify_training is None:
-                from ovlab_runner.training_derived import _verify_training_run
-                verifier = _verify_training_run
+                from ovlab_runner.canonical_readers import verify_training_run
+                verifier = verify_training_run
             else:
                 verifier = self.verify_training
         verifier(path)
@@ -335,17 +335,17 @@ class ExperimentMigration:
         _atomic_json(evidence / "migration.json", migration)
         _atomic_json(evidence / "result.json", result)
         _atomic_json(export_root / "experiment.json", result)
-        profile = "system-performance" if run["category"] == "train" else "libero-task-default"
-        latest = export_root / run["category"] / "interactive" / run["run_id"] / profile / "latest.json"
+        latest_files = sorted((export_root / run["category"]).glob(f"*/{run['run_id']}/**/latest.json"))
         report_link = ""
-        if latest.is_file():
+        if len(latest_files) == 1:
+            latest = latest_files[0]
             try:
                 build_id = json.loads(latest.read_text(encoding="utf-8")).get("build_id")
             except (OSError, json.JSONDecodeError):
                 build_id = None
             if isinstance(build_id, str) and _SAFE.fullmatch(build_id) and (latest.parent / build_id / "index.html").is_file():
-                href = f"{run['category']}/interactive/{run['run_id']}/{profile}/{build_id}/index.html"
-                report_link = f'<p><a href="{html.escape(href, quote=True)}">Open interactive report</a></p>'
+                href = (latest.parent / build_id / "index.html").relative_to(export_root).as_posix()
+                report_link = f'<p><a href="{html.escape(href, quote=True)}">Open recorded report</a></p>'
         title = html.escape(spec["name"])
         body = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
                 f'<title>{title}</title><style>body{{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#10243b}}'
@@ -464,12 +464,12 @@ class ExperimentMigration:
         interactive = self.exports_root / run["experiment_id"] / run["category"] / "interactive"
         if self.verify_report_callback is not None:
             self.verify_report_callback(run["category"], source, interactive)
-        elif run["category"] == "train":
-            from ovlab_runner.unified_reports import TrainingInteractiveReportEngine
-            TrainingInteractiveReportEngine(self.runs_root, interactive).verify(source)
         else:
-            from ovlab_runner.unified_reports import UnifiedInteractiveReportEngine
-            UnifiedInteractiveReportEngine(self.runs_root, interactive).verify(source)
+            from .application import OvlabApplication
+            from .report_services import ReportService
+            app = OvlabApplication(environment={"OVLAB_RUNS_ROOT": str(self.runs_root),
+                                               "OVLAB_EXPORTS_ROOT": str(self.exports_root)})
+            ReportService(app).verify(category=run["category"], kind="html", name=run["run_id"], run_path=source)
 
     def _verify_prepared(self, document: dict[str, object], *, originals: bool) -> None:
         self._verify_experiment_records(document)

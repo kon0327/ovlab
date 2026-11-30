@@ -200,6 +200,20 @@ class DataManager:
     def _export_state(path: Path, family: str) -> str:
         if next(path.rglob("*.partial"), None) is not None:
             return "active-or-incomplete"
+        latest = path / "latest.json"
+        if latest.is_file() and not latest.is_symlink():
+            try:
+                pointer = json.loads(latest.read_text(encoding="utf-8"))
+                build = pointer.get("build_id")
+                if not isinstance(build, str) or not _IDENTIFIER.fullmatch(build):
+                    return "incomplete"
+                manifest = json.loads((path / build / "manifest.json").read_text(encoding="utf-8"))
+                if (manifest.get("schema_version") == "ovlab.report-bundle/v1"
+                        and manifest.get("build_id") == build
+                        and family in manifest.get("identity_inputs", {}).get("output_kinds", [])):
+                    return "generated"
+            except (OSError, UnicodeError, ValueError, TypeError, AttributeError):
+                return "incomplete"
         try:
             metadata = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError):
@@ -298,7 +312,7 @@ class DataManager:
         for experiment in sorted(root.iterdir()):
             if experiment.is_symlink():
                 raise DataSafetyError(f"managed export root contains a symbolic link: {experiment}")
-            if not experiment.is_dir() or experiment.name in {"train", "evaluate", "derived", "interactive", "isolated", "grouped", "manifests"}:
+            if not experiment.is_dir() or experiment.name in {"train", "evaluate", "derived", "interactive", "html", "isolated", "grouped", "manifests"}:
                 continue
             for kind in ((category,) if category is not None else ("train", "evaluate")):
                 branch = experiment / kind
@@ -316,14 +330,15 @@ class DataManager:
                             continue
                         if child.name == family:
                             found.append(child)
-                        elif child.name not in {"derived", "interactive", "isolated", "grouped"}:
+                        elif child.name not in {"derived", "interactive", "html", "isolated", "grouped"}:
                             pending.append(child)
         return tuple(found)
 
     @staticmethod
     def _qualified_artifact(root: Path, relative: str, family: str) -> Path:
         parts = relative.split("/")
-        if (len(parts) < 4 or parts[1] not in {"train", "evaluate"}
+        if ((not (len(parts) >= 4 and parts[1] in {"train", "evaluate"})
+             and not (len(parts) == 3 and parts[0] in {"train", "evaluate"}))
                 or parts[-2] != family or any(not _IDENTIFIER.fullmatch(part) or part in {".", ".."} for part in parts)):
             raise DataSafetyError(f"qualified {family} reference has an invalid experiment path")
         candidate = root.joinpath(*parts)
@@ -361,6 +376,20 @@ class DataManager:
         category = "train" if training else "evaluate"
         root = self._export_layout_root(archived=archived)
         if not legacy:
+            if "/" in plain and plain.split("/")[-2] == "html":
+                candidates = [self._qualified_artifact(root, plain, "html")]
+            elif "/" not in plain:
+                candidates = [candidate / plain for candidate in (
+                    root / category / "html", *self._scoped_family_roots(root, "html", category=category))
+                    if (candidate / plain).is_dir()]
+            else:
+                candidates = []
+            if len(candidates) > 1:
+                raise DataSafetyError("report ID is ambiguous across experiments; use its qualified path")
+            if candidates:
+                path = self._managed_directory(candidates[0], root, "report")
+                relative = path.relative_to(root)
+                return DataTarget("report", str(relative), path, Path("exports") / relative, self._report_state(path))
             if "/" in plain:
                 path = self._qualified_artifact(root, plain, "interactive")
                 if path.relative_to(root).parts[1] != category and training:
@@ -430,12 +459,12 @@ class DataManager:
                 relative = path.relative_to(root)
                 return DataTarget("export", f"{family}:{relative}", path, Path("exports") / relative,
                                   self._export_state(path, family))
-        roots = (root / "evaluate" / family, root / family)
+        roots = (root / "evaluate" / family, root / "train" / family, root / family)
         for family_root in roots:
             if family_root.is_symlink():
                 raise DataSafetyError(f"managed export root contains a symbolic link: {family_root}")
         if legacy:
-            roots = roots[1:]
+            roots = roots[-1:]
         try:
             resolved = self._artifact_reference(roots, plain, f"{family} export")
         except RunReferenceUnavailableError as exc:
@@ -527,12 +556,17 @@ class DataManager:
                     category = "train" if prefix else "evaluate"
                     legacy = "legacy:" if report_root.is_relative_to(root / "derived") and (root / category / "derived" / path.name).is_dir() else ""
                     targets.append(self._report_target(f"{legacy}{prefix}{path.name}", archived=archived))
-        for family_root in self._scoped_family_roots(root, "interactive"):
+        for family_root in (root / "train" / "html", root / "evaluate" / "html",
+                            *self._scoped_family_roots(root, "html"),
+                            *self._scoped_family_roots(root, "interactive")):
+            if not family_root.is_dir():
+                continue
             for path in sorted(family_root.iterdir()):
                 if path.is_symlink():
                     raise DataSafetyError(f"managed interactive report root contains a symbolic link: {path}")
                 if path.is_dir():
-                    category = path.relative_to(root).parts[1]
+                    parts = path.relative_to(root).parts
+                    category = parts[0] if parts[0] in {"train", "evaluate"} else parts[1]
                     prefix = "train:" if category == "train" else ""
                     targets.append(self._report_target(prefix + str(path.relative_to(root)), archived=archived))
         return targets
@@ -540,7 +574,7 @@ class DataManager:
     def _list_exports(self, *, archived: bool) -> list[DataTarget]:
         root = self._export_layout_root(archived=archived)
         targets = []
-        for category in (root / "evaluate", root):
+        for category in (root / "evaluate", root / "train", root):
             for family in ("isolated", "grouped"):
                 family_root = category / family
                 if family_root.is_symlink():
@@ -557,7 +591,8 @@ class DataManager:
                             f"managed export root contains an active or invalid entry: {path}"
                         )
                     legacy = "legacy:" if category == root and (root / "evaluate" / family / path.name).is_dir() else ""
-                    targets.append(self._export_target(f"{legacy}{family}:{path.name}", archived=archived))
+                    name = path.relative_to(root).as_posix() if category == root / "train" else path.name
+                    targets.append(self._export_target(f"{legacy}{family}:{name}", archived=archived))
         for family in ("isolated", "grouped"):
             for family_root in self._scoped_family_roots(root, family):
                 for path in sorted(family_root.iterdir()):

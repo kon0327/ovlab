@@ -30,7 +30,7 @@ def _build_catalog(root):
     bundle = ConfigBundleBuilder(root)
     catalog = {'version': 1, 'generated_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                'training': [], 'evaluation': [], 'workflows': [], 'components': {}, 'tasks': {}, 'excluded': [],
-               'plugins': registry_document(root)['plugins'], 'benchmarks': registry_document(root)['benchmarks']}
+               'reports': [], 'plugins': registry_document(root)['plugins'], 'benchmarks': registry_document(root)['benchmarks']}
     files = set()
 
     def collect(path, callback, destination, reference):
@@ -66,7 +66,7 @@ def _build_catalog(root):
                                      ('protocol', 'protocols', 'protocol'), ('metrics', 'metrics', 'metric_set'),
                                      ('artifacts', 'artifacts', 'artifact_store')]:
         catalog['components'][kind] = []
-        for base, prefix in ((root / 'config', 'ovlab://'), (root / 'configs', '')):
+        for base, prefix in ((root / 'config', 'ovlab://'),):
             for path in sorted((base / directory).rglob('*.yaml')):
                 reference = prefix + path.relative_to(base).as_posix()
                 collect(path, lambda r=reference, s=schema: bundle.load_component(r, s),
@@ -106,6 +106,24 @@ def _build_catalog(root):
                 reference = f'plugin://{project}/{path.relative_to(config_root).as_posix()}'
                 collect(path, lambda r=reference: bundle.load_component(r, 'experiment', validate_document=False),
                         catalog['evaluation'], reference)
+    # Modules use the same catalog, with their own configuration namespace.
+    # Control validation discovers capabilities without importing render stacks.
+    from ovlab_benchctl.module_catalog import load_module_config
+    module_roots = extensions.config_roots(category='module')
+    for project, config_root in module_roots.items():
+        files.add(extensions.project_root(project) / extensions.project_metadata(project)['manifest'])
+        for path in sorted(config_root.rglob('*.yaml')):
+            if path.is_symlink() or 'examples' in path.relative_to(config_root).parts:
+                continue
+            files.add(path)
+            kind = load(path).get('kind')
+            reference = f'module://{project}/{path.relative_to(config_root).as_posix()}'
+            if kind == 'metric_set':
+                collect(path, lambda r=reference: bundle.load_component(r, 'metric_set'),
+                        catalog['components']['metrics'], reference)
+            elif kind == 'report':
+                collect(path, lambda r=reference: load_module_config(extensions, r, expected_kind='report'),
+                        catalog['reports'], reference)
     # Optional table metadata belongs to the registered project. Reading the
     # pinned JSON resource does not import a simulator or inspect external/.
     for project in project_roots:
@@ -131,7 +149,6 @@ def _build_catalog(root):
     # Include all component inputs (also inherited parents) and planner rules in
     # the snapshot identity, without importing any model or GPU implementation.
     files.update((root / 'config').rglob('*.yaml'))
-    files.update((root / 'configs').rglob('*.yaml'))
     for name in ('schema.py', 'experiment_workflow.py', 'training_profiles.py', 'workflow_checkpoints.py'):
         files.add(root / 'code/apps/benchctl/src/ovlab_benchctl' / name)
     digest = hashlib.sha256()
@@ -142,7 +159,7 @@ def _build_catalog(root):
             elif path.name in {'plugin.json', 'extension.json'}:
                 reference = 'plugin-manifest:' + load_manifest_id(path)
             else:
-                owner = next((project for project in project_roots if path.is_relative_to(extensions.project_root(project))), None)
+                owner = next((project for project in (*project_roots, *module_roots) if path.is_relative_to(extensions.project_root(project))), None)
                 reference = ('project-source:' + owner + '/' + path.relative_to(extensions.project_root(owner)).as_posix()) if owner else bundle.references.reference(path)
             digest.update(reference.encode() + b'\0' + path.read_bytes())
     catalog['source_sha256'] = digest.hexdigest()

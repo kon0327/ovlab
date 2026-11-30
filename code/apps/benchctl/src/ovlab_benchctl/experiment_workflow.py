@@ -176,12 +176,21 @@ def _validate_node(raw, path="", depth=0, counter=None):
         raise ExperimentSpecError("experiment tree exceeds 12 levels or 512 nodes")
     allowed = {"id", "name", "config", "execute", "depends_on", "children"}
     if depth == 0:
-        allowed.update(("schema_version", "kind", "execution"))
-    _keys(raw, allowed, ("id",) if depth else ("schema_version", "kind", "id", "name"), path or "root")
+        allowed.update(("schema_version", "kind", "execution", "reporting"))
+    _keys(raw, allowed, ("id",) if depth else ("schema_version", "kind", "id", "name", "reporting"), path or "root")
     if depth == 0 and raw["schema_version"] != SCHEMA:
         raise ExperimentSpecError(f"schema_version must be {SCHEMA}")
     if depth == 0 and raw["kind"] != "workflow":
         raise ExperimentSpecError("kind must be workflow")
+    if depth == 0:
+        from .models import ReportingSettings
+        reporting = raw["reporting"]
+        if not isinstance(reporting, dict):
+            raise ExperimentSpecError("reporting must explicitly select a report module configuration")
+        try:
+            ReportingSettings(**reporting)
+        except (TypeError, ValueError) as exc:
+            raise ExperimentSpecError(f"invalid workflow reporting settings: {exc}") from exc
     if depth == 0 and "execution" in raw:
         _keys(raw["execution"], ("max_workers",), (), "execution")
         workers = raw["execution"].get("max_workers", _DEFAULT_WORKERS)
@@ -289,20 +298,24 @@ def _write_json(path, document):
     os.replace(temporary, path)
 
 
-def build_experiment_index(plan, result, export_root: Path):
-    from .experiment_overview import build_experiment_index as render
-    return render(plan, result, export_root)
+def build_experiment_index(plan, result, export_root: Path, *, repository_root=None, environment=None):
+    """Render an explicitly selected module for callers needing its HTML bytes."""
+    from .report_workflow import render_workflow_overview
+    root = Path(export_root).resolve()
+    values = dict(os.environ if environment is None else environment)
+    values.setdefault("OVLAB_EXPORTS_ROOT", str(root.parent))
+    values.setdefault("OVLAB_RUNS_ROOT", str(root.parent.parent / "runs"))
+    published = render_workflow_overview(repository_root or values.get("OVLAB_ROOT") or Path.cwd(),
+        values, plan, result, root)
+    return (Path(published["output"]) / "index.html").read_text(encoding="utf-8")
 
 
-def _publish_experiment_index(plan, result, export_root: Path):
-    from .experiment_overview import prepare_experiment_views
-    prepare_experiment_views(plan, result, export_root)
-    _write_json(export_root / "experiment.json", result)
-    index = export_root / "index.html"
-    temporary = index.with_name(f".index.{uuid.uuid4().hex}.tmp")
-    temporary.write_text(build_experiment_index(plan, result, export_root), encoding="utf-8")
-    temporary.chmod(0o640)
-    os.replace(temporary, index)
+def _publish_experiment_index(plan, result, export_root: Path, *, repository_root=None,
+                              environment=None, runner=None):
+    from .report_workflow import publish_workflow_overview
+    values = dict(os.environ if environment is None else environment)
+    return publish_workflow_overview(repository_root or values.get("OVLAB_ROOT") or Path.cwd(),
+                                     values, plan, result, export_root, runner=runner)
 
 
 class ExperimentWorkflow:
@@ -315,6 +328,13 @@ class ExperimentWorkflow:
         self._process_lock = threading.Lock()
         self._active_processes: set[subprocess.Popen] = set()
         self._cancelled = threading.Event()
+
+    def _publish_overview(self, plan, result, export_root):
+        environment = {**self.environment, "OVLAB_EXPERIMENT_ID": result["experiment_id"],
+            "OVLAB_EXPERIMENT_NODE": "", "OVLAB_EXPORTS_ROOT": str(Path(export_root).parent),
+            "OVLAB_RUNS_ROOT": str(Path(result["runs_root"]).parent)}
+        return _publish_experiment_index(plan, result, export_root, repository_root=self.repository_root,
+                                        environment=environment, runner=self.runner)
 
     def _spec_path(self, reference: str | Path) -> Path:
         if str(reference).startswith(("plugin:", "module:", "ovlab:")):
@@ -357,7 +377,8 @@ class ExperimentWorkflow:
         else:
             raise ExperimentSpecError("experiment kind must be workflow, training, or experiment (evaluation)")
         return {"schema_version": SCHEMA, "kind": "workflow", "id": identifier, "name": name,
-                "config": {phase: {"profile": str(path)}}, "execute": [phase]}
+                "config": {phase: {"profile": str(path)}}, "execute": [phase],
+                "reporting": document.get("reporting", {"config": self.environment.get("OVLAB_REPORT_CONFIG", "")})}
 
     def _phase_document(self, path, phase):
         # Defaults may be partial. Validate the final document after workflow
@@ -518,6 +539,7 @@ class ExperimentWorkflow:
             "node_only": bool(node_only), "nodes": nodes, "steps": steps,
             "selected_nodes": sorted(selected),
             "execution": {"mode": "sequential" if workers == 1 else "parallel", "max_workers": workers},
+            "reporting": dict(raw["reporting"]),
             "dependency_semantics": "depends_on schedules phases; checkpoint_from binds a finalized training checkpoint and adds its training dependency",
             "side_effects_performed": False,
         }
@@ -610,7 +632,8 @@ class ExperimentWorkflow:
                 _write_json(binding_path, {"binding": binding, "configuration": configuration})
             generated = self._materialize(instance, node_path, phase, configuration)
             if phase == "train":
-                command = ["train", "run", str(generated)]
+                report_config = configuration["document"].get("reporting", {}).get("config") or item["_reporting"]["config"]
+                command = ["train", "run", str(generated), "--report-config", report_config]
             elif "deployment" in configuration["document"]:
                 command = ["eval", "run", str(generated)]
             else:
@@ -634,12 +657,12 @@ class ExperimentWorkflow:
             if phase == "train":
                 record["isolated_export"] = self._invoke([
                     "export", "isolated", "--category", "train", "--run", run_id,
+                    "--config", report_config,
                 ], env)
             elif command[0] == "_native-run":
                 reporting = configuration["document"].get("reporting", {})
-                profile = reporting.get("profile", "libero-task-default")
                 record["postprocessing"] = self._invoke([
-                    "report", "publish", "--run", run_id, "--profile", profile,
+                    "report", "publish", "--run", run_id, "--config", reporting["config"],
                     "--report-enabled", "true" if reporting.get("enabled", True) else "false",
                 ], env)
             return record
@@ -660,7 +683,7 @@ class ExperimentWorkflow:
                 node_path, phase = key
                 result["nodes"].setdefault(node_path, {})[phase] = record
             _write_json(manifest / "result.json", result)
-            _publish_experiment_index(plan, result, export_root)
+            self._publish_overview(plan, result, export_root)
 
         def collect(future, key):
             nonlocal first_error
@@ -691,6 +714,7 @@ class ExperimentWorkflow:
                                 pending.remove(key)
                                 node_path, phase = key
                                 item = deepcopy(nodes[node_path])
+                                item["_reporting"] = plan["reporting"]
                                 configuration = item["configuration"][phase]
                                 if phase == "evaluate" and "checkpoint_from" in configuration:
                                     source = configuration["checkpoint_from"]
@@ -746,6 +770,7 @@ class ExperimentWorkflow:
                 name = (node["id"] if path else plan["id"]) + "-comparison"
                 grouped = self._invoke([
                     "export", "grouped", "--category", phase, "--name", name, "--runs", *child_runs,
+                    "--config", plan["reporting"]["config"],
                 ], group_env)
                 outputs[phase][path] = {"status": "completed", "run_ids": child_runs, "result": grouped}
         return outputs
@@ -925,8 +950,8 @@ class ExperimentWorkflow:
             "execution": plan["execution"],
         }
         _write_json(manifest / "result.json", result)
-        _publish_experiment_index(plan, result, export_root)
         try:
+            self._publish_overview(plan, result, export_root)
             self._execute_steps(plan, result, manifest, export_root, runs_root, exports_root)
             result["grouped"] = self._grouped(plan, result, dict(
                 self.environment, OVLAB_RUNS_ROOT=str(runs_root), OVLAB_EXPORTS_ROOT=str(exports_root),
@@ -934,13 +959,17 @@ class ExperimentWorkflow:
             ))
             result["status"] = "completed"
             _write_json(manifest / "result.json", result)
-            _publish_experiment_index(plan, result, export_root)
+            self._publish_overview(plan, result, export_root)
             return result
         except BaseException as exc:
             result["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
             result["failure"] = {"type": type(exc).__name__, "message": str(exc)}
             _write_json(manifest / "result.json", result)
-            _publish_experiment_index(plan, result, export_root)
+            try:
+                self._publish_overview(plan, result, export_root)
+            except Exception as report_exc:
+                result["overview_failure"] = {"type": type(report_exc).__name__, "message": str(report_exc)}
+                _write_json(manifest / "result.json", result)
             raise
         finally:
             # Profiles and patched components are temporary execution inputs;

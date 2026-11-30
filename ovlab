@@ -35,24 +35,6 @@ if ! command -v "$python_executable" >/dev/null 2>&1; then
     exit 127
 fi
 
-# Translate canonical host paths when reporting runs inside its data mount.
-_ovlab_translate_run_paths() {
-    local host_root="$1" index argument prefix value
-    local -n command_args="$2"
-    for ((index=0; index<${#command_args[@]}; index++)); do
-        argument="${command_args[$index]}"
-        prefix=""
-        value="$argument"
-        if [[ "$argument" == --*=/* ]]; then
-            prefix="${argument%%=*}="
-            value="${argument#*=}"
-        fi
-        if [[ "$value" == "$host_root/"* ]]; then
-            command_args[$index]="${prefix}/var/lib/ovlab/runs/${value#"$host_root/"}"
-        fi
-    done
-}
-
 # Dataset mutation is always isolated from checkpoints, benchmark runs, and
 # reporting. Only the explicit `dataset fetch` command receives network access.
 if [[ "${1:-}" == "dataset" && "${OVLAB_DATASET_RUNTIME:-docker}" != "host" ]]; then
@@ -243,302 +225,30 @@ _human(_compact("dataset list", doc.get("result")))
     exec "${dataset_docker[@]}" "${args[@]}"
 fi
 
-# Training performance reports use the same purpose-built reporting image while
-# reading canonical training evidence through a separate read-only mount.
-if [[ ( "${1:-}" == "train" && "${2:-}" == "report" && "${3:-}" != "--help" && "${3:-}" != "-h" ) || ( "${1:-}" == "run" && "${2:-}" == "train" && "${3:-}" == "report" && "${4:-}" != "--help" && "${4:-}" != "-h" ) ]]; then
-    [[ "${1:-}" == "run" ]] && set -- "${@:2}"
-    reporting_runtime="${OVLAB_REPORTING_RUNTIME:-docker}"
-    if [[ "$reporting_runtime" != "host" ]]; then
-        if ! command -v docker >/dev/null 2>&1; then
-            echo "ovlab: training reports require Docker; the Docker CLI is unavailable." >&2
-            exit 127
-        fi
-        data_root="${OVLAB_DATA_ROOT:-$repository_root/../ovlab-data}"
-        model_data_root="${OVLAB_MODEL_DATA_ROOT:-$data_root}"
-        runs_root="$(realpath -m -- "${OVLAB_RUNS_ROOT:-$model_data_root/runs}")"
-        training_runs_root="$(realpath -m -- "$model_data_root/training-runs")"
-        exports_root="$(realpath -m -- "${OVLAB_EXPORTS_ROOT:-$model_data_root/exports}")"
-        derived_root="$exports_root/train/derived"
-        if [[ ! -d "$runs_root" && ! -d "$training_runs_root" ]]; then
-            echo "ovlab: training run directories do not exist: $runs_root or $training_runs_root" >&2
-            exit 4
-        fi
-        training_report_mounts=()
-        training_report_roots=()
-        training_report_args=("$@")
-        _ovlab_translate_run_paths "$runs_root" training_report_args
-        parameter_mount_added=false
-        for ((index=0; index<${#training_report_args[@]}; index++)); do
-            parameter_index=-1
-            parameter_equals=false
-            if [[ "${training_report_args[$index]}" == "--parameters" && $((index + 1)) -lt ${#training_report_args[@]} ]]; then
-                parameter_index=$((index + 1))
-                parameter_path="${training_report_args[$parameter_index]}"
-            elif [[ "${training_report_args[$index]}" == --parameters=* ]]; then
-                parameter_index=$index
-                parameter_equals=true
-                parameter_path="${training_report_args[$index]#--parameters=}"
-            fi
-            if (( parameter_index >= 0 )); then
-                configs_root="$(realpath -m -- "${OVLAB_CONFIGS_ROOT:-$repository_root/configs}")"
-                [[ "$parameter_path" == /* ]] || parameter_path="$repository_root/$parameter_path"
-                parameter_path="$(realpath -e -- "$parameter_path")" || exit 3
-                if [[ ! -f "$parameter_path" || "$parameter_path" != "$configs_root/"* ]]; then
-                    echo "ovlab: training report --parameters must name a JSON file within $configs_root." >&2
-                    exit 3
-                fi
-                parameter_path="/opt/ovlab/configs/${parameter_path#"$configs_root/"}"
-                if [[ "$parameter_equals" == true ]]; then
-                    training_report_args[$parameter_index]="--parameters=$parameter_path"
-                else
-                    training_report_args[$parameter_index]="$parameter_path"
-                fi
-                if [[ "$parameter_mount_added" == false ]]; then
-                    training_report_mounts+=(--mount "type=bind,source=$configs_root,target=/opt/ovlab/configs,readonly")
-                    parameter_mount_added=true
-                fi
-            fi
-        done
-        if [[ -d "$runs_root" ]]; then
-            training_report_mounts+=(--mount "type=bind,source=$runs_root,target=/var/lib/ovlab/runs,readonly")
-            training_report_roots+=("$runs_root")
-            [[ -d "$runs_root/train" ]] && training_report_roots+=("$runs_root/train")
-        fi
-        if [[ -d "$training_runs_root" ]]; then
-            training_report_mounts+=(--mount "type=bind,source=$training_runs_root,target=/var/lib/ovlab/model-data/training-runs,readonly")
-            training_report_roots+=("$training_runs_root")
-        fi
-        reporting_image="${OVLAB_REPORTING_IMAGE:-ovlab-reporting:local}"
-        if ! docker image inspect "$reporting_image" >/dev/null 2>&1; then
-            echo "ovlab: reporting image is unavailable: $reporting_image" >&2
-            echo "ovlab: build it with: bash deploy/scripts/build-images.sh reporting" >&2
-            exit 6
-        fi
-        training_report_verify="false"
-        for argument in "$@"; do
-            [[ "$argument" == "--verify" ]] && training_report_verify="true"
-        done
-        if [[ "$training_report_verify" == "true" ]]; then
-            if [[ ! -d "$exports_root" ]]; then
-                echo "ovlab: report export directory does not exist: $exports_root" >&2
-                exit 4
-            fi
-            exports_mount="type=bind,source=$exports_root,target=/var/lib/ovlab/exports,readonly"
-        else
-            if [[ -z "${OVLAB_EXPERIMENT_ID:-}" ]]; then
-                mkdir -p -- "$derived_root" "$exports_root/train/interactive"
-                chmod 2770 -- "$exports_root" "$exports_root/train" "$derived_root" "$exports_root/train/interactive"
-            else
-                mkdir -p -- "$exports_root"
-                chmod 2770 -- "$exports_root"
-            fi
-            exports_mount="type=bind,source=$exports_root,target=/var/lib/ovlab/exports"
-        fi
-        declare -A training_report_groups=(["$(id -g)"]=1)
-        for report_root in "${training_report_roots[@]}" "$exports_root" "$exports_root/train" "$derived_root" "$exports_root/train/interactive" "$exports_root/interactive"; do
-            if [[ -d "$report_root" ]]; then
-                training_report_groups["$(stat -c %g -- "$report_root")"]=1
-            fi
-        done
-        training_report_group_args=()
-        for report_group in "${!training_report_groups[@]}"; do
-            training_report_group_args+=(--group-add "$report_group")
-        done
-        echo "ovlab: reporting: using isolated image $reporting_image for training performance." >&2
-        exec docker run --rm \
-            --network none --read-only --user 10001:10001 "${training_report_group_args[@]}" \
-            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700 \
-            --env OVLAB_MODEL_DATA_ROOT=/var/lib/ovlab/model-data \
-            --env OVLAB_RUNS_ROOT=/var/lib/ovlab/runs \
-            --env OVLAB_EXPORTS_ROOT=/var/lib/ovlab/exports \
-            --env OVLAB_ARTIFACT_UMASK=0007 \
-            --env "OVLAB_EXPERIMENT_ID=${OVLAB_EXPERIMENT_ID:-}" \
-            --env "OVLAB_EXPERIMENT_NODE=${OVLAB_EXPERIMENT_NODE:-}" \
-            --env "OVLAB_DERIVED_DISPLAY_ROOT=$derived_root" \
-            --env "OVLAB_EXPORTS_DISPLAY_ROOT=$exports_root" \
-            "${training_report_mounts[@]}" \
-            --mount "$exports_mount" \
-            "$reporting_image" "${training_report_args[@]}"
-    fi
+# Host control resolves the selected report closure before entering its frozen
+# Docker worker. Help and automatic experiment selection remain host operations.
+if [[ "${1:-}" == "run" && "${2:-}" == "train" && "${3:-}" == "report" ]]; then
+    set -- "${@:2}"
 fi
-
-# Render help from the checkout, including the unified report interface.
-if [[ "${1:-}" == "report" && "${2:-}" == "generate" ]]; then
-    exec "$python_executable" -m ovlab_benchctl.cli "$@"
-fi
-if [[ "${1:-}" == "report" ]]; then
+if [[ "${1:-}" == "report" || "${1:-}" == "export" || ( "${1:-}" == "train" && "${2:-}" == "report" ) ]]; then
     for argument in "$@"; do
         if [[ "$argument" == "--help" || "$argument" == "-h" ]]; then
             exec "$python_executable" -m ovlab_benchctl.cli "$@"
         fi
     done
-fi
-
-# Present report and export through one command while keeping older container
-# images compatible with their existing `report publish` and `export` entry points.
-if [[ "${1:-}" == "report" && "${2:-}" != "" ]]; then
-    if [[ "${2:-}" == "auto" || ( "${2:-}" != -* && "${2:-}" != "generate" && "${2:-}" != "publish" && "${2:-}" != "verify" && "${2:-}" != "profiles" && "${2:-}" != "export" && "${2:-}" != "recompute" ) ]]; then
-        # Selection runs on the host; each export still runs in the isolated image.
-        exec "$python_executable" -m ovlab_benchctl.cli "$@"
+    if [[ "${1:-}" == "report" ]]; then
+        case "${2:-}" in
+            auto|profiles|generate|"") exec "$python_executable" -m ovlab_benchctl.cli "$@" ;;
+            publish|verify|recompute|overview) ;;
+            *) exec "$python_executable" -m ovlab_benchctl.cli "$@" ;;
+        esac
     fi
-fi
-
-# Reporting and export use their purpose-built image by default. Host execution
-# remains an explicit diagnostic escape hatch, never an implicit Conda dependency.
-if [[ "${1:-}" == "report" || "${1:-}" == "export" ]]; then
-    reporting_runtime="${OVLAB_REPORTING_RUNTIME:-${OVLAB_EXPORT_RUNTIME:-docker}}"
-    if [[ "$reporting_runtime" != "host" ]]; then
+    if [[ "${OVLAB_REPORTING_RUNTIME:-${OVLAB_EXPORT_RUNTIME:-docker}}" != "host" ]]; then
         if ! command -v docker >/dev/null 2>&1; then
             echo "ovlab: reporting requires Docker; the Docker CLI is unavailable." >&2
-            echo "ovlab: set OVLAB_REPORTING_RUNTIME=host only for an explicitly prepared host Python." >&2
             exit 127
         fi
-        data_root="${OVLAB_DATA_ROOT:-$repository_root/../ovlab-data}"
-        runs_root="${OVLAB_RUNS_ROOT:-$data_root/runs}"
-        exports_root="${OVLAB_EXPORTS_ROOT:-$data_root/exports}"
-        configs_root="${OVLAB_CONFIGS_ROOT:-$repository_root/configs}"
-        runs_root="$(realpath -m -- "$runs_root")"
-        exports_root="$(realpath -m -- "$exports_root")"
-        derived_root="$exports_root/evaluate/derived"
-        configs_root="$(realpath -m -- "$configs_root")"
-        reporting_args=("$@")
-        _ovlab_translate_run_paths "$runs_root" reporting_args
-        if [[ "${1:-}" == "report" && "${2:-}" == "publish" ]]; then
-            for ((index=2; index<${#reporting_args[@]}; index++)); do
-                output_index=-1
-                output_prefix=""
-                case "${reporting_args[$index]}" in
-                    --output)
-                        if (( index + 1 < ${#reporting_args[@]} )); then
-                            output_index=$((index + 1))
-                            output_path="${reporting_args[$output_index]}"
-                        fi ;;
-                    --output=*)
-                        output_index=$index
-                        output_prefix="--output="
-                        output_path="${reporting_args[$index]#--output=}" ;;
-                esac
-                if (( output_index >= 0 )); then
-                    output_path="$(realpath -m -- "$output_path")"
-                    if [[ "$output_path" != "$exports_root/"* ]]; then
-                        echo "ovlab: report --output must be inside $exports_root when using Docker." >&2
-                        exit 3
-                    fi
-                    reporting_args[$output_index]="${output_prefix}/var/lib/ovlab/exports/${output_path#"$exports_root/"}"
-                fi
-            done
-        fi
-        if [[ "${1:-}" != "report" || "${2:-}" != "profiles" ]] && [[ ! -d "$runs_root" ]]; then
-            echo "ovlab: canonical run source directory does not exist: $runs_root" >&2
-            exit 4
-        fi
-        if [[ ! -d "$configs_root" && "${2:-}" != "recompute" ]]; then
-            echo "ovlab: portable config directory does not exist: $configs_root" >&2
-            exit 3
-        fi
-        reporting_image="${OVLAB_REPORTING_IMAGE:-ovlab-reporting:local}"
-        if [[ "${1:-}" == "report" && "${2:-}" == "recompute" ]]; then
-            # Exact replay follows canonical provenance, never the currently
-            # installed default reporter or a mutable user image override.
-            if reporting_image="$("$python_executable" -m ovlab_benchctl.module_execution \
-                --runs-root "$runs_root" "${@:3}")"; then
-                :
-            else
-                replay_status=$?
-                [[ -z "$reporting_image" ]] || printf '%s\n' "$reporting_image"
-                exit "$replay_status"
-            fi
-        fi
-        if ! docker image inspect "$reporting_image" >/dev/null 2>&1; then
-            echo "ovlab: reporting image is unavailable: $reporting_image" >&2
-            echo "ovlab: build it with: bash deploy/scripts/build-images.sh reporting" >&2
-            exit 6
-        fi
-        if [[ "${1:-}" == "report" && "${2:-}" == "recompute" ]]; then
-            reporting_contract="$(docker image inspect --format '{{ index .Config.Labels "io.github.ovlab.deployment.contract" }}' "$reporting_image")"
-            if [[ "$reporting_contract" != "canonical-readonly-reporting-v2" ]]; then
-                echo "ovlab: reporting image needs rebuilding for report recompute: $reporting_image" >&2
-                echo "ovlab: build it with: bash deploy/scripts/build-images.sh reporting" >&2
-                exit 6
-            fi
-        fi
-        if [[ "${1:-}" == "report" && "${2:-}" == "profiles" ]]; then
-            echo "ovlab: reporting: using isolated image $reporting_image (read-only registry)." >&2
-            exec docker run --rm \
-                --network none \
-                --read-only \
-                --user 10001:10001 \
-                --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700 \
-                "$reporting_image" "${reporting_args[@]}"
-        fi
-        verification_kind=""
-        if [[ "${1:-}" == "report" && "${2:-}" == "verify" ]]; then
-            verification_kind="report"
-        elif [[ "${1:-}" == "report" && "${2:-}" == "recompute" ]]; then
-            verification_kind="metrics"
-        elif [[ "${1:-}" == "export" && "${2:-}" == "verify" ]]; then
-            verification_kind="export"
-        fi
-        if [[ -n "$verification_kind" ]]; then
-            verification_mounts=(
-                --mount "type=bind,source=$runs_root,target=/var/lib/ovlab/runs,readonly"
-            )
-            if [[ "$verification_kind" != "metrics" ]]; then
-                if [[ ! -d "$exports_root" ]]; then
-                    echo "ovlab: report export directory does not exist: $exports_root" >&2
-                    exit 4
-                fi
-                verification_mounts+=(
-                    --mount "type=bind,source=$configs_root,target=/opt/ovlab/configs,readonly"
-                    --mount "type=bind,source=$exports_root,target=/var/lib/ovlab/exports,readonly"
-                )
-            fi
-            echo "ovlab: reporting: using isolated image $reporting_image (read-only $verification_kind verification)." >&2
-            exec docker run --rm \
-                --network none \
-                --read-only \
-                --user 10001:10001 \
-                --group-add "$(id -g)" \
-                --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700 \
-                --env OVLAB_RUNS_ROOT=/var/lib/ovlab/runs \
-                --env OVLAB_EXPORTS_ROOT=/var/lib/ovlab/exports \
-                --env OVLAB_ARTIFACT_UMASK=0007 \
-                --env "OVLAB_EXPERIMENT_ID=${OVLAB_EXPERIMENT_ID:-}" \
-                --env "OVLAB_EXPERIMENT_NODE=${OVLAB_EXPERIMENT_NODE:-}" \
-                --env "OVLAB_DERIVED_DISPLAY_ROOT=$derived_root" \
-                --env "OVLAB_EXPORTS_DISPLAY_ROOT=$exports_root" \
-                "${verification_mounts[@]}" \
-                "$reporting_image" "${reporting_args[@]}"
-        fi
-        mkdir -p -- "$runs_root" "$exports_root"
-        if [[ -z "${OVLAB_EXPERIMENT_ID:-}" ]]; then
-            mkdir -p -- "$exports_root/evaluate/derived" "$exports_root/evaluate/interactive" "$exports_root/evaluate/isolated" "$exports_root/evaluate/grouped"
-            reporting_output_roots=("$exports_root" "$exports_root/evaluate" "$exports_root/evaluate/derived" "$exports_root/evaluate/interactive" "$exports_root/evaluate/isolated" "$exports_root/evaluate/grouped")
-        else
-            reporting_output_roots=("$exports_root")
-        fi
-        if ! chmod 2770 -- "${reporting_output_roots[@]}"; then
-            echo "ovlab: cannot establish group-writable reporting output directories." >&2
-            exit 6
-        fi
-        echo "ovlab: reporting: using isolated image $reporting_image." >&2
-        exec docker run --rm \
-            --network none \
-            --read-only \
-            --user 10001:10001 \
-            --group-add "$(id -g)" \
-            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700 \
-            --env OVLAB_RUNS_ROOT=/var/lib/ovlab/runs \
-            --env OVLAB_EXPORTS_ROOT=/var/lib/ovlab/exports \
-            --env OVLAB_ARTIFACT_UMASK=0007 \
-            --env "OVLAB_EXPERIMENT_ID=${OVLAB_EXPERIMENT_ID:-}" \
-            --env "OVLAB_EXPERIMENT_NODE=${OVLAB_EXPERIMENT_NODE:-}" \
-            --env "OVLAB_DERIVED_DISPLAY_ROOT=$derived_root" \
-            --env "OVLAB_EXPORTS_DISPLAY_ROOT=$exports_root" \
-            --mount "type=bind,source=$configs_root,target=/opt/ovlab/configs,readonly" \
-            --mount "type=bind,source=$runs_root,target=/var/lib/ovlab/runs,readonly" \
-            --mount "type=bind,source=$exports_root,target=/var/lib/ovlab/exports" \
-            "$reporting_image" "${reporting_args[@]}"
+        exec "$python_executable" -m ovlab_benchctl.report_launch "$repository_root" "$@"
     fi
 fi
 exec "$python_executable" -m ovlab_benchctl.cli "$@"

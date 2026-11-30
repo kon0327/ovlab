@@ -160,6 +160,7 @@ def resolved_checkpoint(monkeypatch, tmp_path):
     # These tests exercise Compose lifecycle; selected module preparation has
     # separate image/artifact and replay qualification.
     monkeypatch.setattr(ComposeDeployment, "_prepare_metric_execution", lambda self, plan, images, **kwargs: None)
+    monkeypatch.setattr(ComposeDeployment, "_prepare_report_execution", lambda self, plan, images: None)
     monkeypatch.setattr(ComposeDeployment, "_preflight_contracts", lambda *args: None)
 
 
@@ -259,6 +260,24 @@ def test_selected_metric_execution_overrides_only_the_benchmark_image_and_enviro
     assert environment["OVLAB_MODULE_ARTIFACT_ROOT"] == "/opt/ovlab/module-artifact"
     assert json.loads(environment["OVLAB_METRIC_EXECUTION"]) == execution
     assert result["metric_execution"] == execution
+
+
+def test_selected_report_execution_is_passed_only_to_postprocessing(deployment_environment, monkeypatch):
+    receipt = {"report": {"image_id": "sha256:" + "f" * 64}}
+    selected = SimpleNamespace(document=lambda: {"provider": "module:report:fixture/main"})
+    monkeypatch.setattr(ComposeDeployment, "_prepare_report_execution", lambda *args: (selected, receipt))
+    runner = _Runner(0, 0, 0)
+    deployment = ComposeDeployment(REPOSITORY, environment=deployment_environment, runner=runner)
+    plan = deployment.plan(LORA, env_file=ENV_FILE)
+    result = deployment.run(plan)
+    assert result["postprocessing"]["report_config"] == plan.reporting_config
+    for call in runner.calls[:-1]:
+        assert "OVLAB_REPORT_SELECTION" not in call["env"]
+        assert "OVLAB_REPORT_EXECUTION" not in call["env"]
+    environment = runner.calls[-1]["env"]
+    assert environment["OVLAB_REPORTING_IMAGE"] == receipt["report"]["image_id"]
+    assert json.loads(environment["OVLAB_REPORT_EXECUTION"]) == receipt
+    assert json.loads(environment["OVLAB_REPORT_SELECTION"]) == selected.document()
 
 
 def test_reporting_failure_preserves_completed_canonical_run_and_is_not_silent(

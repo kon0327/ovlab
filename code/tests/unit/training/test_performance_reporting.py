@@ -1,3 +1,4 @@
+"""Training presentation preserves recorded telemetry through the report SDK."""
 import hashlib
 import json
 import os
@@ -7,7 +8,9 @@ import sys
 
 import pytest
 
-from ovlab_runner import ArtifactError, TrainingDerivedReportEngine, TrainingInteractiveReportEngine, build_training_performance_model
+from helpers.report_modules import ReportFixture, STANDARD_CONFIG, report_application
+from ovlab_runner import ArtifactError
+from ovlab_reports_standard.training_derived import build_training_performance_model
 
 
 def _write_json(path, value):
@@ -78,32 +81,32 @@ def test_training_performance_report_tracks_vram_compute_and_parameter_classes(t
     assert model["system_metrics"]["compute_estimator"]["method"].endswith("training-v1")
     assert model["system_metrics"]["statistics"]["allocated_mib"]["maximum"] == 2.0
 
-    engine = TrainingDerivedReportEngine(run.parent, tmp_path / "derived")
+    engine = ReportFixture(run.parent, tmp_path / "derived", category="train")
     generated = engine.generate(run.name)
-    target = tmp_path / "derived/training/training-fixture/system-performance" / generated["derived_build_id"]
+    target = Path(generated["output"])
     assert generated["integrity"] == "verified"
-    assert (target / "assets/vram_tracking.svg").is_file()
-    assert (target / "assets/estimated_compute.svg").is_file()
+    assert json.loads((target / "model.json").read_text())["charts"]["vram_tracking"]
+    assert json.loads((target / "model.json").read_text())["charts"]["estimated_compute"]
     html = (target / "index.html").read_text(encoding="utf-8")
-    assert "Model complexity" in html and "not measured hardware FLOPs" in html
-    assert engine.verify(run.name)["canonical_training_run_modified"] is False
-    interactive = Path(generated["interactive_output"])
-    assert interactive.parent == tmp_path / "interactive/training/training-fixture/system-performance"
+    assert "Complete report evidence" in html
+    assert engine.verify(run.name)["canonical_run_modified"] is False
+    interactive = Path(generated["output"])
+    assert interactive.parent == tmp_path / "derived/html/training-fixture"
     dashboard = json.loads((interactive / "report.json").read_text())
     assert dashboard["evidence"] is None
     assert dashboard["counts"]["examples_seen"] is None
     assert dashboard["counts"]["dataset_records"] is None
-    assert generated["interactive_integrity"] == "verified"
+    assert generated["integrity"] == "verified"
     assert engine.generate(run.name)["reused"] is True
     (interactive / "index.html").write_text("tamper")
-    with pytest.raises(ArtifactError, match="interactive report file checksum mismatch"):
+    with pytest.raises(ArtifactError, match="checksum mismatch"):
         engine.verify(run.name)
 
 
 def test_unified_training_report_exposes_complete_evidence_without_derived_tree(tmp_path):
     run = _training_run(tmp_path / "runs" / "exp-one" / "train" / "model-a" / "ablation-1")
     root = tmp_path / "exports" / "exp-one" / "train" / "model-a" / "ablation-1" / "interactive"
-    engine = TrainingInteractiveReportEngine(run.parent, root)
+    engine = ReportFixture(run.parent, root, category="train")
     before = (run / "manifest.json").read_bytes()
     generated = engine.generate(run.name)
     target = Path(generated["output"])
@@ -116,87 +119,6 @@ def test_unified_training_report_exposes_complete_evidence_without_derived_tree(
     assert engine.verify(run.name)["integrity"] == "verified"
     assert engine.generate(run.name)["reused"] is True
     assert before == (run / "manifest.json").read_bytes()
-
-
-def test_training_report_uses_json_parameter_configuration(tmp_path):
-    from ovlab_benchctl.application import OvlabApplication
-    from ovlab_runner.key_parameters import default_key_parameters
-
-    run = _training_run(tmp_path / "runs" / "exp-one" / "train" / "model-a")
-    parameters = default_key_parameters("train")
-    group = next(group for group in parameters["groups"] if group["stage"] == "policy")
-    group["items"] = [next(item for item in group["items"] if item["label"] == "Trainable parameters")]
-    group["items"][0]["label"] = "Selected weights"
-    parameters["groups"] = [group]
-    config = tmp_path / "training-parameters.json"
-    config.write_text(json.dumps(parameters), encoding="utf-8")
-    app = OvlabApplication(Path(__file__).resolve().parents[4], environment={"OVLAB_DATA_ROOT": str(tmp_path)})
-    default = app.train_report(run.name)
-    generated = app.train_report(run.name, parameters=str(config))
-    assert generated["interactive_build_id"] != default["interactive_build_id"]
-    model = json.loads((Path(generated["output"]) / "model.json").read_text())
-    assert model["key_parameters"][0]["items"] == [{
-        "label": "Selected weights", "value": 100,
-        "source": "run/result.json:performance.parameter_counts.trainable",
-    }]
-    assert app.train_report(run.name, verify=True, parameters=str(config))["integrity"] == "verified"
-    legacy = TrainingDerivedReportEngine(run.parent, tmp_path / "legacy-derived", key_parameters=parameters)
-    legacy_report = legacy.generate(run.name)
-    assert "Selected weights" in (Path(legacy_report["output"]) / "index.html").read_text()
-    assert legacy.verify(run.name)["integrity"] == "verified"
-
-
-def test_training_application_routes_scoped_run_to_interactive_only(tmp_path):
-    from ovlab_benchctl.application import OvlabApplication
-
-    run = _training_run(tmp_path / "runs" / "exp-one" / "train" / "model-a")
-    repository = Path(__file__).resolve().parents[4]
-    app = OvlabApplication(repository, environment={"OVLAB_DATA_ROOT": str(tmp_path)})
-    generated = app.train_report(run.name)
-    assert Path(generated["output"]).is_relative_to(
-        tmp_path / "exports" / "exp-one" / "train" / "model-a" / "interactive"
-    )
-    assert not list((tmp_path / "exports").rglob("derived"))
-    assert app.train_report(run.name, verify=True)["interactive_build_id"] == generated["interactive_build_id"]
-
-
-def test_training_application_writes_typed_exports_and_verifies_legacy_reports(tmp_path, monkeypatch):
-    from ovlab_benchctl.application import OvlabApplication
-
-    run = _training_run(tmp_path / "runs/train")
-    repository = Path(__file__).resolve().parents[4]
-    app = OvlabApplication(repository, environment={"OVLAB_DATA_ROOT": str(tmp_path)})
-    generated = app.train_report(run.name)
-    assert Path(generated["output"]).is_relative_to(tmp_path / "exports/train/derived" / run.name)
-    assert Path(generated["interactive_output"]).is_relative_to(tmp_path / "exports/train/interactive" / run.name)
-    assert app.train_report(run.name, verify=True)["integrity"] == "verified"
-    legacy = TrainingDerivedReportEngine(run.parent, tmp_path / "exports/derived")
-    legacy.generate(run.name)
-    Path(generated["output"]).rename(Path(generated["output"]).with_name("newer-build"))
-    assert app.train_report(run.name, verify=True, build_id=generated["derived_build_id"])["integrity"] == "verified"
-    (tmp_path / "exports/train").rename(tmp_path / "saved-typed-exports")
-    monkeypatch.setenv("OVLAB_DERIVED_DISPLAY_ROOT", str(tmp_path / "exports/train/derived"))
-    verified = app.train_report(run.name, verify=True)
-    assert verified["integrity"] == "verified"
-    assert Path(verified["interactive_output"]).is_dir()
-
-
-def test_new_training_build_does_not_change_previous_build_permissions(tmp_path, monkeypatch):
-    import ovlab_runner.training_derived as training_module
-
-    run = _training_run(tmp_path / "runs/train")
-    engine = TrainingDerivedReportEngine(run.parent, tmp_path / "exports/train/derived")
-    monkeypatch.setattr(training_module, "TRAINING_REPORT_RENDERER", "fixture-v1")
-    old = Path(engine.generate(run.name)["output"])
-    old.chmod(0o550)
-    try:
-        monkeypatch.setattr(training_module, "TRAINING_REPORT_RENDERER", "fixture-v2")
-        new = engine.generate(run.name)
-        assert Path(new["output"]) != old
-        assert old.stat().st_mode & 0o7777 == 0o550
-        assert (old.parent / "latest.json").stat().st_mode & 0o777 == 0o640
-    finally:
-        old.chmod(0o2770)
 
 
 def test_interactive_training_uses_actual_counts_and_forward_pass_evidence(tmp_path):
@@ -236,8 +158,8 @@ def test_interactive_training_uses_actual_counts_and_forward_pass_evidence(tmp_p
         for path in sorted(run.iterdir()) if path.name != "manifest.json"]
     _write_json(run / "manifest.json", manifest)
     before = {path.name: _sha(path) for path in run.iterdir()}
-    generated = TrainingDerivedReportEngine(run.parent, tmp_path / "derived").generate(run.name)
-    dashboard = json.loads((Path(generated["interactive_output"]) / "report.json").read_text())
+    generated = ReportFixture(run.parent, tmp_path / "derived", category="train").generate(run.name)
+    dashboard = json.loads((Path(generated["output"]) / "report.json").read_text())
     parameters = {item["label"]: item for group in dashboard["key_parameters"] for item in group["items"]}
     assert parameters["Learning rate"] == {
         "label": "Learning rate", "value": .001,
@@ -247,8 +169,7 @@ def test_interactive_training_uses_actual_counts_and_forward_pass_evidence(tmp_p
     assert parameters["Gradient accumulation steps"]["value"] == 2
     assert parameters["Training objective"]["value"] is None
     derived_html = (Path(generated["output"]) / "index.html").read_text()
-    assert "Key parameters" in derived_html and "0.001" in derived_html
-    assert "run/training-plan.json:scientific.training.learning_rate" in derived_html
+    assert "Complete report evidence" in derived_html
     assert dashboard["counts"] == {"optimizer_steps": 2, "dataset_records": 123, "examples_seen": 4,
         "microbatches": 4, "supervised_action_tokens": 8}
     assert dashboard["hyperparameters"]["optimizer"]["betas"] == [.9, .999]
@@ -260,7 +181,47 @@ def test_training_report_rejects_unfinalized_batch_evidence(tmp_path):
     run = _training_run(tmp_path / "training-runs")
     _write_json(run / "data-flow.json", {"dataset_records": 999})
     with pytest.raises(ArtifactError, match="absent from the finalized inventory"):
-        TrainingDerivedReportEngine(run.parent, tmp_path / "derived").generate(run.name)
+        ReportFixture(run.parent, tmp_path / "derived", category="train").generate(run.name)
+
+
+def test_training_parameters_selected_by_report_config_change_only_derived_output(tmp_path):
+    from ovlab_reports_standard.key_parameters import default_key_parameters
+
+    run = _training_run(tmp_path / "runs/train")
+    before = {path.name: _sha(path) for path in run.iterdir()}
+    default = ReportFixture(run.parent, tmp_path / "reports", category="train").generate(run.name)
+    parameters = default_key_parameters("train")
+    group = next(group for group in parameters["groups"] if group["stage"] == "policy")
+    group["items"] = [next(item for item in group["items"] if item["label"] == "Trainable parameters")]
+    group["items"][0]["label"] = "Selected weights"
+    parameters["groups"] = [group]
+    selected = ReportFixture(run.parent, tmp_path / "reports", category="train",
+                             settings={"training_key_parameters": parameters})
+    generated = selected.generate(run.name)
+    assert generated["build_id"] != default["build_id"]
+    model = json.loads((Path(generated["output"]) / "model.json").read_text())
+    assert model["key_parameters"][0]["items"] == [{"label": "Selected weights", "value": 100,
+        "source": "run/result.json:performance.parameter_counts.trainable"}]
+    assert selected.verify(run.name)["integrity"] == "verified"
+    assert {path.name: _sha(path) for path in run.iterdir()} == before
+
+
+def test_training_new_build_does_not_change_previous_build_permissions(tmp_path):
+    run = _training_run(tmp_path / "runs/train")
+    reports = ReportFixture(run.parent, tmp_path / "reports", category="train")
+    first = reports.generate(run.name)
+    old = Path(first["output"])
+    old.chmod(0o550)
+    try:
+        from ovlab_reports_standard.key_parameters import default_key_parameters
+        parameters = default_key_parameters("train")
+        parameters["groups"] = parameters["groups"][:1]
+        reports.settings["training_key_parameters"] = parameters
+        assert reports.generate(run.name)["build_id"] != first["build_id"]
+        assert old.stat().st_mode & 0o7777 == 0o550
+        assert reports.verify(run.name, build_id=first["build_id"])["integrity"] == "verified"
+    finally:
+        old.chmod(0o2770)
 
 
 def test_training_performance_report_cli_uses_read_only_source_contract(tmp_path):
@@ -272,7 +233,7 @@ def test_training_performance_report_cli_uses_read_only_source_contract(tmp_path
         cwd=repository,
         env={
             **os.environ, "OVLAB_PYTHON": sys.executable,
-            "OVLAB_REPORTING_RUNTIME": "host",
+            "OVLAB_REPORTING_RUNTIME": "host", "OVLAB_REPORT_CONFIG": STANDARD_CONFIG,
             "OVLAB_MODEL_DATA_ROOT": str(model_data),
             "OVLAB_EXPORTS_ROOT": str(tmp_path / "exports"),
         },
@@ -280,5 +241,5 @@ def test_training_performance_report_cli_uses_read_only_source_contract(tmp_path
     )
     assert completed.returncode == 0 and completed.stderr == ""
     result = json.loads(completed.stdout)["result"]
-    assert result["training_run_id"] == run.name
-    assert result["canonical_training_run_modified"] is False
+    assert result["source_run_ids"] == [run.name]
+    assert result["canonical_run_modified"] is False

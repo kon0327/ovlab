@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[4]
 
 def _runner(calls):
     def run(args, **kwargs):
+        if args[1:3] == ["report", "overview"]:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"status": "success", "result": {"output": "/exports/overview"}}))
         calls.append((args, kwargs["env"]))
         kind = args[2]
         category = args[args.index("--category") + 1]
@@ -44,7 +46,7 @@ def test_experiment_uses_grouped_export_for_each_multi_run_category(tmp_path):
     }))
     _plan(manifest, "study-1", [_node("study", "", ("a", "b")), _node("a", "a"), _node("b", "b")])
     calls = []
-    result = generate_report("study-1", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path)}, runner=_runner(calls))
+    result = generate_report("study-1", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner(calls))
     assert result["source_type"] == "experiment" and result["source"] == "study-1"
     grouped = [item for item in result["exports"] if item["type"] == "grouped"]
     isolated = [item for item in result["exports"] if item["type"] == "isolated"]
@@ -64,7 +66,7 @@ def test_single_run_uses_isolated_export(tmp_path):
     run.mkdir(parents=True)
     (run / "manifest.completed.json").write_text("{}")
     calls = []
-    result = generate_report("run-1", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path)}, runner=_runner(calls))
+    result = generate_report("run-1", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner(calls))
     assert result["source_type"] == "run"
     assert result["exports"][0]["type"] == "isolated"
     assert result["exports"][0]["runs"] == ["run-1"]
@@ -77,7 +79,7 @@ def test_incomplete_experiment_is_not_silently_exported(tmp_path):
     manifest.write_text(json.dumps({"experiment_id": "study-1", "status": "failed", "nodes": {}}))
     calls = []
     with pytest.raises(ReportSelectionError, match="not completed"):
-        generate_report("study-1", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path)}, runner=_runner(calls))
+        generate_report("study-1", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner(calls))
     assert not calls
 
 
@@ -89,7 +91,7 @@ def test_experiment_with_one_run_per_category_uses_separate_isolated_exports(tmp
     }}))
     _plan(manifest, "study-2", [_node("study", "", ("model",)), _node("model", "model")])
     calls = []
-    result = generate_report("study-2", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path)}, runner=_runner(calls))
+    result = generate_report("study-2", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner(calls))
     assert [(item["category"], item["type"]) for item in result["exports"]] == [
         ("train", "isolated"), ("evaluate", "isolated")
     ]
@@ -101,7 +103,7 @@ def test_training_run_uses_training_export(tmp_path):
     run.mkdir(parents=True)
     (run / "training-plan.json").write_text("{}")
     calls = []
-    result = generate_report("train-1", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path)}, runner=_runner(calls))
+    result = generate_report("train-1", repository_root=ROOT, environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner(calls))
     assert result["exports"][0]["category"] == "train"
     assert "train" in calls[0][0]
 
@@ -122,7 +124,7 @@ def test_nested_experiment_exports_each_run_and_each_parent_comparison(tmp_path)
     ])
     calls = []
     result = generate_report("study-nested", repository_root=ROOT,
-                             environment={"OVLAB_DATA_ROOT": str(tmp_path)}, runner=_runner(calls))
+                             environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner(calls))
     individual = {item["node"]: item["runs"] for item in result["exports"] if item["type"] == "isolated"}
     grouped = {item["node"]: item["runs"] for item in result["exports"] if item["type"] == "grouped"}
     assert individual == {"left/a": ["run-a"], "left/b": ["run-b"], "right/c": ["run-c"], "right/d": ["run-d"]}
@@ -144,7 +146,7 @@ def test_parent_own_run_is_isolated_and_not_mixed_into_child_comparison(tmp_path
     }}))
     _plan(manifest, "study-direct", [_node("study", "", ("a", "b")), _node("a", "a"), _node("b", "b")])
     result = generate_report("study-direct", repository_root=ROOT,
-                             environment={"OVLAB_DATA_ROOT": str(tmp_path)}, runner=_runner([]))
+                             environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner([]))
     grouped = [item for item in result["exports"] if item["type"] == "grouped"]
     assert len(grouped) == 1 and grouped[0]["runs"] == ["child-a", "child-b"]
     assert any(item["type"] == "isolated" and item["runs"] == ["parent-run"] for item in result["exports"])
@@ -159,5 +161,5 @@ def test_completed_experiment_without_plan_does_not_guess_groups(tmp_path):
     calls = []
     with pytest.raises(ReportSelectionError, match="plan is unavailable"):
         generate_report("study-missing", repository_root=ROOT,
-                        environment={"OVLAB_DATA_ROOT": str(tmp_path)}, runner=_runner(calls))
+                        environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner(calls))
     assert not calls

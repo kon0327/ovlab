@@ -17,7 +17,7 @@ resources:
   registry: plugin://example-policy/resources.yaml
 reporting:
   enabled: true
-  profile: libero-task-default
+  config: "module://reports-standard/report/default.yaml"
   on_task_finalize: true
   on_run_finalize: true
   failure_policy: warn

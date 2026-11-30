@@ -11,7 +11,7 @@
   let workflow, selected = '', view = 'builder', zoom = 1, analysis, sourceDirty = false, toastTimer;
   let advancedDraft = null, advancedError = '', restored = false, storageAvailable = true;
   const history = [], future = [];
-  const blank = () => ({schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'new-experiment', name: 'New experiment', execution: {max_workers: 1}, children: []});
+  const blank = () => ({schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'new-experiment', name: 'New experiment', reporting: {config: catalog.reports?.[0]?.ref || ''}, execution: {max_workers: 1}, children: []});
   const defaultPreset = catalog.workflows.find(item => C.flatten(item.document).some(node => (node.node.execute || []).includes('train'))) || catalog.workflows[0];
   const phaseConfiguration = state => Object.fromEntries(['profile', 'patch', 'component_patches', 'checkpoint_from'].filter(key => own(state, key)).map(key => [key, C.clone(state[key])]));
   function referenceConfigurations(phase) {
@@ -212,7 +212,10 @@
     if (checks.length) html += `<section class="node-checks" data-inspector-key="checks" aria-label="Selected node checks">${checks.map(issue => `<p class="${issue.severity}">${esc(issue.message)}${issue.fix ? `<button class="text-button" data-fix="${esc(issue.fix)}" data-fix-path="${esc(issue.path)}">Evaluate only children</button>` : ''}</p>`).join('')}</section>`;
     html += '<section class="inspector-section" data-inspector-key="identity">' + field('Display name', 'name', node.id, {reset: !!item.path}) + `<div class="field"><label for="node-id">Node ID</label><input id="node-id" data-rename value="${esc(node.id)}" maxlength="120"><small>Stable path segment. References update when you rename a node.</small></div>`;
     if (item.parent !== null) html += `<div class="field"><label for="node-parent">Parent node</label><select id="node-parent" data-parent>${options(analysis.entries.filter(other => other.path !== item.path && !other.path.startsWith(item.path + '/')).map(other => ({ref: other.path, label: other.path || '<root>'})), item.parent)}</select></div><div class="button-row"><button class="button small" data-action="up">↑ Move up</button><button class="button small" data-action="down">↓ Move down</button></div>`;
-    else html += field('Concurrent workers', 'execution.max_workers', 2, {type: 'number', integer: true, min: 1, step: 1, hint: '1 = sequential. Maximum 32. Workers do not allocate GPUs.'});
+    else {
+      html += field('Concurrent workers', 'execution.max_workers', 2, {type: 'number', integer: true, min: 1, step: 1, hint: '1 = sequential. Maximum 32. Workers do not allocate GPUs.'});
+      html += field('Report module configuration', 'reporting.config', '', {hint: 'Explicit module:// reference or a local report configuration. Presentation does not change scientific identity.'});
+    }
     html += '</section><section class="inspector-section" data-inspector-key="execution"><h3>Execute at this node</h3><div class="execution-switches">' + C.PHASES.map(phase => `<label class="phase-toggle"><input type="checkbox" data-execute="${phase}" ${(node.execute || []).includes(phase) ? 'checked' : ''}>${phase === 'train' ? 'Train' : 'Evaluate'}</label>`).join('') + `</div><p class="execution-hint">${(node.execute || []).length ? 'Enabled phases create runs at this node, even when children execute too.' : 'Group only. Settings below are inherited by children without creating a run here.'}</p></section>`;
     html += renderTraining(item) + renderEvaluation(item);
     html += '<details data-section="dependencies"><summary>Additional dependencies</summary><div class="details-body"><p class="helper">Checkpoint handoff already adds its training dependency. Explicit dependencies affect every phase executed at this node.</p>';

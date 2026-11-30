@@ -14,9 +14,10 @@ are documented in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 Metric modules are selected explicitly in production evaluation and exact
 offline replay. The standard module registers 13 methods; its default metric set
 selects 11. SDKs, configuration, registration and isolated builds are described
-in the [module developer guide](docs/MODULES.md). Report SDKs and isolated builds
-are available; production report-module activation is the next phase in the
-[staged module plan](docs/MODULE_ARCHITECTURE.md).
+in the [module developer guide](docs/MODULES.md). Reports use a separately
+selected module for evaluation, training, comparisons and workflow overviews.
+Their presentation configuration changes derived output, not scientific identity.
+Implementation gates are recorded in the [staged module plan](docs/MODULE_ARCHITECTURE.md).
 
 OVLAB follows a **Define experiment → Plan → Run → Report** workflow: a YAML or JSON
 experiment tree can contain models, tasks and ablations at any depth. Each node
@@ -53,7 +54,7 @@ providers through evaluation, canonical metrics and report/export.
 
 - `code/`: generic core packages, policy/benchmark/metric/report SDKs, metric services, applications, and tests.
 - `plugins/`: independent OpenVLA, OpenVLA-OFT, OpenVLA-QuIC and LIBERO projects, with reusable model integration code under `_shared/`.
-- `modules/`: independent scientific metric implementations and their owned defaults.
+- `modules/`: independent scientific metrics and report presentation, with owned defaults and assets.
 - `config/`: tracked generic OVLAB interface, protocol and artifact defaults, addressed with `ovlab://`; concrete benchmark and metric defaults belong to their projects.
 - `configs/`: ignored user extensions of module, plugin or OVLAB defaults.
 - `experiments/`: ignored user experiment specifications.

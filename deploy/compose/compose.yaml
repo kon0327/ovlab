@@ -20,16 +20,19 @@ services:
       - publish
       - --run
       - ${OVLAB_REPORT_RUN_ID:-unset}
-      - --profile
-      - ${OVLAB_REPORT_PROFILE:-libero-task-default}
+      - --config
+      - ${OVLAB_REPORT_CONFIG:-}
       - --report-enabled
       - ${OVLAB_REPORT_ENABLED:-true}
     environment:
       OVLAB_PROGRESS: ${OVLAB_PROGRESS:-auto}
+      OVLAB_REPORT_SELECTION: ${OVLAB_REPORT_SELECTION:-}
+      OVLAB_REPORT_EXECUTION: ${OVLAB_REPORT_EXECUTION:-}
+      OVLAB_MODULE_ARTIFACT_ROOT: ${OVLAB_MODULE_ARTIFACT_ROOT:-/opt/ovlab/module-artifact}
       OVLAB_ARTIFACT_UMASK: "0007"
-      OVLAB_MOUNT_CONTRACT: configs-ro,runs-ro,exports-rw
-      OVLAB_RUNS_ROOT: /var/lib/ovlab/runs
-      OVLAB_EXPORTS_ROOT: /var/lib/ovlab/exports
+      OVLAB_MOUNT_CONTRACT: frozen-report-artifact,runs-ro,exports-rw
+      OVLAB_RUNS_ROOT: ${OVLAB_REPORT_RUNS_CONTAINER_ROOT:-/var/lib/ovlab/runs}
+      OVLAB_EXPORTS_ROOT: ${OVLAB_REPORT_EXPORTS_CONTAINER_ROOT:-/var/lib/ovlab/exports}
       OVLAB_EXPERIMENT_ID: ${OVLAB_EXPERIMENT_ID:-}
       OVLAB_EXPERIMENT_NODE: ${OVLAB_EXPERIMENT_NODE:-}
       OVLAB_DERIVED_DISPLAY_ROOT: ${OVLAB_DERIVED_DISPLAY_ROOT:-/var/lib/ovlab/exports/evaluate/derived}
@@ -43,53 +46,12 @@ services:
       - ${OVLAB_HOST_ARTIFACT_GID:-1000}
     volumes:
       - type: bind
-        source: ${OVLAB_CONFIGS_ROOT:-../../configs}
-        target: /opt/ovlab/configs
-        read_only: true
-      - type: bind
         source: ${OVLAB_RUNS_ROOT:-../../../ovlab-data/runs}
-        target: /var/lib/ovlab/runs
+        target: ${OVLAB_REPORT_RUNS_CONTAINER_ROOT:-/var/lib/ovlab/runs}
         read_only: true
       - type: bind
         source: ${OVLAB_EXPORTS_ROOT:-../../../ovlab-data/exports}
-        target: /var/lib/ovlab/exports
-
-  export:
-    <<: *policy-security
-    profiles: [export]
-    image: ${OVLAB_REPORTING_IMAGE:-ovlab-reporting:local}
-    command: [export, generate, --spec, /etc/ovlab/export.yaml]
-    environment:
-      OVLAB_PROGRESS: ${OVLAB_PROGRESS:-auto}
-      OVLAB_ARTIFACT_UMASK: "0007"
-      OVLAB_MOUNT_CONTRACT: configs-ro,runs-ro,exports-rw,export-spec-ro
-      OVLAB_RUNS_ROOT: /var/lib/ovlab/runs
-      OVLAB_EXPORTS_ROOT: /var/lib/ovlab/exports
-      OVLAB_EXPERIMENT_ID: ${OVLAB_EXPERIMENT_ID:-}
-      OVLAB_EXPERIMENT_NODE: ${OVLAB_EXPERIMENT_NODE:-}
-      OVLAB_IMAGE_DIGEST: ${OVLAB_REPORTING_IMAGE_DIGEST:-unavailable}
-      OVLAB_DEPLOYMENT_MANIFEST_SHA256: ${OVLAB_DEPLOYMENT_MANIFEST_SHA256:-unavailable}
-      OVLAB_CONTAINER_RUNTIME_VERSION: ${OVLAB_CONTAINER_RUNTIME_VERSION:-unavailable}
-      OVLAB_SERVICE_TOPOLOGY: canonical-runs-ro--reporting-export-rw
-      OVLAB_OFFLINE_MODE: network-none
-    group_add:
-      - ${OVLAB_HOST_ARTIFACT_GID:-1000}
-    volumes:
-      - type: bind
-        source: ${OVLAB_CONFIGS_ROOT:-../../configs}
-        target: /opt/ovlab/configs
-        read_only: true
-      - type: bind
-        source: ${OVLAB_RUNS_ROOT:-../../../ovlab-data/runs}
-        target: /var/lib/ovlab/runs
-        read_only: true
-      - type: bind
-        source: ${OVLAB_EXPORTS_ROOT:-../../../ovlab-data/exports}
-        target: /var/lib/ovlab/exports
-      - type: bind
-        source: ${OVLAB_EXPORT_SPEC_PATH:-../../config/exports/default.yaml}
-        target: /etc/ovlab/export.yaml
-        read_only: true
+        target: ${OVLAB_REPORT_EXPORTS_CONTAINER_ROOT:-/var/lib/ovlab/exports}
 
   dataset-acquire:
     profiles: [dataset-acquire]

@@ -24,6 +24,13 @@ experiments live in the ignored `experiments/` directory. The document determine
 All three forms share the experiment owner, metadata, phase storage and reporting.
 The original source is preserved; standalone files are normalized to a one-node
 tree for planning and execution. Phase-specific runtimes remain internal workers.
+Workflow documents require an explicit root `reporting.config`, for example
+`module://reports-standard/report/workflow.yaml`. A standalone evaluation uses
+its own `reporting.config`; direct training needs `--report-config CONFIG` or
+`OVLAB_REPORT_CONFIG` when normalized into a workflow. The selected workflow
+report provider must support overview and applicable comparison/run jobs. A
+provider offering only single-run reports can be used with direct `ovlab eval
+run` instead.
 
 ## Planning and verification
 
@@ -119,6 +126,7 @@ if a later phase or reporting operation fails.
 | `schema_version` | Required at the root; `ovlab.experiment/v1`. |
 | `kind` | Required at the root; `workflow`. |
 | `execution.max_workers` | Optional root scheduler limit, 1–32; default 2. |
+| `reporting.config` | Required root report module configuration for overview, training and comparisons. Evaluation reports select their own `config.evaluate.patch.reporting.config`. |
 | `id`, `name` | Portable ID and readable title. `id` is required at every node; `name` at the root. |
 | `config.train.profile` | Training document path or `plugin://MODEL/train/default.yaml`. |
 | `config.evaluate.profile` | Evaluation document path or `plugin://MODEL/evaluate/default.yaml`. |
@@ -138,9 +146,10 @@ the experiment must supply a dataset for training and benchmark, metric, protoco
 and artifact choices for evaluation. A default is a model-owned building block,
 not a complete experiment.
 
-Configuration has three origins: `ovlab://` selects tracked `config/` defaults,
-`plugin://` selects registered plugin defaults, and plain component references
-select ignored user `configs/`. Relative `extends` stays inside its origin;
+Configuration has four origins: `ovlab://` selects tracked `config/` defaults,
+`plugin://` selects registered plugin defaults, `module://` selects metric/report
+defaults, and plain component references select ignored user `configs/`.
+Relative `extends` stays inside its origin;
 explicit URIs cross origins. No user override is discovered or applied implicitly.
 Unknown fields, missing components, incompatible interfaces and dependency cycles
 fail planning. See [configuration ownership](../config/README.md).
@@ -168,8 +177,10 @@ runs/<instance>/
 
 exports/<instance>/
   experiment.json
-  train/<node-path>/{isolated,interactive,grouped}/
-  evaluate/<node-path>/{isolated,interactive,grouped}/
+  index.html
+  overview/<build>/
+  train/<node-path>/{html,isolated,grouped}/
+  evaluate/<node-path>/{html,isolated,grouped}/
 ```
 
 Every completed node gets an isolated export and an interactive HTML report.
@@ -177,8 +188,9 @@ For each parent with results in at least two child branches, the workflow
 generates grouped comparisons at that parent path. Evaluation comparisons
 show task coverage and compare only shared tasks with compatible metrics;
 different task sets never imply an overall rank. Training comparisons use
-recorded training metrics. The public HTML report is `interactive`; there is
-no new public `derived` directory.
+recorded training metrics. New browser reports live in `html/<run>/<build>`;
+isolated and grouped exports are independently versioned. Historical
+`interactive`/`derived` bundles remain readable and verifiable.
 
 Legacy flat runs can be migrated into experiment folders, one old run per
 experiment. The migration copies canonical bytes first and preserves old
@@ -190,7 +202,9 @@ model or task group.
 ```bash
 python -m ovlab_benchctl.experiment_migration preview --data-root /path/to/ovlab-data
 python -m ovlab_benchctl.experiment_migration apply --data-root /path/to/ovlab-data
-# Generate and verify the unified interactive reports listed in the manifest.
+# Publish selected module reports for migrated runs before finalizing.
+# Example: ovlab report publish RUN --config module://reports-standard/report/default.yaml
+# Training: ovlab train report RUN --config module://reports-standard/report/training.yaml
 python -m ovlab_benchctl.experiment_migration finalize --data-root /path/to/ovlab-data
 python -m ovlab_benchctl.experiment_migration cleanup --data-root /path/to/ovlab-data
 ```

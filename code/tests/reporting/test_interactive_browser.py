@@ -5,7 +5,7 @@ from pathlib import Path
 
 playwright = pytest.importorskip("playwright.sync_api")
 
-from ovlab_runner.interactive import _assets, _page
+from ovlab_reports_standard.interactive import _assets, _page
 
 
 @pytest.fixture(scope="module")
@@ -136,12 +136,12 @@ def test_keyboard_model_selection_reveals_mobile_stage_without_collapsing_eviden
 
 def test_real_evaluation_loads_only_the_selected_episode_offline(tmp_path, browser):
     from test_reports_exports import _canonical_run
-    from ovlab_runner import DerivedReportEngine
+    from helpers.report_modules import ReportFixture
 
     runs = tmp_path / "runs"
     run_id, _ = _canonical_run(runs, name="lazy-browser", rollouts=2, alternating=True, maximum_steps=5)
-    generated = DerivedReportEngine(runs, tmp_path / "derived").generate(run_id)
-    target = Path(generated["interactive_output"])
+    generated = ReportFixture(runs, tmp_path / "derived").generate(run_id)
+    target = Path(generated["output"])
     page = browser.new_page()
     requests, errors = [], []
     page.on("request", lambda request: requests.append(request.url))
@@ -180,7 +180,7 @@ def test_real_evaluation_loads_only_the_selected_episode_offline(tmp_path, brows
 def test_real_training_loads_metrics_only_when_requested(tmp_path, browser):
     import json
     import runpy
-    from ovlab_runner import TrainingDerivedReportEngine
+    from helpers.report_modules import ReportFixture
 
     helper = Path(__file__).resolve().parents[1] / "unit/training/test_performance_reporting.py"
     helpers = runpy.run_path(str(helper))
@@ -193,8 +193,8 @@ def test_real_training_loads_metrics_only_when_requested(tmp_path, browser):
     manifest["files"] = [{"path": path.name, "size": path.stat().st_size, "sha256": helpers["_sha"](path)}
                          for path in sorted(run.iterdir()) if path.name != "manifest.json"]
     helpers["_write_json"](run / "manifest.json", manifest)
-    generated = TrainingDerivedReportEngine(run.parent, tmp_path / "exports/train/derived").generate(run.name)
-    target = Path(generated["interactive_output"])
+    generated = ReportFixture(run.parent, tmp_path / "exports/train/derived", category="train").generate(run.name)
+    target = Path(generated["output"])
     page = browser.new_page()
     requests, errors = [], []
     page.on("request", lambda request: requests.append(request.url))
@@ -221,11 +221,11 @@ def test_real_training_loads_metrics_only_when_requested(tmp_path, browser):
 
 def test_unified_report_loads_complete_evidence_only_when_requested(tmp_path, browser):
     from test_reports_exports import _canonical_run
-    from ovlab_runner import UnifiedInteractiveReportEngine
+    from helpers.report_modules import ReportFixture
 
     runs = tmp_path / "runs" / "example" / "evaluate" / "model-a"
     run_id, _ = _canonical_run(runs, name="unified-browser", rollouts=2, maximum_steps=3)
-    generated = UnifiedInteractiveReportEngine(runs, tmp_path / "exports" / "example" / "evaluate" / "model-a" / "interactive").generate(run_id)
+    generated = ReportFixture(runs, tmp_path / "exports" / "example" / "evaluate" / "model-a" / "html").generate(run_id)
     target = Path(generated["output"])
     page = browser.new_page(viewport={"width": 390, "height": 900})
     requests, errors = [], []

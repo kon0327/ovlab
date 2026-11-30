@@ -269,7 +269,9 @@ class ConfigResolver:
         policy = self._policy(components["policy"], benchmark_context, action_spec, resolved_checkpoints, devices, environment=values)
         metrics = self._metrics(components["metrics"])
         artifact = self._artifacts(components["artifacts"], paths)
-        reporting = ReportingSettings(**experiment_doc.get("reporting", {}))
+        # Report sources and runtime dependencies belong to a separate host/worker
+        # closure; resolving an evaluation never imports a report provider.
+        reporting = ReportingSettings(**experiment_doc["reporting"])
         if protocol.trace_recording_policy.record_raw_policy_output and not policy.record_raw_output:
             raise ConfigCompatibilityError("protocol requests raw policy output but the policy does not expose it")
         if not components["protocol"]["recording"]["predictions"]:

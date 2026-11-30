@@ -33,6 +33,12 @@
         "kind": "local",
         "path": "modules/metrics-standard"
       }
+    },
+    "reports-standard": {
+      "source": {
+        "kind": "local",
+        "path": "modules/reports-standard"
+      }
     }
   },
   "infrastructure": {

@@ -109,6 +109,7 @@ def test_partial_model_evaluation_defaults_are_validated_after_user_composition(
     local.write_text(dumps({
         "schema_version": "0.1.0", "kind": "experiment",
         "extends": "plugin://openvla/evaluate/default.yaml",
+        "reporting": {"config": "module://reports-standard/report/default.yaml"},
         "experiment": {"id": "local", "name": "Local experiment", "tags": ["example"]},
         "components": {"benchmark": "plugin://libero/benchmark/default.yaml", "metrics": "module://metrics-standard/metric-set/default.yaml",
                        "protocol": "ovlab://protocols/smoke.yaml", "artifacts": "ovlab://artifacts/default.yaml"},
@@ -148,6 +149,7 @@ def test_frozen_model_bundle_contains_shared_control_code_and_builtin_closure(tm
     scenario.write_text(dumps({
         "schema_version": "0.1.0", "kind": "experiment",
         "extends": "plugin://openvla/evaluate/default.yaml",
+        "reporting": {"config": "module://reports-standard/report/default.yaml"},
         "experiment": {"id": "frozen", "name": "Frozen integration", "tags": ["smoke"]},
         "components": {"benchmark": "plugin://libero/benchmark/default.yaml", "metrics": "module://metrics-standard/metric-set/default.yaml",
                        "protocol": "ovlab://protocols/smoke.yaml", "artifacts": "ovlab://artifacts/default.yaml"},

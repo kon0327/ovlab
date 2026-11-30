@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parents[4]
     (["export", "grouped", "group-1", "--runs", "run-1", "run-2"], "export_grouped", "group-1"),
     (["export", "grouped", "group-1", "run-1", "run-2"], "export_grouped", "group-1"),
     (["export", "grouped", "--name", "group-1", "run-1", "run-2"], "export_grouped", "group-1"),
-    (["export", "generate", "export.yaml"], "export_generate", "export.yaml"),
     (["export", "verify", "group-1"], "export_verify", "grouped"),
     (["data", "list", "runs"], "data_list", None),
     (["dataset", "resolve", "libero_10", "--benchmark", "libero"], "dataset_resolve", None),
@@ -178,12 +177,12 @@ def test_dataset_positional_fetch_creates_the_correct_publication_directory(tmp_
     assert log.read_text().splitlines()[-5:] == ["dataset", "fetch", "libero_10", "--source", "libero"]
 
 
-def test_reporting_host_run_path_is_translated_for_docker(tmp_path):
+def test_reporting_preserves_host_path_geometry_in_docker(tmp_path):
     binaries = tmp_path / "bin"
     binaries.mkdir()
     log = tmp_path / "docker.txt"
     docker = binaries / "docker"
-    docker.write_text('#!/bin/sh\nif [ "${1:-}" = image ]; then exit 0; fi\nprintf "%s\\n" "$@" > "$OVLAB_FAKE_DOCKER_LOG"\n')
+    docker.write_text('#!/bin/sh\nif [ "${1:-}" = image ]; then echo \'{"Id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Config": {"Labels": {"io.github.ovlab.deployment.contract": "canonical-readonly-reporting-v2"}}}\'; exit 0; fi\nprintf "%s\\n" "$@" > "$OVLAB_FAKE_DOCKER_LOG"\n')
     docker.chmod(0o755)
     runs = tmp_path / "runs"
     exports = tmp_path / "exports"
@@ -196,19 +195,18 @@ def test_reporting_host_run_path_is_translated_for_docker(tmp_path):
     result = subprocess.run([str(ROOT / "ovlab"), "report", "verify", str(source)],
                             cwd=ROOT, env=env, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
-    assert log.read_text().splitlines()[-3:] == ["report", "verify", "/var/lib/ovlab/runs/study/evaluate/model/run-1"]
+    assert log.read_text().splitlines()[-3:] == ["report", "verify", str(source)]
 
 
-def test_report_publish_routes_machine_report_output(monkeypatch):
+def test_report_publish_routes_explicit_module_configuration(monkeypatch):
     calls = []
 
     class Application:
-        def report_publish(self, run, profile, **options):
-            calls.append((run, profile, options))
+        def report_publish(self, run, config, **options):
+            calls.append((run, config, options))
             return {"status": "completed"}
 
     monkeypatch.setattr(cli, "_application", lambda: Application())
-    cli._dispatch(cli._parser().parse_args(["report", "publish", "run-1", "--output", "out.json"]))
-    assert calls == [("run-1", "libero-task-default", {"report_enabled": True, "output": "out.json"})]
-    with pytest.raises(cli.CliUsageError, match="cannot be combined"):
-        cli._dispatch(cli._parser().parse_args(["report", "publish", "run-1", "--output", "out.json", "--task", "task-1"]))
+    reference = "module://external-report/report/default.yaml"
+    cli._dispatch(cli._parser().parse_args(["report", "publish", "run-1", "--config", reference]))
+    assert calls == [("run-1", reference, {"report_enabled": True, "task_id": None})]

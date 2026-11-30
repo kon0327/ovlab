@@ -30,6 +30,16 @@ from ovlab_openvla_common import OpenVlaRuntimeArtifact, method_descriptor_from_
 ROOT = Path(__file__).resolve().parents[4]
 
 
+@pytest.fixture(autouse=True)
+def selected_overview_worker(monkeypatch):
+    from ovlab_benchctl import report_workflow
+    def invoke(root, environment, plan_path, result_path, output, config, *, runner=None):
+        return report_workflow.render_workflow_overview(root, environment,
+            json.loads(Path(plan_path).read_text()), json.loads(Path(result_path).read_text()),
+            output, reporting={"config": config})
+    monkeypatch.setattr(report_workflow, "_invoke_overview_worker", invoke)
+
+
 def tensor(path, name='layer.weight', value=1.0):
     raw = struct.pack('<f', value)
     header = json.dumps({name: {'dtype': 'F32', 'shape': [1, 1], 'data_offsets': [0, 4]}}).encode()
@@ -248,6 +258,7 @@ def test_cached_snapshot_tampering_fails_without_remerging(resources):
 
 def workflow_document(resources):
     return {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow', 'id': 'study', 'name': 'Study',
+            'reporting': {'config': 'module://reports-standard/report/workflow.yaml'},
             'config': {'train': {'profile': 'experiments/training/train.yaml'}},
             'children': [{'id': 'lora', 'execute': ['train'], 'config': {'evaluate': {
                 'checkpoint_from': 'lora', 'profile': resources.references['openvla']}},
@@ -318,7 +329,10 @@ def run_fixture_workflow(resources, monkeypatch, *, finalized=True):
             bundle = builder.build(generated, None)
             parent = ExperimentScope(instance, tuple(node.split('/'))).runs_root(resources.data / 'runs', 'evaluate')
             artifacts = FilesystemRunArtifactStore(parent)
-            runner = ExperimentRunner(runner_plan(), TrackingBenchmark(maximum_steps=2), TrackingPolicy(), artifacts,
+            from helpers.contexts import make_run_context
+            evaluation_plan = runner_plan(run_context=make_run_context(
+                run_id='eval-' + node.replace('/', '-') + '_2026-11-30_12-00-00_12345678'))
+            runner = ExperimentRunner(evaluation_plan, TrackingBenchmark(maximum_steps=2), TrackingPolicy(), artifacts,
                 metric_registry=standard_registry(),
                 clock=DeterministicClock(), configuration_snapshot=RunConfigurationSnapshot(
                     'schema_version: "0.1.0"\nkind: scientific_experiment\n',

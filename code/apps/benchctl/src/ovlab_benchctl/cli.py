@@ -84,7 +84,7 @@ class _RootParser(argparse.ArgumentParser):
         arguments = list(sys.argv[1:] if args is None else args)
         if (len(arguments) > 1 and arguments[0] == "report"
                 and not arguments[1].startswith("-")
-                and arguments[1] not in {"auto", "generate", "publish", "verify", "profiles", "export", "recompute"}):
+                and arguments[1] not in {"auto", "generate", "publish", "verify", "profiles", "export", "recompute", "overview"}):
             arguments.insert(1, "auto")
         return super().parse_args(arguments, namespace)
 
@@ -276,19 +276,19 @@ def _parser() -> argparse.ArgumentParser:
         epilog="Export a run or experiment automatically: ovlab report RUN_OR_EXPERIMENT_ID",
     )
     report_commands = report.add_subparsers(dest="report_command", required=True, metavar="{publish,profiles,verify,recompute}")
-    recompute = report_commands.add_parser("recompute", help="audit recorded episode metrics by recomputing from immutable traces")
+    recompute = report_commands.add_parser("recompute", help="audit recorded episode and task metrics from immutable traces")
     recompute.add_argument("run_path", metavar="RUN", help="evaluation run ID, path or hash")
     _output_options(recompute)
     auto = report_commands.add_parser("auto", help="export a run or all runs in an experiment")
     auto.add_argument("reference", help="run ID, run hash, or completed experiment ID")
+    auto.add_argument("--config", help="explicit report module configuration")
     _output_options(auto)
     publish = report_commands.add_parser(
         "publish", help="publish the HTML report and isolated export for one finalized run",
     )
     _primary_argument(publish, "--run", "run_id", "RUN", help="canonical run ID, path or hash")
-    publish.add_argument("--profile", default="libero-task-default")
+    publish.add_argument("--config", help="explicit report module config; otherwise use the run selection")
     publish.add_argument("--task", help="optional canonical task ID for the report")
-    publish.add_argument("--output", help="legacy machine-report output path")
     publish.add_argument(
         "--report-enabled", choices=("true", "false"), default="true",
         help="generate derived HTML in addition to the always-generated isolated export",
@@ -296,10 +296,16 @@ def _parser() -> argparse.ArgumentParser:
     _output_options(publish)
     verify_report = report_commands.add_parser("verify", help="verify a derived report and its canonical inputs")
     _primary_argument(verify_report, "--run", "run_id", "RUN", help="canonical run ID, path or hash")
-    verify_report.add_argument("--profile", default="libero-task-default")
     verify_report.add_argument("--build")
     _output_options(verify_report)
-    profiles = report_commands.add_parser("profiles", help="list built-in report profiles")
+    overview = report_commands.add_parser("overview", help=argparse.SUPPRESS)
+    overview.add_argument("--plan", required=True)
+    overview.add_argument("--result", required=True)
+    overview.add_argument("--output", required=True)
+    overview.add_argument("--config", required=True)
+    _output_options(overview)
+    report_commands._choices_actions = [action for action in report_commands._choices_actions if action.dest != "overview"]
+    profiles = report_commands.add_parser("profiles", help="list registered report module profiles")
     _output_options(profiles)
 
     export = commands.add_parser("export", help="generate readable isolated or grouped exports from canonical runs")
@@ -308,7 +314,7 @@ def _parser() -> argparse.ArgumentParser:
     _primary_argument(isolated, "--run", "run_id", "RUN", help="canonical run ID, path or hash")
     isolated.add_argument("--category", choices=("evaluate", "train"), default="evaluate")
     isolated.add_argument("--episode", dest="episode_id", help="optional canonical episode ID")
-    isolated.add_argument("--template", default="isolated-default-v1")
+    isolated.add_argument("--config", help="report module configuration")
     _output_options(isolated)
     grouped = export_commands.add_parser("grouped", help="compare an explicitly selected group of runs")
     grouped.add_argument("group_targets", nargs="*", metavar="TARGET", help="group name followed by run IDs")
@@ -319,11 +325,8 @@ def _parser() -> argparse.ArgumentParser:
     selectors.add_argument("--same-model-as", metavar="RUN_REFERENCE", help="select runs with the same model/checkpoint as RUN_ID or RUN_HASH")
     selectors.add_argument("--runs", nargs="+", metavar="RUN_REFERENCE", help="select these run IDs or displayed hashes manually")
     grouped.add_argument("--suite", help="optional benchmark-suite filter")
-    grouped.add_argument("--template", default="grouped-default-v1")
+    grouped.add_argument("--config", help="report module configuration")
     _output_options(grouped)
-    export_generate = export_commands.add_parser("generate", help="legacy: generate a grouped export from ovlab.export-spec/v1")
-    _primary_argument(export_generate, "--spec", "spec", "SPEC", help="export specification")
-    _output_options(export_generate)
     export_verify = export_commands.add_parser("verify", help="verify an export build and source checksums")
     export_verify.add_argument("--kind", choices=("isolated", "grouped"), default="grouped")
     export_verify.add_argument("--category", choices=("evaluate", "train"), default="evaluate")
@@ -427,6 +430,7 @@ def _parser() -> argparse.ArgumentParser:
     train_run = train_commands.add_parser("run", help="run an isolated offline trainer and finalize its checkpoint")
     train_run.add_argument("target", metavar="TARGET", help="training YAML name/path in experiments/training")
     train_run.add_argument("--allow-dataset-download", action="store_true")
+    train_run.add_argument("--report-config", help="independent report module configuration")
     train_run.add_argument("--dry-run", action="store_true", help="resolve the training plan without starting a trainer")
     for command in (train_validate, train_plan, train_run):
         command.add_argument("--fit-action-normalization", action="store_true", help="fit frozen action q01/q99 from training episodes only (requires dataset.partition)")
@@ -446,12 +450,12 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--run", dest="run_id", help="alias for positional TARGET")
         _output_options(command)
     train_report = train_commands.add_parser(
-        "report", help="generate or verify an offline system-performance report",
+        "report", help="generate or verify a selected training report module",
     )
     _primary_argument(train_report, "--run", "run_id", "RUN", help="training run ID, path or hash")
     train_report.add_argument("--verify", action="store_true", help="verify the selected/latest build instead of generating")
     train_report.add_argument("--build", help="derived build ID used with --verify")
-    train_report.add_argument("--parameters", help="JSON configuration of highlighted training parameters")
+    train_report.add_argument("--config", help="report module configuration including training presentation settings")
     _output_options(train_report)
 
     checkpoint = commands.add_parser("checkpoint", help="inspect local and registered checkpoints")
@@ -955,8 +959,8 @@ def _compact(command: str, result) -> str:
             ("STATE", ("state",)), ("TYPE", ("run_type",)), ("PATH", ("path",)),
         ), empty="No runs, reports, or exports found.")
     list_contracts = {
-        "report profiles": ("profiles", (("ID", ("id",)), ("SOURCE", ("source",)),
-                                         ("TEMPLATE", ("template",))), "No report profiles found."),
+        "report profiles": ("profiles", (("ID", ("id",)), ("PROVIDER", ("provider",)),
+                                         ("DESCRIPTION", ("description",))), "No report profiles found."),
         "dataset providers": ("providers", (("ID", ("id",)), ("VERSION", ("version",))),
                               "No dataset providers found."),
         "dataset list": ("datasets", (("DATASET", ("logical_name",)), ("VERSION", ("dataset_version",)),
@@ -1051,7 +1055,7 @@ def _classify(exc: BaseException) -> tuple[int, str]:
         return ExitCode.POLICY_UNAVAILABLE, "policy_unavailable"
     if name.startswith("RemotePolicy") or name in {"ContractCompatibilityError", "ConnectionError"}:
         return ExitCode.SERVICE, "service_or_capability_error"
-    if name.startswith("Config") or name in {"StrictYamlError", "ResolvedConfigWriteError", "ExperimentSpecError"}:
+    if name.startswith("Config") or name in {"StrictYamlError", "ResolvedConfigWriteError", "ExperimentSpecError", "ReportSelectionError", "ReportModuleCompatibilityError", "ReportModuleValidationError", "MetricModuleCompatibilityError", "MetricModuleValidationError"}:
         return ExitCode.CONFIGURATION, "configuration_error"
     if "benchmark" in module or name in {"ExperimentExecutionError", "RunnerLifecycleError"}:
         return ExitCode.RUNTIME, "runtime_error"
@@ -1364,92 +1368,41 @@ def _dispatch(args):
     if args.command == "report":
         if args.report_command == "auto":
             from .report_auto import generate_report
-            return generate_report(args.reference, repository_root=_repository_root()), args.json, None
+            return generate_report(args.reference, repository_root=_repository_root(), config=args.config), args.json, None
         app = _application()
+        if args.report_command == "overview":
+            from .report_workflow import render_workflow_overview
+            from ovlab_runner.canonical_readers import read_json
+            return render_workflow_overview(app.repository_root, app.environment,
+                read_json(Path(args.plan)), read_json(Path(args.result)), Path(args.output),
+                reporting={"config": args.config}), args.json, None
         if args.report_command == "recompute":
             return app.recompute_metrics(args.run_path), args.json, None
         if args.report_command == "profiles":
             return app.report_profiles(), args.json, None
         if args.report_command == "publish":
-            options = {"report_enabled": args.report_enabled == "true"}
-            if args.output is not None:
-                if args.task is not None or args.profile != "libero-task-default" or not options["report_enabled"]:
-                    raise CliUsageError("report publish --output cannot be combined with --task, --profile or disabled reporting")
-                options["output"] = args.output
-            if args.task is not None:
-                options["task_id"] = args.task
-            return app.report_publish(args.run_id, args.profile, **options), args.json, None
+            return app.report_publish(args.run_id, args.config,
+                report_enabled=args.report_enabled == "true", task_id=args.task), args.json, None
         if args.report_command == "verify":
-            return app.report_verify(args.run_id, args.profile, build_id=args.build), args.json, None
+            return app.report_verify(args.run_id, build_id=args.build), args.json, None
         raise AssertionError("unhandled report command")
     if args.command == "export":
         app = _application()
-        if getattr(args, "category", "evaluate") == "train":
-            from ovlab_core.experiment_scope import ExperimentScope
-            from ovlab_runner.training_exports import TrainingExportEngine
-            runs, _, exports = app._data_roots()
-            if args.export_command == "isolated":
-                if args.episode_id is not None or args.template != "isolated-default-v1":
-                    raise CliUsageError("training isolated exports do not accept --episode or --template")
-                selected = app._training_run(args.run_id)
-                scope = ExperimentScope.from_run_path(runs, selected.path, "train")
-                engine = TrainingExportEngine(runs, exports, scope=scope)
-                return engine.generate_isolated(selected.run_id), args.json, None
-            if args.export_command == "grouped":
-                if not args.runs or args.all_runs or args.same_model_as or args.suite or args.template != "grouped-default-v1":
-                    raise CliUsageError("training grouped exports require --runs and do not accept --suite or --template")
-                selected = [app._training_run(value) for value in args.runs]
-                run_ids = [run.run_id for run in selected]
-                scope = ExperimentScope.from_environment()
-                if scope is None:
-                    scopes = [ExperimentScope.from_run_path(runs, run.path, "train") for run in selected]
-                    if any(item is None for item in scopes) and any(item is not None for item in scopes):
-                        raise CliUsageError("training grouped export cannot mix legacy and experiment runs")
-                    if all(item is not None for item in scopes):
-                        if len({item.experiment_id for item in scopes}) != 1:
-                            raise CliUsageError("training grouped export requires runs from one experiment")
-                        common = list(scopes[0].node_parts)
-                        for item in scopes[1:]:
-                            while common and tuple(common) != item.node_parts[:len(common)]:
-                                common.pop()
-                        scope = ExperimentScope(scopes[0].experiment_id, tuple(common))
-                engine = TrainingExportEngine(runs, exports, scope=scope)
-                return engine.generate_grouped(args.name, run_ids=run_ids), args.json, None
-            if args.export_command == "verify":
-                if args.legacy_export_id is not None or args.export_name is None:
-                    raise CliUsageError("training export verify requires --name NAME")
-                scope = ExperimentScope.from_environment()
-                if scope is None and args.kind == "isolated":
-                    selected = app._training_run(args.export_name)
-                    scope = ExperimentScope.from_run_path(runs, selected.path, "train")
-                if scope is None and args.kind == "grouped":
-                    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.export_name) is None:
-                        raise CliUsageError("training grouped export name must be a portable identifier")
-                    candidates = [path for path in exports.glob(f"*/train/**/grouped/{args.export_name}/metadata.json") if path.is_file()]
-                    if len(candidates) > 1:
-                        raise CliUsageError("training grouped export name is ambiguous; set OVLAB_EXPERIMENT_ID and OVLAB_EXPERIMENT_NODE")
-                    if candidates:
-                        parts = candidates[0].parent.relative_to(exports).parts
-                        scope = ExperimentScope(parts[0], parts[2:-2])
-                engine = TrainingExportEngine(runs, exports, scope=scope)
-                return engine.verify(args.kind, args.export_name), args.json, None
-            raise CliUsageError("legacy export generate supports evaluation only")
+        category = getattr(args, "category", "evaluate")
         if args.export_command == "isolated":
-            return app.export_isolated(args.run_id, episode_id=args.episode_id, template=args.template), args.json, None
+            return app.export_isolated(args.run_id, episode_id=args.episode_id,
+                config=args.config, category=category), args.json, None
         if args.export_command == "grouped":
-            return app.export_grouped(
-                args.name, all_runs=args.all_runs, run_ids=args.runs or (),
-                same_model_as=args.same_model_as, suite=args.suite, template=args.template,
-            ), args.json, None
-        if args.export_command == "generate":
-            return app.export_generate(args.spec), args.json, None
+            return app.export_grouped(args.name, all_runs=args.all_runs, run_ids=args.runs or (),
+                same_model_as=args.same_model_as, suite=args.suite,
+                config=args.config, category=category), args.json, None
         name = args.export_name or args.legacy_export_id
         if name is None:
             raise CliUsageError("export verify requires --name NAME")
         if args.export_name is not None and args.legacy_export_id is not None:
-            raise CliUsageError("export verify accepts either --name or legacy --export, not both")
+            raise CliUsageError("export verify accepts one name")
         kind = "grouped" if args.legacy_export_id is not None else args.kind
-        return app.export_verify(kind, name), args.json, None
+        return app.export_verify(kind, name, category=category), args.json, None
     if args.command == "data":
         app = _application()
         if args.data_command == "list":
@@ -1520,7 +1473,7 @@ def _dispatch(args):
             return TrainingDeployment(_repository_root()).run(
                 args.target, allow_dataset_download=args.allow_dataset_download,
                 fit_action_normalization=args.fit_action_normalization,
-                interactive_progress=sys.stderr.isatty(),
+                interactive_progress=sys.stderr.isatty(), report_config=args.report_config,
             ), args.json, None
         if args.train_command in {"status", "inspect", "verify"}:
             if args.target is not None and args.run_id is not None:
@@ -1535,7 +1488,7 @@ def _dispatch(args):
                 raise CliUsageError("train report --build requires --verify")
             return app.train_report(
                 args.run_id, verify=args.verify, build_id=args.build,
-                **({"parameters": args.parameters} if args.parameters is not None else {}),
+                config=args.config,
             ), args.json, None
         raise AssertionError("unhandled training command")
     if args.command == "checkpoint":

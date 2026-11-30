@@ -233,7 +233,6 @@ def test_unified_run_rejects_missing_target_duplicate_modes_and_runtime_flags():
     ("report", "verify", "--run", "run-1"),
     ("export", "isolated", "--run", "run-1"),
     ("export", "grouped", "--name", "group", "--all-runs"),
-    ("export", "generate", "--spec", "export.yaml"),
     ("export", "verify", "--name", "group"),
     ("data", "list"),
     ("data", "archive", "--run", "run-1"),
@@ -351,81 +350,35 @@ def test_compact_validation_and_empty_registry_outputs_are_operator_friendly(tmp
     assert checkpoints.stdout == "No checkpoints found.\n"
 
 
-def test_source_launcher_uses_dedicated_reporting_container(tmp_path):
+def _report_launcher_probe(tmp_path):
     binaries = tmp_path / "bin"
     binaries.mkdir()
-    fake_python = binaries / "python-without-matplotlib"
-    fake_python.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    fake_python.chmod(0o755)
-    log = tmp_path / "docker-arguments.txt"
-    fake_docker = binaries / "docker"
-    fake_docker.write_text(
-        "#!/bin/sh\n"
-        "if [ \"${1:-}\" = image ]; then exit 0; fi\n"
-        "printf '%s\\n' \"$@\" > \"$OVLAB_FAKE_DOCKER_LOG\"\n",
-        encoding="utf-8",
-    )
-    fake_docker.chmod(0o755)
-    data = tmp_path / "data"
-    (data / "runs").mkdir(parents=True)
-    environment = {
-        "PATH": f"{binaries}:{os.environ['PATH']}",
-        "OVLAB_PYTHON": str(fake_python),
-        "OVLAB_DATA_ROOT": str(data),
-        "OVLAB_FAKE_DOCKER_LOG": str(log),
-        "OVLAB_REPORTING_IMAGE": "example/ovlab-reporting:test",
-    }
+    log = tmp_path / "python-arguments.txt"
+    python = binaries / "python-control"
+    python.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$OVLAB_FAKE_PYTHON_LOG"\n')
+    python.chmod(0o755)
+    docker = binaries / "docker"
+    docker.write_text('#!/bin/sh\nexit 99\n')
+    docker.chmod(0o755)
+    return log, {"PATH": f"{binaries}:{os.environ['PATH']}", "OVLAB_PYTHON": str(python),
+                 "OVLAB_FAKE_PYTHON_LOG": str(log), "OVLAB_REPORTING_RUNTIME": "docker"}
+
+
+def test_source_launcher_routes_reports_to_independent_host_preparation(tmp_path):
+    log, environment = _report_launcher_probe(tmp_path)
     result = _run("export", "isolated", "--run", "run-id", environment=environment)
     assert result.returncode == 0
-    assert "using isolated image example/ovlab-reporting:test" in result.stderr
-    arguments = log.read_text(encoding="utf-8").splitlines()
-    assert arguments[0] == "run"
-    assert "--network" in arguments and "none" in arguments
-    assert "OVLAB_RUNS_ROOT=/var/lib/ovlab/runs" in arguments
-    assert "OVLAB_EXPORTS_ROOT=/var/lib/ovlab/exports" in arguments
-    assert f"OVLAB_DERIVED_DISPLAY_ROOT={data / 'exports' / 'evaluate' / 'derived'}" in arguments
-    assert f"OVLAB_EXPORTS_DISPLAY_ROOT={data / 'exports'}" in arguments
-    assert any("target=/var/lib/ovlab/runs,readonly" in value for value in arguments)
-    assert any("target=/var/lib/ovlab/exports" in value for value in arguments)
+    arguments = log.read_text().splitlines()
+    assert arguments[:2] == ["-m", "ovlab_benchctl.report_launch"]
     assert arguments[-4:] == ["export", "isolated", "--run", "run-id"]
-    assert (data / "exports").stat().st_mode & 0o7777 == 0o2770
-    assert (data / "exports/evaluate/derived").stat().st_mode & 0o7777 == 0o2770
-    assert (data / "exports/evaluate/interactive").stat().st_mode & 0o7777 == 0o2770
-    assert (data / "exports/evaluate/isolated").stat().st_mode & 0o7777 == 0o2770
-    assert (data / "exports/evaluate/grouped").stat().st_mode & 0o7777 == 0o2770
 
 
-def test_report_profiles_uses_read_only_registry_container_without_data_directories(tmp_path):
-    binaries = tmp_path / "bin"
-    binaries.mkdir()
-    log = tmp_path / "docker-arguments.txt"
-    fake_docker = binaries / "docker"
-    fake_docker.write_text(
-        "#!/bin/sh\n"
-        "if [ \"${1:-}\" = image ]; then exit 0; fi\n"
-        "printf '%s\\n' \"$@\" > \"$OVLAB_FAKE_DOCKER_LOG\"\n",
-        encoding="utf-8",
-    )
-    fake_docker.chmod(0o755)
-    data = tmp_path / "data"
-
-    result = _run(
-        "report", "profiles", "--detail",
-        environment={
-            "PATH": f"{binaries}:{os.environ['PATH']}",
-            "OVLAB_DATA_ROOT": str(data),
-            "OVLAB_FAKE_DOCKER_LOG": str(log),
-            "OVLAB_REPORTING_IMAGE": "example/ovlab-reporting:test",
-        },
-    )
-
-    assert result.returncode == 0
-    assert "read-only registry" in result.stderr
-    assert not data.exists()
-    arguments = log.read_text(encoding="utf-8").splitlines()
-    assert "none" in arguments and "--read-only" in arguments
-    assert not any("/var/lib/ovlab" in value for value in arguments)
-    assert arguments[-3:] == ["report", "profiles", "--detail"]
+def test_report_profiles_uses_registered_control_without_docker_or_data(tmp_path):
+    result = _run("report", "profiles", "--json", environment={"OVLAB_DATA_ROOT": str(tmp_path / "data")})
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "data").exists()
+    profiles = json.loads(result.stdout)["result"]["profiles"]
+    assert any(item["provider"] == "module:report:reports-standard/standard" for item in profiles)
 
 
 @pytest.mark.parametrize(
@@ -444,7 +397,7 @@ def test_reporting_verification_uses_read_only_artifacts_without_chmod(
     fake_docker = binaries / "docker"
     fake_docker.write_text(
         "#!/bin/sh\n"
-        "if [ \"${1:-}\" = image ]; then exit 0; fi\n"
+        'if [ "${1:-}" = image ]; then echo \'{"Id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Config": {"Labels": {"io.github.ovlab.deployment.contract": "canonical-readonly-reporting-v2"}}}\'; exit 0; fi\n'
         "printf '%s\\n' \"$@\" > \"$OVLAB_FAKE_DOCKER_LOG\"\n",
         encoding="utf-8",
     )
@@ -466,10 +419,10 @@ def test_reporting_verification_uses_read_only_artifacts_without_chmod(
     )
 
     assert result.returncode == 0
-    assert "read-only" in result.stderr
+    assert "isolated worker" in result.stderr
     assert artifact.stat().st_mode & 0o777 == 0o555
     docker_arguments = log.read_text(encoding="utf-8").splitlines()
-    assert any(f"target={target},readonly" in value for value in docker_arguments)
+    assert any(f"target={data / 'exports'},readonly" in value for value in docker_arguments)
 
 
 @pytest.mark.parametrize("arguments", [
@@ -890,7 +843,7 @@ def test_list_table_wraps_long_values_without_truncation(monkeypatch):
 
 
 @pytest.mark.parametrize(("command", "result", "headings"), [
-    ("report profiles", {"profiles": [{"id": "default", "source": "built-in", "template": "base"}]}, ("ID", "SOURCE", "TEMPLATE")),
+    ("report profiles", {"profiles": [{"id": "default", "provider": "module:report:external/default", "description": "Report"}]}, ("ID", "PROVIDER", "DESCRIPTION")),
     ("dataset providers", {"providers": [{"id": "libero", "version": "1"}]}, ("ID", "VERSION")),
     ("dataset list", {"datasets": [{"logical_name": "data", "dataset_version": "1", "path": "/data"}]}, ("DATASET", "VERSION", "PATH")),
     ("train profiles", {"profiles": [{"id": "train", "valid": True, "path": "/train"}]}, ("PROFILE", "VALID", "PATH")),
@@ -977,22 +930,9 @@ def test_dataset_list_preserves_container_failure_status(tmp_path):
     assert result.stdout == ""
 
 
-def test_grouped_training_report_uses_reporting_container(tmp_path):
-    binaries = tmp_path / "bin"
-    binaries.mkdir()
-    docker = binaries / "docker"
-    log = tmp_path / "docker-arguments.txt"
-    docker.write_text(
-        '#!/bin/sh\nif [ "${1:-}" = image ]; then exit 0; fi\n'
-        'printf "%s\\n" "$@" > "$OVLAB_FAKE_DOCKER_LOG"\n', encoding="utf-8"
-    )
-    docker.chmod(0o755)
-    data = tmp_path / "data"
-    (data / "runs").mkdir(parents=True)
-    result = _run("train", "report", "run-1", "--json", environment={
-        "PATH": f"{binaries}:{os.environ['PATH']}", "OVLAB_DATA_ROOT": str(data),
-        "OVLAB_FAKE_DOCKER_LOG": str(log),
-    })
+def test_training_report_uses_the_same_independent_launcher(tmp_path):
+    log, environment = _report_launcher_probe(tmp_path)
+    result = _run("train", "report", "run-1", "--json", environment=environment)
     assert result.returncode == 0
     assert log.read_text().splitlines()[-4:] == ["train", "report", "run-1", "--json"]
 
@@ -1007,30 +947,13 @@ def test_unified_report_parses_single_run_and_export_subcommands():
     assert grouped.command == "export" and grouped.export_command == "grouped"
 
 
-def test_report_shortcut_uses_isolated_export_in_reporting_image(tmp_path):
-    binaries = tmp_path / "bin"
-    binaries.mkdir()
-    docker = binaries / "docker"
-    log = tmp_path / "docker-arguments.txt"
-    docker.write_text(
-        '#!/bin/sh\nif [ "${1:-}" = image ]; then exit 0; fi\n'
-        'printf "%s\\n" "$@" > "$OVLAB_FAKE_DOCKER_LOG"\n'
-        "printf '%s\\n' '{\"status\":\"success\",\"result\":{\"output\":\"/exports/run-123\",\"integrity\":\"verified\"}}'\n",
-        encoding="utf-8",
-    )
-    docker.chmod(0o755)
-    data = tmp_path / "data"
-    run = data / "runs/evaluate/run-123"
+def test_report_shortcut_requires_an_explicit_report_selection(tmp_path):
+    run = tmp_path / "data/runs/evaluate/run-123"
     run.mkdir(parents=True)
     (run / "manifest.completed.json").write_text("{}")
-    env = {"PATH": f"{binaries}:{os.environ['PATH']}", "OVLAB_DATA_ROOT": str(data),
-           "OVLAB_FAKE_DOCKER_LOG": str(log)}
-    result = _run("report", "run-123", "--json", environment=env)
-    assert result.returncode == 0, result.stderr
-    exported = json.loads(result.stdout)["result"]["exports"][0]
-    assert exported["type"] == "isolated" and exported["runs"] == ["run-123"]
-    assert exported["output"] == "/exports/run-123"
-    assert log.read_text().splitlines()[-7:] == ["export", "isolated", "--category", "evaluate", "--run", "run-123", "--json"]
+    result = _run("report", "run-123", "--json", environment={"OVLAB_DATA_ROOT": str(tmp_path / "data")})
+    assert result.returncode != 0
+    assert "config" in json.loads(result.stdout)["errors"][0]["message"]
 
 
 def test_report_shortcut_dispatches_to_automatic_export(monkeypatch):
@@ -1050,27 +973,12 @@ def test_report_help_exposes_automatic_workflow_not_legacy_export_actions():
     assert "report export" not in result.stdout
 
 
-def test_report_publish_maps_machine_output_into_reporting_container(tmp_path):
-    binaries = tmp_path / "bin"
-    binaries.mkdir()
-    log = tmp_path / "docker-arguments.txt"
-    docker = binaries / "docker"
-    docker.write_text(
-        '#!/bin/sh\nif [ "${1:-}" = image ]; then exit 0; fi\n'
-        'printf "%s\\n" "$@" > "$OVLAB_FAKE_DOCKER_LOG"\n', encoding="utf-8"
-    )
-    docker.chmod(0o755)
-    data = tmp_path / "data"
-    (data / "runs").mkdir(parents=True)
-    env = {"PATH": f"{binaries}:{os.environ['PATH']}", "OVLAB_DATA_ROOT": str(data),
-           "OVLAB_FAKE_DOCKER_LOG": str(log)}
-    output = data / "exports" / "machine-report"
-    result = _run("report", "publish", "run-1", "--output", str(output), environment=env)
-    assert result.returncode == 0, result.stderr
-    arguments = log.read_text().splitlines()
-    assert arguments[arguments.index("--output") + 1] == "/var/lib/ovlab/exports/machine-report"
-    invalid = _run("report", "publish", "run-1", "--output", str(tmp_path / "outside"), environment=env)
-    assert invalid.returncode == 3 and "must be inside" in invalid.stderr
+def test_report_publish_rejects_removed_machine_output_before_preparation(tmp_path):
+    result = _run("report", "publish", "run-1", "--output", str(tmp_path / "outside"),
+                  environment={"OVLAB_DATA_ROOT": str(tmp_path / "data")})
+    assert result.returncode == ExitCode.USAGE
+    assert "unrecognized arguments" in result.stderr
+    assert not (tmp_path / "data").exists()
 
 
 @pytest.mark.parametrize("command", ["policy", "service", "connect", "metrics"])
@@ -1176,9 +1084,9 @@ def test_report_recompute_is_read_only_in_the_reporting_image_without_exports(tm
     })
     assert result.returncode == 0, result.stderr
     arguments = log.read_text().splitlines()
-    assert arguments[-4:] == ["report", "recompute", "/var/lib/ovlab/runs/run-1", "--json"]
+    assert arguments[-4:] == ["report", "recompute", str(run), "--json"]
     mounts = [argument for argument in arguments if argument.startswith("type=bind,")]
-    assert mounts == [f"type=bind,source={runs},target=/var/lib/ovlab/runs,readonly"]
+    assert mounts == [f"type=bind,source={runs},target={runs},readonly"]
     assert arguments[arguments.index("--network") + 1] == "none"
     assert arguments[-5] == image_id
     assert not (tmp_path / "exports").exists()
@@ -1190,7 +1098,6 @@ def test_report_recompute_rejects_old_images_before_starting_a_container(tmp_pat
         "PATH": f"{binaries}:{os.environ['PATH']}", "OVLAB_RUNS_ROOT": str(runs),
         "OVLAB_REPORTING_RUNTIME": "docker", "OVLAB_PYTHON": sys.executable,
     })
-    assert result.returncode == ExitCode.RUNTIME
+    assert result.returncode == ExitCode.CONFIGURATION
     assert "needs rebuilding" in result.stderr
-    assert "bash deploy/scripts/build-images.sh reporting" in result.stderr
     assert not log.exists()

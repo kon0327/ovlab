@@ -27,6 +27,16 @@ from ovlab_runner import (
 ROOT = Path(__file__).resolve().parents[4]
 
 
+@pytest.fixture(autouse=True)
+def selected_overview_worker(monkeypatch):
+    from ovlab_benchctl import report_workflow
+    def invoke(root, environment, plan_path, result_path, output, config, *, runner=None):
+        return report_workflow.render_workflow_overview(root, environment,
+            json.loads(Path(plan_path).read_text()), json.loads(Path(result_path).read_text()),
+            output, reporting={"config": config})
+    monkeypatch.setattr(report_workflow, "_invoke_overview_worker", invoke)
+
+
 def _hash_tree(root):
     return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in root.rglob('*') if p.is_file()}
@@ -34,7 +44,7 @@ def _hash_tree(root):
 
 @pytest.mark.parametrize('phase', ['train', 'evaluate'])
 def test_standalone_sources_share_the_tree_plan_and_remain_unchanged(tmp_path, phase):
-    workflow = ExperimentWorkflow(ROOT, environment={'OVLAB_DATA_ROOT': str(tmp_path / 'data')})
+    workflow = ExperimentWorkflow(ROOT, environment={'OVLAB_DATA_ROOT': str(tmp_path / 'data'), 'OVLAB_REPORT_CONFIG': 'module://reports-standard/report/default.yaml'})
     source_path = tmp_path / (phase + '.yaml')
     source_path.write_text(dumps(training_document() if phase == 'train' else evaluation_document()))
     before = source_path.read_bytes()
@@ -59,7 +69,7 @@ def test_external_standalone_yaml_resolves_extends_before_normalizing(tmp_path, 
     (tmp_path / 'base.yaml').write_text(dumps(document))
     source = tmp_path / 'child.yaml'
     source.write_text(dumps(child))
-    plan = ExperimentWorkflow(ROOT).plan(source)
+    plan = ExperimentWorkflow(ROOT, environment={'OVLAB_REPORT_CONFIG': 'module://reports-standard/report/default.yaml'}).plan(source)
     resolved = plan['nodes'][0]['configuration'][phase]['document']
     assert 'extends' not in resolved
     if phase == 'train':
@@ -74,6 +84,7 @@ def test_bare_experiment_names_are_unique_across_all_source_types(tmp_path):
         target = root / folder / "duplicate.yaml"
         target.parent.mkdir(parents=True)
         target.write_text(dumps({'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow',
+            'reporting': {'config': 'module://reports-standard/report/workflow.yaml'},
                                  'id': 'empty', 'name': 'Empty', 'execute': []}))
     with pytest.raises(ExperimentSpecError, match='ambiguous'):
         ExperimentWorkflow(root).plan('duplicate')
@@ -85,7 +96,8 @@ def test_bare_experiment_names_are_unique_across_all_source_types(tmp_path):
 def _tree():
     train = training_config()
     train['patch']['training']['max_steps'] = 2
-    return {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow', 'id': 'study', 'name': 'Study',
+    return {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow',
+            'reporting': {'config': 'module://reports-standard/report/workflow.yaml'}, 'id': 'study', 'name': 'Study',
             'execution': {'max_workers': 1}, 'config': {'train': train},
             'children': [{'id': 'a', 'execute': ['train']},
                          {'id': 'b', 'execute': ['train'], 'config': {'train': {'patch': {'training': {'seed': 99}}}}}]}
@@ -94,7 +106,7 @@ def _tree():
 def test_execution_settings_and_configuration_inherit_from_yaml(tmp_path):
     source = tmp_path / 'tree.yaml'
     source.write_text(dumps(_tree()))
-    plan = ExperimentWorkflow(ROOT).plan(source)
+    plan = ExperimentWorkflow(ROOT, environment={'OVLAB_REPORT_CONFIG': 'module://reports-standard/report/default.yaml'}).plan(source)
     assert plan['execution'] == {'mode': 'sequential', 'max_workers': 1}
     for node in plan['nodes'][1:]:
         assert node['configuration']['train']['document']['training']['max_steps'] == 2
@@ -163,12 +175,13 @@ def stored_experiment(tmp_path):
     runner.connect()
     runner.run()
     run = store._run_path(runner.plan.run_context.run_id)
-    spec = {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow', 'id': 'study', 'name': 'Study',
+    spec = {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow',
+            'reporting': {'config': 'module://reports-standard/report/workflow.yaml'}, 'id': 'study', 'name': 'Study',
             'children': [{'id': 'model', 'children': [{'id': 'task', 'execute': ['evaluate'],
                          'config': {'evaluate': {'profile': 'examples/experiments/mock-smoke.yaml'}}}]}]}
     source = tmp_path / 'source.yaml'
     source.write_text(dumps(spec))
-    plan = ExperimentWorkflow(ROOT).plan(source)
+    plan = ExperimentWorkflow(ROOT, environment={'OVLAB_REPORT_CONFIG': 'module://reports-standard/report/default.yaml'}).plan(source)
     metadata = root / '.experiment'
     metadata.mkdir()
     documents = {'spec': spec, 'plan': {**plan, 'experiment_id': instance},
@@ -254,7 +267,8 @@ def test_migrated_instances_verify_original_inventory_and_report_by_hash(stored_
     metadata = root / '.experiment'
     migration = {'schema_version': 'ovlab.experiment-migration/v1',
                  'source_inventory': _inventory(destination)}
-    spec = {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow', 'id': root.name,
+    spec = {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow',
+            'reporting': {'config': 'module://reports-standard/report/workflow.yaml'}, 'id': root.name,
             'name': 'Migrated evaluation', 'execute': []}
     plan = {'schema_version': 'ovlab.experiment-plan/v1', 'experiment_id': root.name,
             'nodes': [{'id': root.name, 'path': ''}], 'steps': [], 'migration_only': True}
@@ -267,7 +281,8 @@ def test_migrated_instances_verify_original_inventory_and_report_by_hash(stored_
     assert workflow.verify('24265044c1')['status'] == 'verified'
     def worker(args, **kwargs):
         return SimpleNamespace(returncode=0, stdout=json.dumps({'status': 'success', 'result': {'output': '/exports/one'}}))
-    reported = generate_report('24265044c1', repository_root=ROOT, environment=workflow.environment, runner=worker)
+    reported = generate_report('24265044c1', repository_root=ROOT, environment=workflow.environment, runner=worker,
+                               config='module://reports-standard/report/workflow.yaml')
     assert reported['source_type'] == 'experiment' and len(reported['exports']) == 1
     migration['source_inventory']['sha256'] = '0' * 64
     result['migration'] = migration

@@ -177,21 +177,25 @@ interface; users normally use `deploy verify`.
 ./ovlab report profiles
 ./ovlab report verify RUN_ID
 ./ovlab report recompute RUN_ID --json
+./ovlab report publish RUN_ID --config module://reports-standard/report/default.yaml
+./ovlab train report RUN_ID --config module://reports-standard/report/training.yaml
+./ovlab export grouped comparison --runs RUN_A RUN_B --config configs/reports/custom.yaml
 ```
 
-`report recompute` verifies the saved evaluation run, recomputes episode metrics
-using its recorded metric configuration, and compares them with the original
-results. It needs neither a model nor a simulator and never modifies canonical
+`report recompute` verifies the saved evaluation run and compares both episode
+and task results using their exact recorded metric providers and configuration. It needs neither a model nor a simulator and never modifies canonical
 traces, recorded metrics or existing reports. It is an audit operation, not a
 way to apply a new metric profile to an old run. Inspect `all_results_agree`
-and per-episode `comparisons` in the output.
+and the checked scopes and comparisons in the output.
 
 The checkout launcher uses the reporting image by default. Recompute runs with
 network disabled and read-only run data; it needs no existing export directory.
 `OVLAB_REPORTING_RUNTIME=host` explicitly selects an appropriately prepared host
 Python environment for diagnostics. Rebuild images after changing packaged CLI
-code, including when migrating from the removed command names. Older reporting
-images are rejected with a rebuild command before starting a metric audit.
+code. Metric replay and repeated report publication use exact recorded images;
+missing worker bytes fail rather than selecting a newer tag. Report configuration
+is explicitly selected by experiments or `--config`; it changes derived output
+only. Report verification does not load current renderer/profile code.
 
 See [deployment](../../../DEPLOYMENT.md),
 [environment setup](../../../ENVIRONMENT.md) and

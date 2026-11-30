@@ -108,6 +108,8 @@ def external_plugin(tmp_path, monkeypatch):
     shutil.copytree(ROOT / 'examples/benchmark-plugin', root / 'examples/benchmark-plugin')
     shutil.copytree(ROOT / 'modules/metrics-standard', root / 'modules/metrics-standard',
                     ignore=shutil.ignore_patterns('__pycache__', '*.egg-info', 'build', 'dist'))
+    shutil.copytree(ROOT / 'modules/reports-standard', root / 'modules/reports-standard',
+                    ignore=shutil.ignore_patterns('__pycache__', '*.egg-info', 'build', 'dist'))
     registry = json.loads((ROOT / 'examples/benchmark-plugin/registry.json').read_text())
     shutil.copyfile(ROOT / 'examples/policy-plugin/configs/resources.yaml', root / 'configs/resources/registry.yaml')
     write_registry(root, registry)

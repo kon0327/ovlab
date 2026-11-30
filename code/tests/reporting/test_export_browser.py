@@ -6,8 +6,8 @@ import pytest
 
 playwright = pytest.importorskip('playwright.sync_api')
 
-from ovlab_runner.comparison_index import COMPARISON_CSS, COMPARISON_SCRIPT, render_quick_comparison
-from ovlab_runner.isolated_index import render_isolated_index
+from ovlab_reports_standard.comparison_index import COMPARISON_CSS, COMPARISON_SCRIPT, render_quick_comparison
+from ovlab_reports_standard.isolated_index import render_isolated_index
 
 
 @pytest.fixture(scope='module')

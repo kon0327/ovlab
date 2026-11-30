@@ -5,8 +5,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from ovlab_runner.comparison_index import build_evaluation_comparison, render_quick_comparison
-from ovlab_runner.report_views import publish_report_view, report_page
+from ovlab_reports_standard.comparison_index import build_evaluation_comparison, render_quick_comparison
+from ovlab_reports_standard.report_views import add_navigation, safe_href
+import pytest
+from ovlab_report_sdk.plugin import ReportModuleValidationError
 
 
 def _csv(path, rows):
@@ -98,54 +100,6 @@ class _Links(HTMLParser):
         self.urls.extend(value for key, value in attrs if key in ('href', 'src') and value)
 
 
-def test_short_static_view_rewrites_long_assets_and_preserves_source(tmp_path):
-    root = tmp_path / 'experiment'
-    original = root / 'evaluate/model/isolated' / ('run-' + 'x' * 90)
-    asset = original / 'episodes/figures' / ('episode-' + 'a' * 100 + '.png')
-    asset.parent.mkdir(parents=True)
-    asset.write_bytes(b'png')
-    metadata = original / 'metadata.json'
-    metadata.write_text('{}')
-    page = original / 'index.html'
-    page.write_text(f'<a href="metadata.json">Metadata</a><img src="{asset.relative_to(original)}">')
-    before = {path: path.read_bytes() for path in original.rglob('*') if path.is_file()}
-    view = publish_report_view(root, original)
-    assert view == report_page(root, original)
-    assert view.is_relative_to(root / 'v')
-    parser = _Links()
-    parser.feed(view.read_text())
-    for url in parser.urls:
-        path = view.parent / unquote(urlsplit(url).path)
-        assert path.is_file()
-        assert len(path.relative_to(root).as_posix()) < 60
-    assert all(path.read_bytes() == contents for path, contents in before.items())
-    stamp = view.stat().st_mtime_ns
-    assert publish_report_view(root, original).stat().st_mtime_ns == stamp
-    page.write_text('<h1>Updated</h1>')
-    assert report_page(root, original) == page
-    publish_report_view(root, original)
-    assert '<h1>Updated</h1>' == view.read_text()
-
-
-def test_interactive_view_retains_relative_scripts_and_task_navigation(tmp_path):
-    root = tmp_path / 'experiment'
-    source = root / 'evaluate/branch/interactive/run/profile/build'
-    (source / 'assets').mkdir(parents=True)
-    (source / 'assets/dashboard.js').write_text('window.ready=true')
-    (source / 'tasks/task').mkdir(parents=True)
-    (source / 'tasks/task/index.html').write_text('<a href="../../index.html">Run</a>')
-    (source / 'index.html').write_text('<script src="assets/dashboard.js"></script><a href="tasks/task/index.html">Task</a>')
-    (source / 'manifest.json').write_text('{}')
-    target = publish_report_view(root, source)
-    assert (target.parent / 'assets/dashboard.js').read_bytes() == (source / 'assets/dashboard.js').read_bytes()
-    assert (target.parent / 'tasks/task/index.html').is_file()
-    (target.parent / 'assets/dashboard.js').unlink()
-    assert report_page(root, source) == source / 'index.html'
-    publish_report_view(root, source)
-    assert (target.parent / 'assets/dashboard.js').is_file()
-    assert publish_report_view(root, tmp_path / 'outside') is None
-
-
 def test_comparison_accessibility_reference_and_small_values():
     summary = {'status': 'comparable', 'task_ids': ['task'], 'metrics': [
         {'key': 'inference_ms_per_action', 'label': 'Inference', 'unit': 'ms', 'delta': 'percent', 'comparable': True}],
@@ -170,20 +124,20 @@ def test_empty_numeric_summary_explains_missing_data_without_claiming_incompatib
 
 
 def test_phase_progress_counts_and_reporting_failures_remain_distinct(tmp_path):
-    from ovlab_benchctl.experiment_overview import build_experiment_index
+    from ovlab_reports_standard.workflow_overview import build_experiment_index
     plan = {'id': 'study', 'name': 'Study', 'selected_nodes': ['', 'a', 'b'], 'nodes': [
         {'path': '', 'id': 'study', 'children': ['a', 'b'], 'execute': []},
         {'path': 'a', 'id': 'a', 'children': [], 'execute': ['evaluate']},
         {'path': 'b', 'id': 'b', 'children': [], 'execute': ['evaluate']}]}
     result = {'experiment_id': 'study', 'status': 'running', 'nodes': {}, 'grouped': {}}
-    markup = build_experiment_index(plan, result, tmp_path)
+    markup = build_experiment_index(plan, result, {})
     assert '0 of 2 child runs completed' in markup
     assert 'Waiting to run' in markup
     assert '0 child nodes' not in markup and 'Not scheduled' not in markup
     result['nodes'] = {'a': {'evaluate': {'run_id': 'run-a', 'result': {'status': 'completed'}}},
                        'b': {'evaluate': {'run_id': 'run-b', 'result': {'status': 'failed'}}}}
     result['failures'] = [{'node': 'a', 'phase': 'evaluate', 'message': 'Report publication failed'}]
-    markup = build_experiment_index(plan, result, tmp_path)
+    markup = build_experiment_index(plan, result, {})
     assert '1 of 2 child runs completed' in markup
     assert 'Run completed · reporting issue' in markup
     assert 'Report publication failed' in markup
@@ -191,32 +145,15 @@ def test_phase_progress_counts_and_reporting_failures_remain_distinct(tmp_path):
     assert 'Skip to experiment results' in markup
 
 
-def test_short_views_offer_experiment_return_from_run_and_task_and_rebase_video(tmp_path):
-    import os
-    root = tmp_path / 'data/exports/study'
-    root.mkdir(parents=True)
-    (root / 'index.html').write_text('<h1>Study</h1>')
-    source = root / 'evaluate/model/interactive/run/profile/build'
-    (source / 'assets').mkdir(parents=True)
-    (source / 'assets/dashboard.js').write_text('window.ready=true')
-    (source / 'tasks/task').mkdir(parents=True)
-    document = '<html><body><aside><div class="related"><p>Navigation</p></div></aside><main><header>Report</header></main></body></html>'
-    (source / 'index.html').write_text(document)
-    (source / 'tasks/task/index.html').write_text(document)
-    canonical = tmp_path / 'data/runs/study/evaluate/model/run/video.mp4'
-    canonical.parent.mkdir(parents=True)
-    canonical.write_bytes(b'canonical-video')
-    (source / 'data').mkdir()
-    payload = 'window.receive(' + json.dumps({'video_href': os.path.relpath(canonical, source)}) + ');'
-    (source / 'data/episode.js').write_text(payload)
-    (source / 'manifest.json').write_text('{}')
-    target = publish_report_view(root, source)
-    for page in (target, target.parent / 'tasks/task/index.html'):
-        parser = _Links()
-        parser.feed(page.read_text())
-        assert '← Experiment overview' in page.read_text()
-        assert any((page.parent / unquote(urlsplit(url).path)).resolve() == root / 'index.html' for url in parser.urls)
-    rewritten = (target.parent / 'data/episode.js').read_text()
-    assert 'a/video-' in rewritten
-    assert next((target.parent / 'a').glob('*.mp4')).read_bytes() == b'canonical-video'
-    assert (source / 'data/episode.js').read_text() == payload
+@pytest.mark.parametrize("href", ["javascript:alert(1)", "https://example.com", "//example.com", "/absolute", "bad\\link", "line\nfeed"])
+def test_report_navigation_rejects_nonlocal_links(href):
+    with pytest.raises(ReportModuleValidationError):
+        safe_href(href)
+
+
+def test_report_navigation_preserves_task_and_run_links_and_escapes_html():
+    source = '<html><body><header>Report</header><a href="tasks/task/index.html">Task</a></body></html>'
+    linked = add_navigation(source, '../../../overview/index.html?x=1&y=2')
+    assert 'href="tasks/task/index.html"' in linked
+    assert 'href="../../../overview/index.html?x=1&amp;y=2"' in linked
+    assert '← Experiment overview' in linked

@@ -23,7 +23,8 @@ def test_user_launcher_runs_from_other_directory_and_preserves_local_specs(tmp_p
     assert Path(result["spec"]) == ROOT / reference
 
     local_spec = tmp_path / "local.json"
-    local_spec.write_text(json.dumps({"schema_version": "ovlab.experiment/v1", "kind": "workflow", "id": "local", "name": "Local"}))
+    local_spec.write_text(json.dumps({"schema_version": "ovlab.experiment/v1", "kind": "workflow", "id": "local", "name": "Local",
+        "reporting": {"config": "module://reports-standard/report/workflow.yaml"}}))
     completed = subprocess.run(["ovlab", "experiment", "plan", "--spec", "local.json", "--json"],
                                cwd=tmp_path, env=env, check=True, capture_output=True, text=True)
     assert json.loads(completed.stdout)["result"]["spec"] == str(local_spec)

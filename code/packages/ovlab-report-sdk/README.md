@@ -28,3 +28,21 @@ never recompute scientific results. Declare accepted method versions and units
 explicitly; absent optional results must retain their recorded reasons. Support
 training/evaluation categories and export-only output explicitly when provided.
 Core owns compatibility checks, execution identity, locking and publication.
+
+
+`ReportRequest.context` is an immutable finite JSON snapshot, separate from
+provider-owned configuration. A context-only request is permitted for workflow
+overviews before the first canonical run exists. Empty runs and empty context
+are rejected. The core records context in publication identity.
+
+Production CLI jobs use `html`, `isolated`, `grouped`, `overview` and require an
+`index.html` entrypoint. Declare supported jobs explicitly; other jobs (for
+example `json`) are valid SDK outputs but do not satisfy a browser pipeline's
+capability requirements. All returned files must be declared; symbolic/hard links, extra files,
+publication-owned manifests/pointers and outputs outside staging are rejected.
+
+Core request context uses `selection.task_id`/`episode_id` for optional canonical
+scope selection, and `comparison.name`/`scope` for grouped jobs. A module can
+support these selectors or reject them explicitly. Its owned configuration does
+not need standard-provider-specific keys. The standard provider accepts both
+categories; their statistics and compatibility rules remain project-owned.

@@ -92,6 +92,7 @@ def test_bundle_contains_project_code_configs_and_resolves_without_original_proj
     (root / "examples/eval.yaml").write_text(dumps({
         "schema_version": "0.1.0", "kind": "experiment",
         "extends": "plugin://openvla/evaluate/default.yaml",
+        "reporting": {"config": "module://reports-standard/report/default.yaml"},
         "experiment": {"id": "plugin-eval", "name": "Plugin evaluation", "tags": ["test"]},
         "components": {"benchmark": "plugin://libero/benchmark/default.yaml", "metrics": "module://metrics-standard/metric-set/default.yaml",
                        "protocol": "ovlab://protocols/smoke.yaml", "artifacts": "ovlab://artifacts/default.yaml"},

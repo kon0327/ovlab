@@ -90,7 +90,7 @@ def _inspect_image(reference, runner, *, required=False):
                     text=True, capture_output=True, check=False)
     if result.returncode:
         if required:
-            raise ConfigReferenceError(f"required metric execution image is unavailable locally: {reference}; rebuild/acquire it explicitly")
+            raise ConfigReferenceError(f"required module execution image is unavailable locally: {reference}; rebuild/acquire it explicitly")
         return None
     try:
         row = json.loads(result.stdout)
@@ -101,24 +101,24 @@ def _inspect_image(reference, runner, *, required=False):
         if not isinstance(image_id, str) or not _IMAGE.fullmatch(image_id) or not isinstance(labels, dict):
             raise ValueError("invalid image identity")
     except (ValueError, TypeError, KeyError) as exc:
-        raise ConfigCompatibilityError(f"cannot inspect immutable metric execution image: {reference}") from exc
+        raise ConfigCompatibilityError(f"cannot inspect immutable module execution image: {reference}") from exc
     return {"id": image_id, "labels": labels}
 
 
-def _ensure_image(artifact, base_image, runner, *, offline):
+def _ensure_image(artifact, base_image, runner, *, offline, image_namespace="ovlab-metric-execution"):
     from .module_build import build_module_image
     base = _inspect_image(base_image, runner, required=True)
     original = base["labels"].get("io.github.ovlab.module-base.image")
     if original is not None:
         if not isinstance(original, str) or not _IMAGE.fullmatch(original):
-            raise ConfigCompatibilityError("selected metric image has an invalid original base identity")
+            raise ConfigCompatibilityError("selected module image has an invalid original base identity")
         # A prebuilt metric image is not a new base onto which the same module
         # should be installed twice. Its immutable original base remains local.
         base_image = original
         _inspect_image(base_image, runner, required=True)
-    preview = build_module_image(artifact.path, base_image=base_image, image="ovlab-metric-execution:plan",
+    preview = build_module_image(artifact.path, base_image=base_image, image=f"{image_namespace}:plan",
                                  offline=offline, dry_run=True, runner=runner)
-    tag = f"ovlab-metric-execution:{artifact.purpose}-{preview['build_sha256']}"
+    tag = f"{image_namespace}:{artifact.purpose}-{preview['build_sha256']}"
     expected = {"io.github.ovlab.module-artifact.sha256": artifact.sha256,
                 "io.github.ovlab.module-build.sha256": preview["build_sha256"],
                 "io.github.ovlab.module-purpose": artifact.purpose,
@@ -128,7 +128,7 @@ def _ensure_image(artifact, base_image, runner, *, offline):
         build_module_image(artifact.path, base_image=base_image, image=tag, offline=offline, runner=runner)
         selected = _inspect_image(tag, runner, required=True)
     if any(selected["labels"].get(key) != value for key, value in expected.items()):
-        raise ConfigCompatibilityError(f"metric execution image {tag} differs from its selected artifact/build; remove the conflicting tag and rebuild")
+        raise ConfigCompatibilityError(f"module execution image {tag} differs from its selected artifact/build; remove the conflicting tag and rebuild")
     return {"artifact_id": artifact.artifact_id, "artifact_sha256": artifact.sha256,
             "image_id": selected["id"], "image": tag, "base_image_id": preview["base_image_id"],
             "build_sha256": preview["build_sha256"]}
@@ -226,6 +226,8 @@ def recorded_recompute_image(runs_root, reference, *, runner=subprocess.run):
         raise ConfigCompatibilityError("recorded metric execution differs from its scientific module selection")
     row = execution["recompute"]
     image = _inspect_image(row["image_id"], runner, required=True)
+    if image["labels"].get("io.github.ovlab.deployment.contract") != "canonical-readonly-reporting-v2":
+        raise ConfigCompatibilityError("recorded recompute image needs rebuilding with the supported canonical-readonly reporting contract")
     expected = {"io.github.ovlab.module-artifact.sha256": row["artifact_sha256"],
                 "io.github.ovlab.module-build.sha256": row["build_sha256"],
                 "io.github.ovlab.module-purpose": "recompute",

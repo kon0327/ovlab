@@ -1,0 +1,30 @@
+{
+  "schema_version": "ovlab.extension/v1",
+  "id": "reports-standard",
+  "category": "module",
+  "version": "0.2.0",
+  "description": "Independent standard presentation for immutable OVLAB evaluation and training evidence.",
+  "sources": {},
+  "providers": {
+    "standard": {
+      "kind": "report",
+      "api_version": "1",
+      "entrypoint": "ovlab_reports_standard.plugin:plugin",
+      "runtime_status": "implemented",
+      "sources": [],
+      "execution": {"requirements": "locks/runtime.requirements.txt"}
+    }
+  },
+  "configs": {
+    "root": "configs",
+    "templates": {
+      "report": [
+        "report/default.yaml",
+        "report/evaluation.yaml",
+        "report/training.yaml",
+        "report/workflow.yaml",
+        "examples/report.yaml"
+      ]
+    }
+  }
+}

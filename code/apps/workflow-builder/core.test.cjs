@@ -121,7 +121,7 @@ test('scalar syntax preserves quotes, comments, booleans and small numbers', () 
 
 test('real evaluation catalog includes working native mock configurations', () => {
   for (const source of catalog.evaluation.filter(item => item.document.components.benchmark)) {
-    const document = {schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'catalog-check', name: 'Catalog', execute: ['evaluate'], config: {evaluate: {profile: source.ref}}};
+    const document = {schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'catalog-check', name: 'Catalog', reporting: {config: catalog.reports[0].ref}, execute: ['evaluate'], config: {evaluate: {profile: source.ref}}};
     assert.deepEqual(errors(document), [], source.ref);
   }
 });
@@ -201,7 +201,7 @@ test('new plugin methods, policy types and quantization come from descriptors', 
 });
 
 test('partial plugin defaults require explicit scenario composition', () => {
-  const document = {schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'partial', name: 'Partial',
+  const document = {schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'partial', name: 'Partial', reporting: {config: catalog.reports[0].ref},
     execute: ['evaluate'], config: {evaluate: {profile: 'plugin://openvla/evaluate/default.yaml'}}};
   assert.ok(errors(document).some(issue => issue.message.includes('experiment details')));
 });

@@ -30,6 +30,14 @@ def test_training_image_accepts_custom_role_with_training_contract(tmp_path):
         deployment._docker_image("OVLAB_TRAINING_IMAGE", "unused", "incompatible-v2")
 
 
+def test_training_requires_report_selection_before_creating_canonical_storage(tmp_path):
+    from ovlab_benchctl.training_errors import TrainingRuntimeError
+    deployment = TrainingDeployment(tmp_path, environment={"OVLAB_DATA_ROOT": str(tmp_path / "data")})
+    with pytest.raises(TrainingRuntimeError, match="--report-config"):
+        deployment.run("unused-profile.yaml")
+    assert not (tmp_path / "data").exists()
+
+
 def test_training_image_rejects_wrong_registered_project_sources():
     from ovlab_benchctl.image_metadata import IMAGE_CONTRACT_LABEL
     from ovlab_benchctl.training_errors import TrainingRuntimeError
@@ -125,7 +133,11 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
             return SimpleNamespace(returncode=trainer_status)
         return SimpleNamespace(returncode=0, stdout='{"result": {}}')
 
-    deployment = TrainingDeployment(tmp_path, runner=runner, environment={"OVLAB_MODEL_DATA_ROOT": str(tmp_path / "data")})
+    deployment = TrainingDeployment(tmp_path, runner=runner, environment={"OVLAB_MODEL_DATA_ROOT": str(tmp_path / "data"),
+        "OVLAB_REPORT_CONFIG": "module://fixture/report.yaml"})
+    monkeypatch.setattr(deployment, "_prepare_report_execution", lambda *args: (
+        SimpleNamespace(document=lambda: {"provider": "module:report:fixture/report"}),
+        {"report": {"image_id": "sha256:report-fixture"}}))
     from ovlab_benchctl import training_plugins
     monkeypatch.setattr(training_plugins, "training_image", lambda *args: {
         "role": "fixture-trainer", "image": "fixture-trainer:local", "image_env": "FIXTURE_TRAINER_IMAGE"})

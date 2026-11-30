@@ -130,7 +130,7 @@
       if (!object(node)) { issue('error', path, 'Every node must be an object.'); return; }
       if (typeof node.id !== 'string' || !SAFE.test(node.id) || RESERVED.has(node.id)) issue('error', path, 'Use a portable node ID (letters, digits, dots, _ and -), excluding reserved phase/directory names.');
       if (node.name !== undefined && (typeof node.name !== 'string' || !node.name.trim())) issue('error', path, 'Node name must be a nonempty string.');
-      for (const key of Object.keys(node)) if (!(depth ? allowedNode : [...allowedNode, 'schema_version', 'kind', 'execution']).includes(key)) issue('error', path, `Unknown node field: ${key}`);
+      for (const key of Object.keys(node)) if (!(depth ? allowedNode : [...allowedNode, 'schema_version', 'kind', 'execution', 'reporting']).includes(key)) issue('error', path, `Unknown node field: ${key}`);
       if (depth > 12) { issue('error', path, 'Workflows support at most 12 levels.'); return; }
       if (node.execute !== undefined && (!Array.isArray(node.execute) || node.execute.some(p => !PHASES.includes(p)) || new Set(node.execute).size !== node.execute.length)) issue('error', path, 'Execute must contain unique train/evaluate phases.');
       if (node.config !== undefined) {
@@ -155,6 +155,7 @@
     }
     if (root.schema_version !== 'ovlab.experiment/v1' || root.kind !== 'workflow') issue('error', '', 'Use an ovlab.experiment/v1 workflow document.');
     if (typeof root.name !== 'string' || !root.name.trim()) issue('error', '', 'Set a workflow name.');
+    if (!object(root.reporting) || typeof root.reporting.config !== 'string' || !root.reporting.config.trim()) issue('error', '', 'Select an explicit report module configuration.');
     if (root.execution !== undefined && (!object(root.execution) || Object.keys(root.execution).some(k => k !== 'max_workers') || (root.execution.max_workers !== undefined && (!Number.isInteger(root.execution.max_workers) || root.execution.max_workers < 1 || root.execution.max_workers > 32)))) issue('error', '', 'Worker count must be an integer between 1 and 32.');
     inspect(root, '', 0);
     if (issues.some(item => item.severity === 'error')) return {issues, entries, rows};

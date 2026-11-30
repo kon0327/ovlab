@@ -146,7 +146,7 @@ def _single(runs: Path, model_data: Path, reference: str):
     return candidates[0]
 
 
-def generate_report(reference: str, *, repository_root: Path, environment=None, runner=None):
+def generate_report(reference: str, *, repository_root: Path, environment=None, runner=None, config=None):
     env = dict(os.environ if environment is None else environment)
     data = Path(env.get("OVLAB_DATA_ROOT", repository_root.parent / "ovlab-data")).expanduser().resolve()
     model_data = Path(env.get("OVLAB_MODEL_DATA_ROOT", data)).expanduser().resolve()
@@ -155,6 +155,8 @@ def generate_report(reference: str, *, repository_root: Path, environment=None, 
     if experiment:
         experiment_id, jobs = experiment
         source_type, source = "experiment", experiment_id
+        plan = json.loads((runs / experiment_id / ".experiment/plan.json").read_text(encoding="utf-8"))
+        report_config = config or env.get("OVLAB_REPORT_CONFIG") or plan.get("reporting", {}).get("config")
     else:
         category, run = _single(runs, model_data, reference)
         if not run.path.is_relative_to(runs):
@@ -162,6 +164,11 @@ def generate_report(reference: str, *, repository_root: Path, environment=None, 
         jobs = [{"category": category, "type": "isolated", "runs": [run.run_id], "node": None}]
         source_type, source = "run", run.run_id
         experiment_id = None
+        # The isolated worker launcher first reuses a recorded execution and
+        # only then reads the run's explicit config for first publication.
+        report_config = config or env.get("OVLAB_REPORT_CONFIG")
+    if (not isinstance(report_config, str) or not report_config) and source_type == "experiment":
+        raise ReportSelectionError("select an explicit report module with --config or a recorded reporting.config")
     invoke = runner or subprocess.run
     exports = []
     for job in jobs:
@@ -171,6 +178,8 @@ def generate_report(reference: str, *, repository_root: Path, environment=None, 
             args += ["--name", job["name"], "--runs", *ids]
         else:
             args += ["--run", ids[0]]
+        if report_config:
+            args += ["--config", report_config]
         args.append("--json")
         child_env = dict(env)
         if experiment_id is not None:
@@ -206,6 +215,8 @@ def generate_report(reference: str, *, repository_root: Path, environment=None, 
                 groups[item["node"]] = {**previous, "status": "completed", "run_ids": item["runs"],
                     "result": {**previous.get("result", {}), "output": item["output"],
                                "integrity": item["integrity"], "reused": item["reused"]}}
-        _publish_experiment_index(plan, overview, export_root)
+        plan = {**plan, "reporting": {**plan.get("reporting", {}), "config": report_config}}
+        _publish_experiment_index(plan, overview, export_root, repository_root=repository_root,
+                                  environment=env, runner=invoke)
     return {"schema_version": "ovlab.report-export/v1", "status": "completed", "source_type": source_type,
             "source": source, "exports": exports}

@@ -92,6 +92,24 @@ class TrainingDeployment:
         groups = {os.getgid(), *(path.stat().st_gid for path in directories)}
         return [argument for group in sorted(groups) for argument in ("--group-add", str(group))]
 
+    def _prepare_report_execution(self, reference, reporting_image):
+        from .extensions import ExtensionCatalog
+        from .module_execution import module_store_root
+        from .report_execution import prepare_report_execution, validate_report_capabilities
+        from .report_selection import resolve_report_selection
+        offline = self.environment.get("OVLAB_OFFLINE", "false").lower() in {"1", "true", "yes"}
+        catalog = ExtensionCatalog(self.repository_root, environment=self.environment, offline=offline)
+        selected = resolve_report_selection(reference, self.repository_root, catalog=catalog)
+        validate_report_capabilities(selected, run_categories=("train",),
+            output_kinds=("html", "isolated") if ExperimentScope.from_environment(self.environment) is not None else ("html",))
+        def runner(command, **kwargs):
+            return self.runner(command, env=dict(self.environment), **kwargs)
+        execution = prepare_report_execution(self.repository_root, selected,
+            reporting_image=reporting_image,
+            store_root=module_store_root(self.repository_root, environment=self.environment, runs_root=self.runs_root),
+            offline=offline, runner=runner, catalog=catalog)
+        return selected, execution
+
     @staticmethod
     def _prepare_scoped_hierarchy(base: Path, scope: ExperimentScope, category: str) -> Path:
         """Create each scoped parent with worker group access when host-owned."""
@@ -165,7 +183,11 @@ class TrainingDeployment:
 
     @with_registry
     def run(self, profile_reference: str | Path, *, allow_dataset_download: bool = False,
-            fit_action_normalization: bool = False, interactive_progress: bool = False) -> dict[str, object]:
+            fit_action_normalization: bool = False, interactive_progress: bool = False,
+            report_config: str | None = None) -> dict[str, object]:
+        report_reference = report_config or self.environment.get("OVLAB_REPORT_CONFIG")
+        if not report_reference:
+            raise TrainingRuntimeError("training requires --report-config or OVLAB_REPORT_CONFIG for its separate report module")
         scope = ExperimentScope.from_environment(self.environment)
         training_root = scope.runs_root(self.runs_root, "train") if scope is not None else self.runs_root / "train"
         for directory in (
@@ -204,6 +226,7 @@ class TrainingDeployment:
         reporting_image, reporting_digest = self._docker_image(
             "OVLAB_REPORTING_IMAGE", "ovlab-reporting:local", "canonical-readonly-reporting-v2"
         )
+        selected_report, report_execution = self._prepare_report_execution(report_reference, reporting_digest)
         datasets = DatasetStore(self.model_data_root)
         dataset_profile = profile.document["dataset"]
         assert isinstance(dataset_profile, dict)
@@ -240,7 +263,6 @@ class TrainingDeployment:
                 "source_dirty": bool(subprocess.run(["git", "status", "--porcelain"], cwd=self.repository_root, capture_output=True, text=True).stdout),
                 "training_image": {"reference": training_image, "digest": training_digest},
                 "finalizer_image": {"reference": finalizer_image_reference, "digest": finalizer_digest},
-                "reporting_image": {"reference": reporting_image, "digest": reporting_digest},
                 "gpu_count": gpu_count,
                 "detected_vram_gib": vram_gib,
                 "network": "disabled",
@@ -343,21 +365,25 @@ class TrainingDeployment:
             "--user", "10001:10001", *self._container_groups(self.runs_root, context.root, exports_root, interactive_root),
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
             "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700",
-            "--env", "OVLAB_MODEL_DATA_ROOT=/var/lib/ovlab/model-data",
-            "--env", "OVLAB_RUNS_ROOT=/var/lib/ovlab/runs",
-            "--env", "OVLAB_EXPORTS_ROOT=/var/lib/ovlab/exports",
+            "--env", f"OVLAB_MODEL_DATA_ROOT={self.model_data_root}",
+            "--env", f"OVLAB_RUNS_ROOT={self.runs_root}",
+            "--env", f"OVLAB_EXPORTS_ROOT={exports_root}",
             "--env", f"OVLAB_EXPORTS_DISPLAY_ROOT={exports_root}",
+            "--env", "OVLAB_ARTIFACT_UMASK=0007",
+            "--env", "OVLAB_MODULE_ARTIFACT_ROOT=/opt/ovlab/module-artifact",
+            "--env", "OVLAB_REPORT_SELECTION=" + json.dumps(selected_report.document(), sort_keys=True, separators=(",", ":")),
+            "--env", "OVLAB_REPORT_EXECUTION=" + json.dumps(report_execution, sort_keys=True, separators=(",", ":")),
             *scope_environment,
-            "--mount", f"type=bind,source={self.runs_root},target=/var/lib/ovlab/runs,readonly",
-            "--mount", f"type=bind,source={exports_root},target=/var/lib/ovlab/exports",
-            reporting_image, "train", "report", "--run", context.run_id, "--json",
+            "--mount", f"type=bind,source={self.runs_root},target={self.runs_root},readonly",
+            "--mount", f"type=bind,source={exports_root},target={exports_root}",
+            report_execution["report"]["image_id"], "train", "report", "--run", context.run_id, "--json",
         ]
         legacy_training_runs = self.model_data_root / "training-runs"
         if legacy_training_runs.is_dir():
-            image_position = reporting.index(reporting_image)
+            image_position = reporting.index(report_execution["report"]["image_id"])
             reporting[image_position:image_position] = [
                 "--mount",
-                f"type=bind,source={legacy_training_runs},target=/var/lib/ovlab/model-data/training-runs,readonly",
+                f"type=bind,source={legacy_training_runs},target={legacy_training_runs},readonly",
             ]
         published = self.runner(reporting, capture_output=True, text=True, check=False)
         if published.returncode != 0:

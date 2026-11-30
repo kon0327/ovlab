@@ -65,8 +65,8 @@ def validate_experiment(doc, path, *, partial=False):
     header(doc, path, "experiment")
     sections = ("experiment", "components", "resources", "deployment", "reporting")
     mapping(doc, path,
-            required=("schema_version", "kind") if partial else ("schema_version", "kind", "experiment", "components", "resources"),
-            optional=sections if partial else ("deployment", "reporting"))
+            required=("schema_version", "kind") if partial else ("schema_version", "kind", "experiment", "components", "resources", "reporting"),
+            optional=sections if partial else ("deployment",))
     if "experiment" in doc:
         keys = ("id", "name", "tags")
         experiment = mapping(doc["experiment"], f"{path}.experiment",
@@ -94,12 +94,12 @@ def validate_experiment(doc, path, *, partial=False):
             if key in deployment: non_empty_string(deployment[key], f"{path}.deployment.{key}")
         if "offline" in deployment: exact_type(deployment["offline"], bool, f"{path}.deployment.offline")
     if "reporting" in doc:
-        keys = ("enabled", "profile", "on_task_finalize", "on_run_finalize", "failure_policy")
+        keys = ("config", "enabled", "on_task_finalize", "on_run_finalize", "failure_policy")
         reporting = mapping(doc["reporting"], f"{path}.reporting",
-                            required=() if partial else keys, optional=keys if partial else ())
+                            required=() if partial else ("config",), optional=keys if partial else keys[1:])
         for key in ("enabled", "on_task_finalize", "on_run_finalize"):
             if key in reporting: exact_type(reporting[key], bool, f"{path}.reporting.{key}")
-        if "profile" in reporting: non_empty_string(reporting["profile"], f"{path}.reporting.profile")
+        if "config" in reporting: non_empty_string(reporting["config"], f"{path}.reporting.config")
         if "failure_policy" in reporting: enum(reporting["failure_policy"], ("warn",), f"{path}.reporting.failure_policy")
 
 

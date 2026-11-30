@@ -180,12 +180,11 @@ def test_host_artifact_mounts_separate_canonical_runs_from_unified_exports(deplo
         assert benchmark["stop_grace_period"] == "5m"
         assert benchmark["environment"]["OVLAB_POSTPROCESSING_MODE"] == "external"
         assert "${OVLAB_HOST_ARTIFACT_GID:-1000}" in benchmark["group_add"]
-    for name, successor in (("reporting", "export"), ("export", "dataset-acquire")):
-        block = _service(name, successor)
-        assert "target: /var/lib/ovlab/runs\n        read_only: true" in block
-        assert "target: /var/lib/ovlab/exports" in block
-        assert "gpus:" not in block
-    assert "target: /etc/ovlab/export.yaml\n        read_only: true" in _service("export", "dataset-acquire")
+    block = _service("reporting", "dataset-acquire")
+    assert "target: ${OVLAB_REPORT_RUNS_CONTAINER_ROOT:-/var/lib/ovlab/runs}\n        read_only: true" in block
+    assert "target: ${OVLAB_REPORT_EXPORTS_CONTAINER_ROOT:-/var/lib/ovlab/exports}" in block
+    assert "gpus:" not in block
+    assert "  export:" not in COMPOSE
 
 
 def test_gate_i_compose_services_preserve_dataset_training_and_finalization_boundaries():

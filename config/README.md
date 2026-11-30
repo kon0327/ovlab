@@ -4,13 +4,14 @@ This directory contains versioned generic defaults owned by OVLAB. Use an
 explicit `ovlab://` reference, for example `ovlab://protocols/default.yaml`.
 Model and benchmark defaults belong to registered plugin projects and use
 `plugin://` references. Metric defaults belong to metric modules; select the
-standard set with `module://metrics-standard/metric-set/default.yaml`.
+standard set with `module://metrics-standard/metric-set/default.yaml`. Report
+profiles and export presentation belong to report modules, selected separately
+with `reporting.config`.
 
 | Directory | Owner and purpose |
 | --- | --- |
 | `artifacts/` | Artifact storage settings. |
 | `benchmarks/` | Model-free mock benchmark for the CPU test scaffold. LIBERO defaults belong to its plugin. |
-| `exports/` | Report export selection and formats. |
 | `interfaces/` | Shared observation/action contracts. |
 | `local/` | A machine-profile example to copy into the local workspace. |
 | `policies/` | A model-free mock policy for descriptor validation and the CPU test scaffold. |
