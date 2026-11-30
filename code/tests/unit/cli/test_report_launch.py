@@ -116,7 +116,15 @@ def test_launch_selection_precedence_and_recorded_evaluation_reference(tmp_path,
     assert references[-1] == "module://explicit/report.yaml"
 
 
-def test_recorded_launch_never_resolves_current_authoring_sources(tmp_path, monkeypatch):
+@pytest.mark.parametrize("arguments, available_kind, expected_order, historical_html", (
+    (["report", "publish", "fixture"], "html", ["html"], False),
+    (["report", "publish", "fixture", "--report-enabled", "false"], "isolated", ["isolated"], False),
+    (["report", "publish", "fixture"], "isolated", ["html", "isolated"], False),
+    (["export", "isolated", "fixture"], "html", ["isolated", "html"], False),
+    (["report", "publish", "fixture"], "isolated", ["html", "isolated"], True),
+))
+def test_recorded_launch_never_resolves_current_authoring_sources(
+        tmp_path, monkeypatch, arguments, available_kind, expected_order, historical_html):
     from helpers.report_modules import standard_selection
     from ovlab_benchctl import extensions, report_execution, report_services
     selection = standard_selection()
@@ -134,8 +142,15 @@ def test_recorded_launch_never_resolves_current_authoring_sources(tmp_path, monk
     target.mkdir()
     (target / "manifest.json").write_text(json.dumps({"identity_inputs": {
         "selection": {**selection.document(), "execution": execution}}}))
-    monkeypatch.setattr(report_services.ReportService, "verify", lambda *a, **k:
-        {"schema_version": "ovlab.report-bundle/v1", "output": str(target)})
+    lookups = []
+    def verify(*args, **kwargs):
+        lookups.append(kwargs["kind"])
+        if historical_html and kwargs["kind"] == "html":
+            return {"schema_version": "ovlab.interactive-report/v1", "output": str(tmp_path / "legacy")}
+        if kwargs["kind"] != available_kind:
+            raise report_services.ConfigReportUnavailableError("no recorded report")
+        return {"schema_version": "ovlab.report-bundle/v1", "output": str(target)}
+    monkeypatch.setattr(report_services.ReportService, "verify", verify)
     def forbidden(*args, **kwargs):
         raise AssertionError("recorded image selection must not resolve current sources")
     monkeypatch.setattr(extensions, "ExtensionCatalog", forbidden)
@@ -143,6 +158,19 @@ def test_recorded_launch_never_resolves_current_authoring_sources(tmp_path, monk
     monkeypatch.setattr(report_execution, "recorded_report_image",
         lambda record, **kwargs: seen.append(record["report"]["image_id"]) or record["report"]["image_id"])
     chosen, actual = report_launch.selected_launch_execution(tmp_path,
-        ["report", "publish", "fixture"], environment=env, runner=forbidden)
+        arguments, environment=env, runner=forbidden)
     assert chosen.module_hash == selection.module_hash
     assert actual == execution and seen == [execution["report"]["image_id"]]
+    assert lookups == expected_order
+
+
+def test_recorded_provider_must_support_newly_requested_jobs(tmp_path, monkeypatch):
+    from ovlab_benchctl.errors import ConfigCompatibilityError
+    env = _environment(tmp_path)
+    env.pop("OVLAB_REPORT_CONFIG")
+    selected = SimpleNamespace(provider="module:report:fixture/main", definition={
+        "output_kinds": ("isolated",), "run_categories": ("evaluate",)})
+    monkeypatch.setattr(report_launch, "_recorded_execution", lambda *args, **kwargs: (selected, {}))
+    with pytest.raises(ConfigCompatibilityError, match="required output kinds.*html"):
+        report_launch.selected_launch_execution(tmp_path, ["report", "publish", "fixture"],
+            environment=env, runner=lambda *args, **kwargs: pytest.fail("worker must not start"))

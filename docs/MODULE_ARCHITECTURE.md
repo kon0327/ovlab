@@ -520,3 +520,20 @@ output and the scoped cleanup receipt are retained under
 remain explicitly recorded in phase 3. Extracting model/benchmark projects into
 separate remote repositories is subsequent work; modules already support those
 registered source contracts, and generic bundled modules can remain in OVLAB.
+
+
+### Follow-up review before push
+
+A second review fixed stale workflow overview references after `report auto`:
+new isolated and grouped publications now replace complete output records,
+including build/provider metadata. Source-absent report replay also accepts an
+execution recorded only in an isolated bundle and checks the requested jobs
+before launch. Historical bundles do not hide an available modern execution.
+
+The affected regression passed **169 tests**; the final focused gate passed
+**22 tests**, including the additional historical-bundle case. A short real CLI
+smoke passed export-only replay without source/HTML, a fresh HTML render from the
+isolated execution, and training/evaluation workflow export regeneration.
+All **58 CPU** and **76 workflow canonical files** retained their hashes.
+Temporary report state was restored and the local override removed. Evidence
+is retained in `/tmp/ovlab-review-report-20261130/`.

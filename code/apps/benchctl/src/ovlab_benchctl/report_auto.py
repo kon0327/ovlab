@@ -171,6 +171,7 @@ def generate_report(reference: str, *, repository_root: Path, environment=None, 
         raise ReportSelectionError("select an explicit report module with --config or a recorded reporting.config")
     invoke = runner or subprocess.run
     exports = []
+    publications = {}
     for job in jobs:
         category, kind, ids = job["category"], job["type"], job["runs"]
         args = [str(repository_root / "ovlab"), "export", kind, "--category", category]
@@ -200,6 +201,7 @@ def generate_report(reference: str, *, repository_root: Path, environment=None, 
         result = payload.get("result")
         if not isinstance(result, dict) or not result.get("output"):
             raise ReportSelectionError(f"{category} {kind} export did not return an output path")
+        publications[(category, kind, job["node"])] = result
         exports.append({"category": category, "type": kind, "node": job["node"], "runs": ids, "output": result["output"],
                         "integrity": result.get("integrity"), "reused": result.get("reused")})
     if experiment_id is not None:
@@ -209,12 +211,14 @@ def generate_report(reference: str, *, repository_root: Path, environment=None, 
         result_path = export_root / "experiment.json"
         overview = json.loads((result_path if result_path.is_file() else runs / experiment_id / ".experiment/result.json").read_text(encoding="utf-8"))
         for item in exports:
-            if item["type"] == "grouped":
+            # Keep links, build IDs and provider metadata from one publication.
+            # Merging old records would retain stale renderer identities.
+            publication = publications[(item["category"], item["type"], item["node"])]
+            if item["type"] == "isolated":
+                overview["nodes"][item["node"]][item["category"]]["isolated_export"] = publication
+            elif item["type"] == "grouped":
                 groups = overview.setdefault("grouped", {}).setdefault(item["category"], {})
-                previous = groups.get(item["node"], {})
-                groups[item["node"]] = {**previous, "status": "completed", "run_ids": item["runs"],
-                    "result": {**previous.get("result", {}), "output": item["output"],
-                               "integrity": item["integrity"], "reused": item["reused"]}}
+                groups[item["node"]] = {"status": "completed", "run_ids": item["runs"], "result": publication}
         plan = {**plan, "reporting": {**plan.get("reporting", {}), "config": report_config}}
         _publish_experiment_index(plan, overview, export_root, repository_root=repository_root,
                                   environment=env, runner=invoke)

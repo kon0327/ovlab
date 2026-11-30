@@ -163,3 +163,38 @@ def test_completed_experiment_without_plan_does_not_guess_groups(tmp_path):
         generate_report("study-missing", repository_root=ROOT,
                         environment={"OVLAB_DATA_ROOT": str(tmp_path), "OVLAB_REPORT_CONFIG": "module://reports-standard/report/default.yaml"}, runner=_runner(calls))
     assert not calls
+
+
+@pytest.mark.parametrize("category", ("train", "evaluate"))
+def test_rerendered_overview_uses_new_publications_without_stale_metadata(tmp_path, monkeypatch, category):
+    from ovlab_benchctl import experiment_workflow
+    manifest = tmp_path / "runs/study-1/.experiment/result.json"
+    manifest.parent.mkdir(parents=True)
+    stale = {"output": "/old/export", "build_id": "old", "provider": "old", "obsolete": True}
+    document = {"experiment_id": "study-1", "status": "completed", "nodes": {
+        node: {category: {"run_id": "run-" + node, "isolated_export": stale}}
+        for node in ("a", "b")}, "grouped": {category: {
+            "": {"status": "completed", "run_ids": ["run-a", "run-b"], "result": stale}}}}
+    manifest.write_text(json.dumps(document))
+    _plan(manifest, "study-1", [_node("study", "", ("a", "b")), _node("a", "a"), _node("b", "b")])
+    derived = tmp_path / "exports/study-1/experiment.json"
+    derived.parent.mkdir(parents=True)
+    derived.write_text(json.dumps(document))
+    before = manifest.read_bytes()
+    publications, snapshots = {}, []
+    def runner(args, **kwargs):
+        kind = args[2]
+        name = args[args.index("--run" if kind == "isolated" else "--name") + 1]
+        result = {"output": f"/new/{kind}/{name}", "build_id": "new", "provider": "new",
+                  "profile_id": "new-profile", "integrity": "verified", "reused": False}
+        publications[(kind, name)] = result
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"status": "success", "result": result}))
+    monkeypatch.setattr(experiment_workflow, "_publish_experiment_index",
+        lambda plan, result, *args, **kwargs: snapshots.append(result))
+    generate_report("study-1", repository_root=ROOT,
+        environment={"OVLAB_DATA_ROOT": str(tmp_path)}, config="reports/new.yaml", runner=runner)
+    overview = snapshots[0]
+    for node in ("a", "b"):
+        assert overview["nodes"][node][category]["isolated_export"] == publications[("isolated", "run-" + node)]
+    assert overview["grouped"][category][""]["result"] == publications[("grouped", "study-comparison")]
+    assert manifest.read_bytes() == before

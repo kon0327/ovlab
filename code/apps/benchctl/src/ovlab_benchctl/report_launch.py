@@ -68,19 +68,21 @@ def _recorded_execution(repository_root, arguments, environment, runner):
     category = "train" if operation == ["train", "report"] or _option(arguments, "--category") == "train" else "evaluate"
     app = OvlabApplication(repository_root, environment=environment)
     run = app._training_run(reference) if category == "train" else app._benchmark_run(reference)
-    kind = "isolated" if operation == ["export", "isolated"] else "html"
-    try:
-        verified = ReportService(app).verify(category=category, kind=kind,
-            name=run.run_id, run_path=run.path)
-    except ConfigReportUnavailableError:
-        if kind != "isolated":
-            return None
+    export_only = (operation == ["export", "isolated"] or
+                   operation == ["report", "publish"] and _option(arguments, "--report-enabled") == "false")
+    preferred = ("isolated", "html") if export_only else ("html", "isolated")
+    # Either publication can retain the complete locked execution. Historical
+    # bundles remain verifiable but cannot supply that execution themselves.
+    for kind in preferred:
         try:
-            verified = ReportService(app).verify(category=category, kind="html",
+            verified = ReportService(app).verify(category=category, kind=kind,
                 name=run.run_id, run_path=run.path)
         except ConfigReportUnavailableError:
-            return None
-    if verified.get("schema_version") != "ovlab.report-bundle/v1":
+            continue
+        if verified.get("schema_version") != "ovlab.report-bundle/v1":
+            continue
+        break
+    else:
         return None
     manifest = read_json(Path(verified["output"]) / "manifest.json")
     selected = dict(manifest["identity_inputs"]["selection"])
@@ -104,22 +106,7 @@ def selected_launch_execution(repository_root, arguments, *, environment, runner
     from .report_selection import resolve_report_selection
     from .report_services import recorded_report_config
     values = environment
-    reference = _option(arguments, "--config") or values.get("OVLAB_REPORT_CONFIG")
-    if not reference:
-        recorded = _recorded_execution(repository_root, arguments, values, runner)
-        if recorded is not None:
-            return recorded
     training = arguments[:2] == ["train", "report"] or _option(arguments, "--category") == "train"
-    if not reference and not training and arguments[:2] in (["report", "publish"], ["export", "isolated"]):
-        run = _reference(arguments)
-        if run:
-            source = OvlabApplication(repository_root, environment=values)._benchmark_run(run)
-            reference = recorded_report_config(source.path)
-    if not reference:
-        raise ConfigReferenceError("select a report module configuration with --config or OVLAB_REPORT_CONFIG")
-    offline = values.get("OVLAB_OFFLINE", "false").lower() in {"1", "true", "yes"}
-    catalog = ExtensionCatalog(repository_root, environment=values, offline=offline)
-    selection = resolve_report_selection(reference, repository_root, catalog=catalog)
     if arguments[:2] == ["report", "publish"]:
         kinds = ("isolated",) if _option(arguments, "--report-enabled") == "false" else ("html", "isolated")
     elif arguments[:2] == ["report", "overview"]:
@@ -130,8 +117,25 @@ def selected_launch_execution(repository_root, arguments, *, environment, runner
         kinds = ("isolated",)
     else:
         kinds = ("html",)
-    validate_report_capabilities(selection, output_kinds=kinds,
-        run_categories=() if kinds == ("overview",) else (("train",) if training else ("evaluate",)))
+    required = {"output_kinds": kinds,
+                "run_categories": () if kinds == ("overview",) else (("train",) if training else ("evaluate",))}
+    reference = _option(arguments, "--config") or values.get("OVLAB_REPORT_CONFIG")
+    if not reference:
+        recorded = _recorded_execution(repository_root, arguments, values, runner)
+        if recorded is not None:
+            validate_report_capabilities(recorded[0], **required)
+            return recorded
+    if not reference and not training and arguments[:2] in (["report", "publish"], ["export", "isolated"]):
+        run = _reference(arguments)
+        if run:
+            source = OvlabApplication(repository_root, environment=values)._benchmark_run(run)
+            reference = recorded_report_config(source.path)
+    if not reference:
+        raise ConfigReferenceError("select a report module configuration with --config or OVLAB_REPORT_CONFIG")
+    offline = values.get("OVLAB_OFFLINE", "false").lower() in {"1", "true", "yes"}
+    catalog = ExtensionCatalog(repository_root, environment=values, offline=offline)
+    selection = resolve_report_selection(reference, repository_root, catalog=catalog)
+    validate_report_capabilities(selection, **required)
     execution = prepare_report_execution(repository_root, selection,
         reporting_image=values.get("OVLAB_REPORTING_IMAGE", "ovlab-reporting:local"),
         store_root=module_store_root(repository_root, environment=values, runs_root=values["OVLAB_RUNS_ROOT"]),

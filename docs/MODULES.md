@@ -288,6 +288,10 @@ Retain the exact execution images and durable module artifacts. Once published,
 even after the authoring projects and registry are unavailable. Explicit
 `--config` instead resolves a new authoring selection. Verification needs no
 renderer, while recompute always uses its separately recorded metric image.
+The recorded execution can come from either an HTML or isolated bundle;
+`--report-enabled false` prefers the isolated bundle. Requested jobs are checked
+against that recorded provider before launch. A historical bundle without an
+execution lock does not supply a renderer, but remains independently verifiable.
 
 For Git qualification, start with a fresh copy of the CPU registry template and
 register each example from its repository URL with `--commit FULL_COMMIT`.
