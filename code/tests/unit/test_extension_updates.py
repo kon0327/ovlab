@@ -30,6 +30,8 @@ def pinned_module(tmp_path):
     manifest = json.loads(manifest_path.read_text())
     manifest['version'] = '1.0.1'
     manifest_path.write_text(json.dumps(manifest))
+    metadata = project / 'pyproject.toml'
+    metadata.write_text(metadata.read_text().replace('version = "1.0.0"', 'version = "1.0.1"'))
     git(project, 'add', '.')
     git(project, 'commit', '-qm', 'candidate')
     candidate = git(project, 'rev-parse', 'HEAD')
@@ -62,6 +64,10 @@ def test_exact_pin_update_checks_candidate_and_preserves_old_cache(pinned_module
     with pytest.raises(ConfigCompatibilityError, match='expected commit'):
         update(pinned_module)
     assert registry.read_bytes() == before
+    rollback = update_extension_project(root, 'example-metric', commit=initial, expected_commit=candidate,
+        registry_path=registry, category='module')
+    assert rollback['candidate_checked']
+    assert json.loads(registry.read_text())['projects']['example-metric']['source']['commit'] == initial
 
 
 def test_pin_update_dry_run_fetches_nothing(pinned_module, monkeypatch):
@@ -76,7 +82,7 @@ def test_pin_update_dry_run_fetches_nothing(pinned_module, monkeypatch):
     assert registry.read_bytes() == before
 
 
-@pytest.mark.parametrize('bad_change', ['api', 'category', 'config'])
+@pytest.mark.parametrize('bad_change', ['api', 'category', 'id', 'config'])
 def test_invalid_candidate_leaves_registry_unchanged(pinned_module, bad_change):
     root, registry, project, initial, candidate = pinned_module
     manifest_path = project / 'extension.json'
@@ -85,6 +91,8 @@ def test_invalid_candidate_leaves_registry_unchanged(pinned_module, bad_change):
         manifest['providers']['trace-length']['api_version'] = '999'
     elif bad_change == 'category':
         manifest['category'] = 'plugin'
+    elif bad_change == 'id':
+        manifest['id'] = 'another-project'
     else:
         (project / 'configs/default.yaml').write_text('kind: metric\nsettings: {multiplier: -1}\n')
     manifest_path.write_text(json.dumps(manifest))
@@ -110,7 +118,7 @@ def test_competing_registry_edit_is_preserved(pinned_module, monkeypatch):
     with pytest.raises(ConfigCompatibilityError, match='registry changed'):
         update(pinned_module)
     assert registry.read_text() == changed
-    assert not list(registry.parent.glob('.extension-update-*'))
+    assert not list(registry.parent.glob('.extension-registry-*'))
 
 
 def test_cli_update_requires_explicit_registry_and_expected_pin():
@@ -122,3 +130,27 @@ def test_cli_update_requires_explicit_registry_and_expected_pin():
         args = parser.parse_args([category, 'update', 'sample', '--commit', 'a' * 40,
             '--expect-commit', 'b' * 40, '--registry', 'configs/extensions/candidate.json', '--dry-run'])
         assert args.expect_commit == 'b' * 40 and args.dry_run
+
+
+def test_concurrent_registry_writers_cannot_publish_from_the_same_old_contents(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from ovlab_benchctl.plugin_projects import _write_extension_registry
+
+    target = tmp_path / 'registry.json'
+    target.write_text('{"initial":true}\n')
+    before = target.read_bytes()
+    barrier = Barrier(2)
+    def publish(value):
+        barrier.wait(timeout=10)
+        try:
+            _write_extension_registry(target, {'selected': value}, expected=before)
+            return value
+        except ConfigCompatibilityError:
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(publish, ['one', 'two']))
+    winners = [value for value in results if value]
+    assert len(winners) == 1
+    assert json.loads(target.read_text()) == {'selected': winners[0]}
+    assert not list(tmp_path.glob('.extension-registry-*'))

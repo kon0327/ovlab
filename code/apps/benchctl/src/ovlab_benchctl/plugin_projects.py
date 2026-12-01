@@ -364,6 +364,35 @@ def register_project(root, location, *, commit=None, registry_path=None, dry_run
             "side_effects_performed": not dry_run}
 
 
+def _write_extension_registry(target, document, *, expected):
+    """Publish cooperating registry writers under one stable advisory lock."""
+    import fcntl
+    import os
+    import tempfile
+
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = target.with_name(f".{target.name}.ovlab.lock")
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    # Keep the lock file: unlinking it could let a third writer bypass a waiter
+    # still holding the old inode. These generated sidecars are ignored by Git.
+    with os.fdopen(descriptor, 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = target.read_bytes() if target.is_file() and not target.is_symlink() else None
+        if (target.is_symlink() or (target.exists() and not target.is_file()) or current != expected):
+            raise ConfigCompatibilityError('registry changed during candidate validation; preserving the new contents')
+        descriptor, temporary = tempfile.mkstemp(prefix='.extension-registry-', dir=target.parent)
+        try:
+            with os.fdopen(descriptor, 'w') as stream:
+                json.dump(document, stream, indent=2)
+                stream.write('\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+
+
 def register_extension_project(root, location, *, commit=None, registry_path=None,
                                dry_run=False, category='plugin'):
     """Register one explicitly acquired project in the shared extension registry."""
@@ -393,6 +422,7 @@ def register_extension_project(root, location, *, commit=None, registry_path=Non
         raise ConfigCompatibilityError(f'expected a {category} project, found {manifest.get("category")!r}')
     target = Path(registry_path).expanduser() if registry_path else root / 'configs/extensions/registry.json'
     target = target if target.is_absolute() else root / target
+    before = target.read_bytes() if target.is_file() else None
     document = read_document(target) if target.is_file() else read_document(default_registry(root))
     if document.get('schema_version') != 'ovlab.extensions/v1':
         raise ConfigCompatibilityError('extension registration requires an ovlab.extensions/v1 registry')
@@ -410,17 +440,7 @@ def register_extension_project(root, location, *, commit=None, registry_path=Non
     catalog = ExtensionCatalog(root, document=document)
     checked = catalog.project_manifest(name)
     if not dry_run:
-        import os
-        import tempfile
-        target.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix='.extension-registry-', dir=target.parent)
-        try:
-            with os.fdopen(descriptor, 'w') as stream:
-                json.dump(document, stream, indent=2)
-                stream.write('\n')
-            os.replace(temporary, target)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        _write_extension_registry(target, document, expected=before)
     return {'project': name, 'category': category, 'registry': str(target), 'source': source,
             'providers': list(checked['providers']), 'side_effects_performed': not dry_run}
 
@@ -437,7 +457,6 @@ def update_extension_project(root, name, *, commit, expected_commit, registry_pa
     from .extension_sources import prepare_projects
     from .plugin_catalog import check_project
     from .policy_plugins import registry_scope
-    import os
     import tempfile
 
     root = Path(root).resolve()
@@ -480,17 +499,6 @@ def update_extension_project(root, name, *, commit, expected_commit, registry_pa
             checked = check_project(root, name, category=category)
     result.update(candidate_checked=True, checks=checked['checks'],
                   template_checks=checked['template_checks'])
-    descriptor, temporary = tempfile.mkstemp(prefix='.extension-update-', dir=target.parent)
-    try:
-        with os.fdopen(descriptor, 'w') as stream:
-            json.dump(candidate, stream, indent=2)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        if target.is_symlink() or target.read_bytes() != before:
-            raise ConfigCompatibilityError('registry changed during candidate validation; preserving the new contents')
-        os.replace(temporary, target)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+    _write_extension_registry(target, candidate, expected=before)
     result['side_effects_performed'] = True
     return result

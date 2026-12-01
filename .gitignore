@@ -46,3 +46,6 @@ dist/
 /external/
 /plugins/.cache/
 /deploy/compose/.ovlab-*.json
+
+# Stable advisory locks for atomic extension registry writes
+.*.ovlab.lock
