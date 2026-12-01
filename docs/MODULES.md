@@ -260,9 +260,7 @@ run the explicit selection. Module images are composed automatically:
 
 ```bash
 bash deploy/scripts/build-images.sh reporting
-export OVLAB_EXTENSION_REGISTRY="$PWD/configs/extensions/cpu-example.json"
-export OVLAB_LOCAL_PROFILE="$PWD/configs/local/cpu-plugin-example.yaml"
-export OVLAB_COMPOSE_ENV_FILE="$PWD/configs/local/cpu-plugin-example.env"
+source configs/local/cpu-plugin-example.sh
 bash deploy/scripts/build-images.sh example-policy/policy-example example-benchmark/benchmark-example --config configs/evaluation/module-example.yaml
 ./ovlab eval run configs/evaluation/module-example.yaml --json
 ```

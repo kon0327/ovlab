@@ -22,10 +22,7 @@ A production integration should own a digest-pinned base and dependency locks.
 ```bash
 python3 examples/benchmark-plugin/configure.py --dry-run
 python3 examples/benchmark-plugin/configure.py
-export OVLAB_EXTENSION_REGISTRY="$PWD/configs/extensions/cpu-example.json"
-export OVLAB_LOCAL_PROFILE="$PWD/configs/local/cpu-plugin-example.yaml"
-export OVLAB_COMPOSE_ENV_FILE="$PWD/configs/local/cpu-plugin-example.env"
-unset OVLAB_EXECUTION_PROFILE
+source configs/local/cpu-plugin-example.sh
 
 ./ovlab plugin list
 ./ovlab plugin check example-policy
@@ -37,7 +34,7 @@ bash deploy/scripts/build-images.sh reporting
 ./ovlab eval run configs/evaluation/cpu-plugin-example.yaml --offline
 ```
 
-`configure.py` creates four namespaced files and refuses to overwrite edits.
+`configure.py` creates five namespaced files and refuses to overwrite edits.
 It copies the example-only neutral registry, creates a thin experiment override,
 and records absolute local checkpoint/data paths. It leaves the root registry
 unchanged. The default data destination is `/tmp/ovlab-cpu-plugin-demo`; pass
@@ -58,9 +55,10 @@ run and independently recompute its metrics:
 ```
 
 Replace `RUN_DIRECTORY` with the directory printed by evaluation; the data-root
-override changes this prefix. The current built-in `libero-task-default` report
-profile is reused unchanged: this phase changes metadata ingress and does not
-introduce a report-provider SDK.
+override changes this prefix. The report comes from the bundled `reports-standard` module, selected explicitly
+in the experiment. Metrics come from `metrics-standard`; both use the public
+module SDKs. The sourced shell file keeps host replay and Compose data roots
+aligned, including when `--data-root` is used.
 
 `plugin build --config` selects both image roles for an evaluation. A standalone
 policy deployment selects only the policy role. No core registry edit is needed
@@ -77,5 +75,11 @@ remain part of the recorded trace.
 After the smoke, Compose removes the evaluation services automatically. Keep or
 remove the generated `configs/extensions/cpu-example.json`,
 `configs/evaluation/cpu-plugin-example.yaml`, `configs/local/cpu-plugin-example.*`
-and the selected data directory as desired. Clear the three exported OVLAB
-variables before returning to another registry/profile.
+and the selected data directory as desired. Use a separate shell for this recipe, or clear the exported OVLAB variables
+before returning to another registry/profile.
+
+For projects outside this checkout, copy these two examples into your own
+repositories and pass `--policy-project /path/to/policy` and
+`--benchmark-project /path/to/benchmark` to `configure.py`. The generated
+registry and checkpoint binding use those paths; neither requires a sibling
+OVLAB checkout. See the [developer qualification guide](../../docs/EXTENSION_DEVELOPMENT.md).

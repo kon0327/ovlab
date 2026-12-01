@@ -400,6 +400,7 @@ def register_extension_project(root, location, *, commit=None, registry_path=Non
     existing = document['projects'].get(name)
     if existing is not None:
         prior = deepcopy(existing)
+        prior.setdefault('manifest', 'extension.json')
         if prior.get('source', {}).get('kind') == source['kind'] == 'local':
             original = Path(prior['source']['path']).expanduser()
             prior['source']['path'] = str((original if original.is_absolute() else root / original).resolve())

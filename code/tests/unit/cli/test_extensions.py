@@ -154,3 +154,14 @@ def test_checkpoint_validation_cannot_load_an_unstaged_model_from_image_inventor
     # Host registrations without an image closure still select the method owner.
     del registry['source_identities']
     assert checkpoint_validator(checkpoint, tmp_path, registry=registry).descriptor['id'] == 'unavailable'
+
+
+def test_registration_accepts_implicit_default_manifest(tmp_path):
+    root = tmp_path / 'host'
+    source = project(tmp_path)
+    target = root / 'configs/extensions/registry.json'
+    target.parent.mkdir(parents=True)
+    target.write_text(json.dumps(document(sample=source)))
+    before = target.read_bytes()
+    register_extension_project(root, str(source), registry_path=target, category='module')
+    assert json.loads(target.read_text()) == document(sample=source)

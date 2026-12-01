@@ -51,7 +51,7 @@ def test_configure_is_idempotent_and_preserves_registration_and_edits(example_ro
     sentinel.write_text('{"preserve": true}\n')
     before = sentinel.read_bytes()
     expected = configure(root, data_root=data, dry_run=True)
-    assert len(expected) == 4 and configure(root, data_root=data) == expected
+    assert len(expected) == 5 and configure(root, data_root=data) == expected
     assert sentinel.read_bytes() == before
     experiment = root / 'configs/evaluation/cpu-plugin-example.yaml'
     experiment.write_text(experiment.read_text() + '# user edit\n')
@@ -217,3 +217,31 @@ else: raise AssertionError('unselected provider escaped frozen selection')
     values['PYTHONPATH'] += os.pathsep + str(root / 'unavailable-examples/benchmark-plugin/src')
     completed = subprocess.run([sys.executable, '-c', script, str(worker)], env=values, text=True, capture_output=True)
     assert completed.returncode != 0 and 'entrypoint is missing' in completed.stderr
+
+
+def test_independent_project_paths_and_shell_share_exact_data_roots(example_root, tmp_path):
+    root = example_root
+    # Remove generated files before choosing different inputs; modified outputs
+    # are intentionally protected by the generator.
+    for path in (root / 'configs').rglob('cpu-*'):
+        if path.is_file():
+            path.unlink()
+    independent = tmp_path / "author's projects"
+    policy, benchmark = independent / 'policy', independent / 'benchmark'
+    shutil.move(root / 'examples/policy-plugin', policy)
+    shutil.copytree(root / 'examples/benchmark-plugin', benchmark)
+    configure = runpy.run_path(str(root / 'examples/benchmark-plugin/configure.py'))['configure']
+    data = tmp_path / "data with $literal ' quote"
+    configure(root, data_root=data, policy_project=policy, benchmark_project=benchmark)
+    registry = json.loads((root / 'configs/extensions/cpu-example.json').read_text())
+    assert registry['projects']['example-policy']['source']['path'] == str(policy)
+    assert registry['projects']['example-benchmark']['source']['path'] == str(benchmark)
+    script = root / 'configs/local/cpu-plugin-example.sh'
+    result = subprocess.run(['bash', '-c', 'source "$1"; env -0', 'fixture', str(script)],
+                            capture_output=True, check=True)
+    values = dict(item.decode().split('=', 1) for item in result.stdout.split(b'\0') if item)
+    assert values['OVLAB_MODEL_DATA_ROOT'] == str(data)
+    assert values['OVLAB_RUNS_ROOT'] == str(data / 'runs')
+    assert values['OVLAB_EXPORTS_ROOT'] == str(data / 'exports')
+    assert values['OVLAB_LOCAL_PROFILE'] == str(root / 'configs/local/cpu-plugin-example.yaml')
+    assert 'OVLAB_EXECUTION_PROFILE' not in values
