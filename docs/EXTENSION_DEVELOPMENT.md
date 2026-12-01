@@ -148,3 +148,8 @@ cached production plugins in the test bootstrap. The root CPU job now selects
 its local CPU example registry explicitly; it starts without external sources
 or plugin caches. Standalone integration jobs use their private installed-wheel
 registries and passed the hosted gate independently.
+
+The follow-up hosted run showed that the bootstrap script itself hardcoded the
+production registry. It now honors the explicit `OVLAB_EXTENSION_REGISTRY`
+override while retaining its normal registered-project default. A regression
+checks that the CPU override produces only selected local control paths.

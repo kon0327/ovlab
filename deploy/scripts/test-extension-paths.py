@@ -6,7 +6,7 @@ import sys
 from ovlab_benchctl.extensions import ExtensionCatalog
 
 root = Path(__file__).resolve().parents[2]
-catalog = ExtensionCatalog(root, registry_path=root / 'plugins/registry.json')
+catalog = ExtensionCatalog(root, registry_path=os.environ.get('OVLAB_EXTENSION_REGISTRY', root / 'plugins/registry.json'))
 paths = []
 for project in catalog.document['projects']:
     manifest = catalog.project_manifest(project)

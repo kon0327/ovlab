@@ -245,3 +245,13 @@ def test_independent_project_paths_and_shell_share_exact_data_roots(example_root
     assert values['OVLAB_EXPORTS_ROOT'] == str(data / 'exports')
     assert values['OVLAB_LOCAL_PROFILE'] == str(root / 'configs/local/cpu-plugin-example.yaml')
     assert 'OVLAB_EXECUTION_PROFILE' not in values
+
+
+def test_pytest_bootstrap_respects_explicit_cpu_registry(example_root):
+    root = example_root
+    result = subprocess.run([sys.executable, str(ROOT / 'deploy/scripts/test-extension-paths.py')],
+                            env=environment(root), capture_output=True, text=True, check=True)
+    paths = result.stdout.strip().split(os.pathsep)
+    assert str(root / 'examples/policy-plugin/src') in paths
+    assert str(root / 'examples/benchmark-plugin/src') in paths
+    assert not any('/plugins/.cache/' in path for path in paths)
