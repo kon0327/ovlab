@@ -23,6 +23,8 @@ jobs:
           OVLAB_EXTENSION_REGISTRY: ${{ github.workspace }}/examples/benchmark-plugin/registry.json
         run: |
           PATH="$PWD/.venv/bin:$PATH" bash deploy/scripts/test.sh \
+            code/tests/unit/test_extension_updates.py \
             code/tests/integration/test_extension_project_gate.py \
+            code/tests/integration/test_module_extension_examples.py \
             code/tests/integration/test_cpu_extension_examples.py \
             code/tests/integration/test_registered_git_extension.py -q -p no:cacheprovider

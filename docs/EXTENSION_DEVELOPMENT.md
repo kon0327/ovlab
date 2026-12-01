@@ -153,3 +153,86 @@ The follow-up hosted run showed that the bootstrap script itself hardcoded the
 production registry. It now honors the explicit `OVLAB_EXTENSION_REGISTRY`
 override while retaining its normal registered-project default. A regression
 checks that the CPU override produces only selected local control paths.
+
+## Version and compatibility boundaries
+
+These identities answer different questions and must stay separate:
+
+| Identity | Meaning | Compatibility check |
+| --- | --- | --- |
+| Project version | Independently released Python distribution | Wheel and manifest versions must match |
+| Provider API | SDK control/runtime interface | Exact supported API, implementation and SDK contract |
+| Config schema | Serialized configuration format | Schema plus semantic validation during composition |
+| Metric method version | Scientific result semantics | Recorded exact method/config/unit; change when results change |
+| Git commit | Exact integration/support implementation | Full immutable SHA, origin and clean source verified |
+| Native/checkpoint revision | Upstream runtime or model weights | Separate manifest source or experiment resource identity |
+
+Current public provider APIs are policy **2**, benchmark **1**, dataset **1**,
+metric **1**, report **1**. Manifest `ovlab.extension/v1` and registry
+`ovlab.extensions/v1` do not imply that these provider APIs share a version.
+Unsupported APIs fail before runtime initialization. A plugin's version need
+not match OVLAB's version. During the pre-1.0 SDK series, new integrations should
+bound SDK dependencies to the qualified minor series (`>=0.2.0,<0.3`); templates
+do so. A changed SDK minor requires explicit CI and runtime qualification.
+The existing production integrations additionally pin exact source commits,
+including the shared support library; package ranges alone never establish an
+experiment's source identity. A native image must provide a dependency set that
+satisfies these requirements; the CPU wheel gate uses explicit SDK source paths
+and is not a native dependency solver.
+
+## Reviewed Git pin updates
+
+Keep qualification separate from changing the default registry. Copy the full
+registry into an ignored candidate, then inspect the planned same-origin change:
+
+```bash
+cp plugins/registry.json configs/extensions/candidate.json
+./ovlab plugin update openvla --registry configs/extensions/candidate.json \
+  --expect-commit OLD_FULL_SHA --commit NEW_FULL_SHA --dry-run --json
+./ovlab plugin update openvla --registry configs/extensions/candidate.json \
+  --expect-commit OLD_FULL_SHA --commit NEW_FULL_SHA --json
+```
+
+`module update` uses the identical source mechanism. The explicit expected pin
+prevents accidentally advancing a different selection. Apply acquires the exact
+candidate and declared controls, validates project/category, all provider SDKs
+and declared templates, then atomically publishes the registry file. Failure or
+an observed competing registry edit preserves its contents. This is an
+optimistic guard, not a lock against arbitrary external editors. Source caches
+may be populated while validating; old pins/caches are retained. The source URL
+and project ID stay fixed. Local development or changing repositories uses a
+separate explicit registration instead.
+
+Dry-run performs no fetch or registry/cache mutation and reports
+`candidate_checked: false`. Applying reports `runtime_tested: false`; it validates
+controls and templates, not native libraries, hardware or scientific outcomes.
+Build the explicit experiment with the candidate registry, run its CPU/native
+smoke as appropriate, verify canonical artifacts/replay/reports, and review the
+old/new source plus any capability/config changes. Only then copy the reviewed
+binding into the tracked default registry and commit that diff. Existing images
+must be rebuilt for a changed source pin, even when the change is documentation.
+CI-only commits in independent repositories do not force default pin promotion.
+
+Rollback repeats `update` with old/new commits reversed in a private registry,
+then reuses/rebuilds the corresponding qualified image. Historical runs retain
+their frozen sources/configs and exact image identities; updating authoring
+registration never rewrites those records. Retain the recorded images/artifacts
+for exact offline replay.
+
+### Stage 3 — 2026-12-01
+
+The shared update implementation has positive and negative Git fixtures:
+unsupported API, wrong category, invalid configuration, a stale expected pin,
+nonmutating dry-run and a competing registry edit. The same operation serves
+plugin/module CLI commands; registration remains conflict-preserving.
+
+Second review: 69 related tests passed; the expanded root gate passed 36 tests
+in the fresh CPU environment with an explicit local registry. Packaging checks
+now distinguish `.data` resources from importable namespaces, and template
+asset collection is explicit rather than recursively collecting arbitrary files.
+
+Real CLI pin-update smoke passed planning/apply, rebuilt both affected CPU roles,
+evaluated `cpu-plugin-example_2026-12-01_15-45-37_7d85e2ae`, verified canonical
+integrity, recomputed metrics and verified the report. Old/new source pins and
+full receipts are in `/tmp/ovlab-developer-20261201/update-smoke.json`.
+The preceding hosted root gate also passed at `677b016`.

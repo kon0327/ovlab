@@ -1,7 +1,8 @@
-include extension.json README.md pyproject.toml setup.py
+include extension.json README.md pyproject.toml setup.py MANIFEST.in
 recursive-include configs *
 recursive-include src *.py *.json
-include Dockerfile registry.json configure.py
-recursive-include fixtures *
+include Dockerfile
+include registry.json
+include configure.py
 global-exclude *.pyc
 global-exclude __pycache__

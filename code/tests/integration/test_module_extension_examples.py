@@ -192,4 +192,8 @@ def test_each_example_builds_an_independent_wheel(tmp_path, directory, project, 
         names = set(archive.namelist())
     assert f"{package}/plugin.py" in names and f"{package}/runtime.py" in names
     assert not any(name.startswith(("ovlab_", "example_benchmark/", "example_policy/")) for name in names
-                   if not name.split("/", 1)[0].endswith(".dist-info"))
+                   if not name.split("/", 1)[0].endswith((".dist-info", ".data")))
+
+    prefix = f".data/data/share/ovlab/extensions/{project}/"
+    for asset in ('extension.json', 'configs/default.yaml', 'pyproject.toml'):
+        assert any(prefix + asset in name for name in names), asset

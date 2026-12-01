@@ -130,6 +130,13 @@ def _parser() -> argparse.ArgumentParser:
     register.add_argument("--registry", help="destination user registry (default configs/plugins/registry.json)")
     register.add_argument("--dry-run", action="store_true")
     _output_options(register)
+    update = plugin_commands.add_parser("update", help="validate and update one Git pin in an explicit user registry")
+    update.add_argument("plugin")
+    update.add_argument("--commit", required=True)
+    update.add_argument("--expect-commit", required=True)
+    update.add_argument("--registry", required=True)
+    update.add_argument("--dry-run", action="store_true")
+    _output_options(update)
     for name, help_text in (("list", "list registered projects without model imports"), ("inspect", "inspect project variants, capabilities and sources"), ("check", "check project templates and SDK control API without loading a model"), ("sync", "materialize development sources into external/"), ("build", "build project images from registered recipes")):
         command = plugin_commands.add_parser(name, help=help_text)
         if name != "list": command.add_argument("plugin", nargs="?" if name in {"sync", "build"} else None, help="plugin project ID" + ("; omit to select all" if name in {"sync", "build"} else ""))
@@ -153,7 +160,7 @@ def _parser() -> argparse.ArgumentParser:
 
     module = commands.add_parser("module", help="register, check, freeze and build functionality modules")
     module_commands = module.add_subparsers(dest="module_command", required=True)
-    for operation in ("list", "inspect", "check", "register"):
+    for operation in ("list", "inspect", "check", "register", "update"):
         command = module_commands.add_parser(operation)
         if operation == "register":
             command.add_argument("source")
@@ -161,7 +168,11 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--dry-run", action="store_true")
         elif operation != "list":
             command.add_argument("module")
-        command.add_argument("--registry")
+            if operation == "update":
+                command.add_argument("--commit", required=True)
+                command.add_argument("--expect-commit", required=True)
+                command.add_argument("--dry-run", action="store_true")
+        command.add_argument("--registry", required=operation == "update")
         _output_options(command)
     module_freeze = module_commands.add_parser("freeze", help="persist selected module code/configs for offline execution")
     module_freeze.add_argument("--provider", action="append", default=[], help="qualified module provider; repeat to select several")
@@ -1165,6 +1176,11 @@ def _dispatch(args):
             if args.module_command == "register":
                 result = register_extension_project(root, args.source, commit=args.commit,
                     registry_path=args.registry, dry_run=args.dry_run, category="module")
+            elif args.module_command == "update":
+                from .plugin_projects import update_extension_project
+                result = update_extension_project(root, args.module, commit=args.commit,
+                    expected_commit=args.expect_commit, registry_path=args.registry,
+                    dry_run=args.dry_run, category="module")
             elif args.module_command == "list":
                 result = list_projects(root, category="module")
             elif args.module_command == "inspect":
@@ -1211,6 +1227,11 @@ def _dispatch(args):
                 result = check_project(root, args.module, category="module")
         return result, args.json, None
     if args.command == "plugin":
+        if args.plugin_command == "update":
+            from .plugin_projects import update_extension_project
+            return update_extension_project(_repository_root(), args.plugin, commit=args.commit,
+                expected_commit=args.expect_commit, registry_path=args.registry,
+                dry_run=args.dry_run), args.json, None
         if args.plugin_command == "register":
             from .plugin_projects import register_extension_project
             return register_extension_project(_repository_root(), args.source, commit=args.commit,

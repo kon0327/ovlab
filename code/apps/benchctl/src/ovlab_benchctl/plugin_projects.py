@@ -423,3 +423,74 @@ def register_extension_project(root, location, *, commit=None, registry_path=Non
             Path(temporary).unlink(missing_ok=True)
     return {'project': name, 'category': category, 'registry': str(target), 'source': source,
             'providers': list(checked['providers']), 'side_effects_performed': not dry_run}
+
+
+def update_extension_project(root, name, *, commit, expected_commit, registry_path=None,
+                             dry_run=False, category='plugin'):
+    """Advance one same-origin Git binding after controls/templates validate.
+
+    Dry-run only describes the transition; it does not fetch candidate code.
+    Applying requires an explicit old pin and preserves the registry on failure.
+    Runtime/image qualification is deliberately a separate caller-owned gate.
+    """
+    from .extensions import ExtensionCatalog
+    from .extension_sources import prepare_projects
+    from .plugin_catalog import check_project
+    from .policy_plugins import registry_scope
+    import os
+    import tempfile
+
+    root = Path(root).resolve()
+    target = Path(registry_path).expanduser() if registry_path else root / 'configs/extensions/registry.json'
+    target = target if target.is_absolute() else root / target
+    if target.is_symlink():
+        raise ConfigCompatibilityError('registry update requires a regular registry file')
+    if not target.is_file():
+        raise ConfigCompatibilityError('copy a complete registry into a user registry before updating a pin')
+    before = target.read_bytes()
+    document = read_document(target)
+    catalog = ExtensionCatalog(root, document=document)
+    registration = deepcopy(catalog.document['projects'].get(name))
+    if registration is None:
+        raise ConfigCompatibilityError(f'unknown extension project: {name}')
+    previous = registration['source']
+    if previous['kind'] != 'git':
+        raise ConfigCompatibilityError('pin updates require an existing Git source; register local development separately')
+    _source({**previous, 'commit': expected_commit})
+    _source({**previous, 'commit': commit})
+    if previous['commit'] != expected_commit:
+        raise ConfigCompatibilityError(f'extension {name} no longer matches the expected commit')
+    selected = {**previous, 'commit': commit}
+    result = {'project': name, 'category': category, 'registry': str(target),
+              'previous_source': previous, 'source': selected,
+              'side_effects_performed': False, 'candidate_checked': False, 'runtime_tested': False}
+    # Manifest/category checking is intentionally deferred together with source
+    # acquisition in dry-run. No network or original cache mutation is allowed.
+    if dry_run:
+        return result
+    candidate = deepcopy(document)
+    candidate['projects'][name]['source'] = selected
+    with tempfile.TemporaryDirectory(prefix='ovlab-update-') as temporary:
+        probe = Path(temporary) / 'registry.json'
+        probe.write_text(json.dumps(candidate))
+        # Bind all local registrations to the original OVLAB root. The private
+        # registry file is an override, not a new relative-path origin.
+        with registry_scope(root, {'OVLAB_EXTENSION_REGISTRY': str(probe)}):
+            prepare_projects(root, [name], controls=True)
+            checked = check_project(root, name, category=category)
+    result.update(candidate_checked=True, checks=checked['checks'],
+                  template_checks=checked['template_checks'])
+    descriptor, temporary = tempfile.mkstemp(prefix='.extension-update-', dir=target.parent)
+    try:
+        with os.fdopen(descriptor, 'w') as stream:
+            json.dump(candidate, stream, indent=2)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        if target.is_symlink() or target.read_bytes() != before:
+            raise ConfigCompatibilityError('registry changed during candidate validation; preserving the new contents')
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    result['side_effects_performed'] = True
+    return result
