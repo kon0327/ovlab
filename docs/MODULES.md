@@ -375,3 +375,14 @@ inventories; provenance is never invented for an unlocked historical report.
 
 Qualification evidence and remaining gates are recorded in
 [MODULE_ARCHITECTURE.md](MODULE_ARCHITECTURE.md).
+
+
+## Externally hosted extension
+
+[OVLAB weighted trace length](https://github.com/kon0327/ovlab-module-trace-length)
+is a separately hosted metric module with packaged defaults, numerical tests and
+CI against an immutable OVLAB SDK commit. The [developer workflow](EXTENSION_DEVELOPMENT.md#optional-external-metric-module)
+records its qualified Git pin and registration instructions. Experiments select
+it explicitly alongside bundled standard metrics and reports; the default
+registry does not acquire it. Local/Git pipeline and source-free offline replay
+receipts are in [developer qualification](EXTENSION_DEVELOPER_QUALIFICATION.md).

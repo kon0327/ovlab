@@ -2,8 +2,8 @@
 
 These examples exercise the supported configuration architecture. Personal
 experiments and ablation studies belong in ignored `experiments/`, and personal
-component overrides belong in ignored `configs/`. Plugin defaults and category
-examples live in their individual projects under `plugins/`.
+component overrides belong in ignored `configs/`. Plugin defaults and category examples live in their independent projects,
+selected by `plugins/registry.json`.
 
 | Example | Coverage |
 | --- | --- |
@@ -38,3 +38,12 @@ registry, checkpoint and machine-profile overrides without changing root
 registration. Model plugin category examples
 describe local extensions; they are templates requiring appropriate checkpoints,
 datasets and benchmark input contracts before execution.
+
+
+[`module-extensions/metric-example/`](module-extensions/metric-example/README.md)
+and [`module-extensions/report-example/`](module-extensions/report-example/README.md)
+are wheelable module authoring templates. The separately hosted
+[weighted trace length module](https://github.com/kon0327/ovlab-module-trace-length)
+provides a concrete optional Git-based integration. Follow the
+[developer workflow](../docs/EXTENSION_DEVELOPMENT.md) for SDK versions, CPU CI,
+source updates and the complete paired CPU example.

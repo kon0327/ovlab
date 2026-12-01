@@ -30,7 +30,7 @@ def run(arguments, **kwargs):
     return result.stdout
 
 
-def check(project, *, library_imports=()):
+def check(project, *, library_imports=(), companion_projects=()):
     project = Path(project).resolve()
     environment = dict(os.environ, PIP_DISABLE_PIP_VERSION_CHECK='1', PYTHONDONTWRITEBYTECODE='1')
     with tempfile.TemporaryDirectory(prefix='ovlab-project-check-') as temporary:
@@ -83,10 +83,18 @@ def check(project, *, library_imports=()):
             registry = host / 'registry.json'
             projects = {name: {'source': {'kind': 'local', 'path': str(ROOT / 'modules' / name)}}
                         for name in ('metrics-standard', 'reports-standard')}
+            companions = []
+            for path in companion_projects:
+                path = Path(path).resolve()
+                companion = json.loads((path / 'extension.json').read_text())['id']
+                if companion in projects or companion == original['id']:
+                    raise ValueError(f'conflicting companion project: {companion}')
+                projects[companion] = {'source': {'kind': 'local', 'path': str(path)}}
+                companions.append(companion)
             projects[original['id']] = {'source': {'kind': 'local', 'path': str(packaged)}}
             registry.write_text(json.dumps({'schema_version': 'ovlab.extensions/v1', 'projects': projects}))
             with registry_scope(host, {'OVLAB_EXTENSION_REGISTRY': str(registry)}):
-                prepare_projects(host, [original['id']], controls=True)
+                prepare_projects(host, [original['id'], *companions], controls=True)
                 result = check_project(host, original['id'], category=original['category'])
                 # Verify recipe and lock files are shipped, even for roles not
                 # used by a particular configuration template.
@@ -104,8 +112,13 @@ def main():
     parser.add_argument('project', type=Path)
     parser.add_argument('--library-import', action='append', default=[],
                         help='installed library control module to import; repeat for libraries without a manifest')
+    parser.add_argument('--companion-project', type=Path, action='append', default=[],
+                        help='explicit local project/fixture needed by cross-project configuration examples')
     args = parser.parse_args()
-    print(json.dumps(check(args.project, library_imports=args.library_import), indent=2))
+    if args.library_import and args.companion_project:
+        parser.error('companion projects apply to extensions, not library import checks')
+    print(json.dumps(check(args.project, library_imports=args.library_import,
+                           companion_projects=args.companion_project), indent=2))
 
 
 if __name__ == '__main__':

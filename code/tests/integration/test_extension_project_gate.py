@@ -23,3 +23,11 @@ def test_gate_rejects_wheel_that_omits_project_assets(tmp_path):
     (source / 'setup.py').unlink()
     with pytest.raises(ValueError, match='complete extension project'):
         check(source)
+
+
+def test_paired_benchmark_example_declares_companion_explicitly():
+    result = check(ROOT / 'examples/benchmark-plugin',
+                   companion_projects=[ROOT / 'examples/policy-plugin'])
+    assert result['valid'] is True
+    assert {item['kind'] for item in result['template_checks']} == {'benchmark', 'experiment'}
+    assert all(item['complete'] for item in result['template_checks'])
