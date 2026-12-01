@@ -340,10 +340,12 @@ def _validate_builds(builds, sources, label):
 class ExtensionCatalog:
     """One explicit registration snapshot with lazy per-project discovery."""
 
-    def __init__(self, repository_root, document=None, registry_path=None, *, environment=None, offline=False):
+    def __init__(self, repository_root, document=None, registry_path=None, *, environment=None, offline=False,
+                 source_locations=()):
         self.root = Path(repository_root).resolve()
         self.path = globals()["registry_path"](self.root, registry_path, environment=environment)
         self.offline = offline
+        self._source_locations = tuple(source_locations)
         self.frozen = (self.root / "configs/.ovlab-bundle.json").is_file()
         self._frozen_snapshot = None
         if self.frozen:
@@ -352,6 +354,30 @@ class ExtensionCatalog:
                 self._frozen_snapshot = _read_json(lock_path)
         self._document = deepcopy(document) if document is not None else _read_json(self.path)
         self._validate_registry()
+
+    @classmethod
+    def from_runtime_registry(cls, repository_root, document):
+        """Read an image's resolved registry without changing source identities.
+
+        Build records identify staged Git sources even though Docker excludes
+        their .git directories. These explicit locations are distinct from a
+        mutable development external/ and never authorize host acquisition.
+        """
+        if document.get("schema_version") != "ovlab.plugins/v1":
+            return cls(repository_root, document=document)
+        from .plugin_sources import _destination
+        locations = []
+        for name, identity in document.get("source_identities", {}).items():
+            selection = document["sources"].get(name, {})
+            if (selection.get("kind") == "git" and identity == {
+                    "kind": "git", "url": selection["url"], "revision": selection["commit"]}):
+                path = _destination(repository_root, name)
+                if path.is_dir():
+                    locations.append(({key: selection[key] for key in ("kind", "url", "commit")}, path))
+        registrations = {"schema_version": REGISTRY_SCHEMA, "projects": {
+            name: {"source": document["sources"][item["source_id"]], "manifest": item["manifest"]}
+            for name, item in document.get("projects", {}).items()}}
+        return cls(repository_root, document=registrations, source_locations=locations)
 
     @property
     def document(self):
@@ -398,6 +424,13 @@ class ExtensionCatalog:
         return cache
 
     def _git_root(self, source, *, acquire):
+        selection = {key: source[key] for key in ("kind", "url", "commit")}
+        for bound_source, path in self._source_locations:
+            if bound_source == selection:
+                path = Path(path).resolve()
+                if not path.is_relative_to(self.root) or not path.is_dir():
+                    raise ConfigReferenceError("resolved extension source is missing or escapes its runtime root")
+                return path
         cache = self._cache(source)
         path = cache / "external/project"
         if path.is_symlink() or (cache / "external").is_symlink():

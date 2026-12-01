@@ -65,3 +65,18 @@ those gates are tracked separately below.
 | openvla-oft | [ovlab-plugin-openvla-oft](https://github.com/kon0327/ovlab-plugin-openvla-oft) | `279cba17230dcfebc648842fe96ddc746eaacfee` |
 | openvla-quic | [ovlab-plugin-openvla-quic](https://github.com/kon0327/ovlab-plugin-openvla-quic) | `599d010d21169488efb3b1057f08f3fb4a6f84c6` |
 | libero | [ovlab-plugin-libero](https://github.com/kon0327/ovlab-plugin-libero) | `dc28f8117766e95fd66e0074ec3f9ed6d2de52d9` |
+
+## Second review
+
+A real network-disabled policy-image check exposed a missing boundary: Git
+projects baked into an image were being looked up in the host manifest cache.
+The runtime projection now provides explicit locations backed by the build's
+recorded source identities. Project and support-library selections keep their
+Git URL/commit identities; no `.git` directory, installed-package fallback or
+network acquisition is needed. A regression fixture removes all original
+sources and Git caches, forbids Git calls, and checks both project and shared
+controls, including rejection of a mismatched recorded revision.
+
+The initial clean-checkout build at `7609df8` was stopped after this control
+check failed, before completing all recipes. It is diagnostic evidence, not a
+completed acceptance gate. Qualification resumes from the corrected commit.

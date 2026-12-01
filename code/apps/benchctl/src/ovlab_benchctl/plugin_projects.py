@@ -215,8 +215,7 @@ def project_root(name, root, registry, *, acquire=True):
     source = registry["sources"][source_id]
     if metadata.get("category") in {"plugin", "module"}:
         from .extensions import ExtensionCatalog
-        catalog = ExtensionCatalog(root, document={"schema_version": "ovlab.extensions/v1", "projects": {
-            name: {"source": source, "manifest": metadata["manifest"]}}})
+        catalog = ExtensionCatalog.from_runtime_registry(root, registry)
         # Neutral projects are acquired explicitly by host build/sync/register.
         # Read-only policy/training facades consume that same verified cache.
         return catalog.project_root(name)
@@ -283,7 +282,7 @@ def control_source_root(name, root, registry, *, acquire=True):
         return path
     if "/" in name:
         from .extensions import ExtensionCatalog
-        catalog = ExtensionCatalog(root, document={"schema_version": "ovlab.extensions/v1", "projects": {}})
+        catalog = ExtensionCatalog.from_runtime_registry(root, registry)
         return catalog._git_root(source, acquire=False)
     cache = root / "plugins/.cache/control" / name / source["commit"]
     for parent in (root / "plugins", root / "plugins/.cache", root / "plugins/.cache/control",

@@ -451,3 +451,50 @@ def test_configured_build_acquires_explicit_remote_configuration_closure(project
     assert {row['role'] for row in plans} == {'example-policy/policy-example', 'example-benchmark/benchmark-example'}
     assert len(list((root / 'plugins/.cache/extensions').iterdir())) == 1
     assert not (root / 'external').exists()
+
+
+def test_image_controls_keep_git_identities_without_git_or_host_sources(project, tmp_path, monkeypatch):
+    from copy import deepcopy
+    from ovlab_benchctl.extensions import ExtensionCatalog
+    from ovlab_benchctl.extension_sources import prepare_projects
+    from ovlab_benchctl.plugin_identity import registered_source_identities
+    from ovlab_benchctl.plugin_projects import project_root as runtime_project_root, control_source_root
+    from ovlab_benchctl.plugin_sources import managed_source_relative
+    root, source = project
+    support = tmp_path / 'support'
+    support.mkdir()
+    (support / 'library.py').write_text('VALUE = 1\n')
+    initialize(support)
+    manifest_path = source / 'extension.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest['sources']['support'] = {'kind': 'git', 'url': support.as_uri(), 'commit': git(support, 'rev-parse', 'HEAD')}
+    manifest['providers']['constant']['sources'] = ['support']
+    manifest['providers']['constant']['control_sources'] = ['support']
+    manifest['builds']['policy-example']['sources'] = ['support']
+    manifest_path.write_text(json.dumps(manifest))
+    _bind_unacquired_project(root, source)
+    prepare_projects(root, ['example-policy'])
+    catalog = ExtensionCatalog(root)
+    resolved = registry_document(root)
+    names = ['example-policy/self', 'example-policy/support']
+    resolved['source_identities'] = registered_source_identities(root, names, registry=resolved)
+    image = tmp_path / 'image'
+    for name in names:
+        shutil.copytree(catalog.source_root(name), image / managed_source_relative(name),
+                        ignore=shutil.ignore_patterns('.git', '__pycache__'))
+    # The original projects are unavailable; runtime has only staged sources.
+    shutil.rmtree(root / 'plugins/.cache')
+    shutil.rmtree(source)
+    shutil.rmtree(support)
+    monkeypatch.setattr('ovlab_benchctl.plugin_sources._git',
+                        lambda *args, **kwargs: pytest.fail('image control required Git'))
+    baked = ExtensionCatalog.from_runtime_registry(image, resolved)
+    assert baked.project_root('example-policy') == image / managed_source_relative(names[0])
+    assert runtime_project_root('example-policy', image, resolved) == baked.project_root('example-policy')
+    assert control_source_root(names[1], image, resolved) == image / managed_source_relative(names[1])
+    assert baked.project_sources('example-policy')[names[0]]['kind'] == 'git'
+    assert baked.project_sources('example-policy')[names[1]]['commit'] == manifest['sources']['support']['commit']
+    invalid = deepcopy(resolved)
+    invalid['source_identities'][names[0]]['revision'] = 'f' * 40
+    with pytest.raises(ConfigReferenceError, match='no cached manifest'):
+        ExtensionCatalog.from_runtime_registry(image, invalid).project_root('example-policy')

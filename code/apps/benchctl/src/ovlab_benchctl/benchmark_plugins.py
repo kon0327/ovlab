@@ -14,11 +14,7 @@ def extension_catalog(root):
     frozen = root / 'configs/extensions/registry.json'
     path = frozen if (root / 'configs/.ovlab-bundle.json').is_file() and frozen.is_file() else registry_path(root)
     document = read_document(path)
-    if document.get('schema_version') == 'ovlab.plugins/v1':
-        document = {'schema_version': 'ovlab.extensions/v1', 'projects': {
-            name: {'source': document['sources'][value['source_id']], 'manifest': value['manifest']}
-            for name,value in document.get('projects', {}).items()}}
-    return ExtensionCatalog(root, document=document)
+    return ExtensionCatalog.from_runtime_registry(root, document)
 
 
 @dataclass
