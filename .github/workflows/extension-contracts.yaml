@@ -20,6 +20,7 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
           OMP_NUM_THREADS: '1'
+          OVLAB_EXTENSION_REGISTRY: ${{ github.workspace }}/examples/benchmark-plugin/registry.json
         run: |
           PATH="$PWD/.venv/bin:$PATH" bash deploy/scripts/test.sh \
             code/tests/integration/test_extension_project_gate.py \

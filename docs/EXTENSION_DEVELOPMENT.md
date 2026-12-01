@@ -142,3 +142,9 @@ previously GPU-qualified production commits until a candidate passes those gates
 - Second review found that teaching-template wheels omitted their project
   resources. All four templates now ship manifests/defaults/build assets;
   the wheel gate verifies the installed closure after deleting build sources.
+
+The first hosted root gate exposed an undeclared dependency on the developer's
+cached production plugins in the test bootstrap. The root CPU job now selects
+its local CPU example registry explicitly; it starts without external sources
+or plugin caches. Standalone integration jobs use their private installed-wheel
+registries and passed the hosted gate independently.
