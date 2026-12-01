@@ -625,5 +625,6 @@ verification items from the module rollout are now closed.
 Model/benchmark repository extraction and explicit shared-library Git pins are
 implemented in the [plugin extraction log](PLUGIN_EXTRACTION.md). All ten images
 and their offline provider controls qualified from a clean GitHub checkout. The
-final real QuIC training/evaluation gate is waiting for an unrelated GPU job;
-the module rollout evidence above remains unchanged.
+final real QuIC training, checkpoint, LIBERO evaluation, metric recomputation
+and report/export integrity gate also passed; details are recorded in the
+extraction log. The module rollout evidence above remains unchanged.

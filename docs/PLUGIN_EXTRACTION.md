@@ -54,8 +54,8 @@ those gates are tracked separately below.
   resolved through the source catalog, with no network in the test runner.
 - Final regression: 1,620 passed, four optional cases skipped; dedicated browser
   gate: 11 passed. All ten production images and all provider controls qualified.
-- CPU evaluation/metrics/report/recompute passed; the real training/LIBERO GPU
-  workflow is waiting for unrelated GPU work. Its inputs are retained below.
+- CPU evaluation/metrics/report/recompute and the real training/LIBERO GPU
+  workflow passed, including checkpoint and canonical integrity verification.
 
 ## Published source pins
 
@@ -153,30 +153,24 @@ shared deployment scripts.
 | `libero/benchmark` | `sha256:78cb5c0f8a3fd2a12cd9b00aa51427afe5d0d06cae19f0936ff53e933966b4b8` |
 | `libero/dataset` | `sha256:fc8626feeac4f09db60b38f0f940d609c205575358b181310934860ed0e3b24f` |
 
-### Remaining gate: real QuIC training and LIBERO evaluation
+### Real QuIC training and LIBERO evaluation
 
-The GPU workflow has **not started**. Its resource guard found another training
-process, `quic_wc.pilot.recover train` (PID 3360471), occupying almost all 24 GiB
-and 100% GPU compute. That process is outside this qualification and was left
-running. Image/SDK checks and CPU evaluation/report qualification do not establish
-that this final GPU workflow has passed.
+After the GPU was released, the full workflow passed on the clean checkout at
+`beaaed4f436124b67239ab9cf9f2977ca9e2a19c`:
 
-The exact workflow, local profile, Compose environment and isolated dataset
-copy are ready under `qualification-final/`. The new Git LIBERO provider reused
-the existing immutable dataset identity `dataset-49cb996a15354c54e8e10324ee3ee40f`
-and verified all **68 copied files**. Copies share no inodes with the original
-store. Original datasets and checkpoint cache were not modified.
+- Workflow: `github-pinned-plugins-smoke_2026-12-01_11-13-35_dc1915233f`.
+- QuIC training completed three optimizer steps and produced verified checkpoint
+  `checkpoint-ff7e47a09d0e95dd309813e30a427b5d` (10 verified files).
+- LIBERO evaluated that checkpoint for one episode and one task. The canonical
+  run and complete workflow passed integrity verification.
+- Independent metric recomputation agreed at episode and task scopes. Training
+  and evaluation reports and isolated exports passed verification.
+- All **28 training** and **43 evaluation** canonical files remained unchanged
+  throughout verification. The checkout stayed clean and had no root `external/`.
 
-After the GPU is free, resume the prepared gate with:
-
-```bash
-python /tmp/ovlab-plugin-extraction-20261201/gpu_smoke.py
-```
-
-It runs three optimizer steps, finalizes a checkpoint, evaluates it in native
-LIBERO, and verifies training/evaluation canonical evidence, checkpoint identity,
-workflow integrity, exact metric recomputation, reports and isolated exports.
-The script requires at least 21,000 MiB free and never stops another job.
+This short smoke establishes integration and artifact integrity, not model
+quality. Evidence, logs, the trained checkpoint, canonical runs and reports are
+retained in `/tmp/ovlab-plugin-extraction-20261201/qualification-final/`.
 
 ### Cleanup
 
@@ -185,5 +179,6 @@ base-image tags were removed. Test-owned `configs/.tests` was removed. Docker
 retains only the two pre-existing stopped user containers and their original
 RPC volume; no qualification containers or volumes remain. Production images,
 exact metric/report execution images, canonical CPU evidence and receipts remain.
-The final checkout and independent dataset copy are deliberately retained for
-the pending GPU gate. The main worktree is clean after this evidence commit.
+After the GPU gate, the temporary checkout and isolated dataset and base-weight
+copies were removed. The trained checkpoint, canonical runs, reports, module
+artifacts and qualification evidence remain for inspection.
