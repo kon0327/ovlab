@@ -1,0 +1,7 @@
+include extension.json README.md pyproject.toml setup.py
+recursive-include configs *
+recursive-include src *.py *.json
+include Dockerfile registry.json configure.py
+recursive-include fixtures *
+global-exclude *.pyc
+global-exclude __pycache__

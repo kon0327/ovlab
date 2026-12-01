@@ -1,0 +1,27 @@
+name: Extension contracts
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r deploy/locks/extension-ci.requirements.txt
+      - name: Independent module wheels and Git workers
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          OMP_NUM_THREADS: '1'
+        run: |
+          PATH="$PWD/.venv/bin:$PATH" bash deploy/scripts/test.sh \
+            code/tests/integration/test_extension_project_gate.py \
+            code/tests/integration/test_cpu_extension_examples.py \
+            code/tests/integration/test_registered_git_extension.py -q -p no:cacheprovider

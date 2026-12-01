@@ -107,3 +107,38 @@ original template location.
 - Receipts and durable runs: `/tmp/ovlab-developer-20261201/`. Compose removed
   owned evaluation containers/volumes. Developer workspaces remain temporarily
   for the following module and CI stages and are removed after final replay.
+
+## CPU CI for an independent project
+
+`python deploy/scripts/check-extension-project.py /absolute/project` is the
+common gate, run from a pinned OVLAB checkout. It builds in a temporary copy,
+checks importable wheel modules, installs the wheel, deletes its build source,
+and checks the installed manifest, declared configuration templates, every
+provider control contract, Docker recipes and lock files. It acquires only
+explicit control dependencies, never model weights or native upstream sources.
+A library without a manifest uses repeated `--library-import MODULE` options.
+All temporary build/cache files are removed even on failure.
+
+Install `deploy/locks/extension-ci.requirements.txt` into a fresh Python 3.10
+virtual environment first. These are CPU gate dependencies; they do not replace
+plugin runtime locks. Project-specific tests run in addition to this shared
+gate. The repository workflow also tests Git pinning and frozen SDK workers.
+
+Each integration CI checks out its own candidate and a full OVLAB commit. The
+SDK pin must be updated deliberately and checked before release; testing a
+moving framework branch would conceal compatibility drift. Workflow actions
+are pinned by full commit, credentials are not persisted, and jobs have read-only
+contents permission, following [GitHub's workflow security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+CPU CI reports `runtime_tested: false`; real native image and GPU qualification
+remain separate release requirements. The registry continues to select the
+previously GPU-qualified production commits until a candidate passes those gates.
+
+### Stage 2 — 2026-12-01
+
+- Fresh virtual environment contains only the pinned CPU gate dependencies;
+  all five published projects passed wheel/control checks without Torch.
+- Root CI integration gate: nine passed, including missing-wheel-asset rejection,
+  CPU example composition, immutable Git selection and source-free workers.
+- Second review found that teaching-template wheels omitted their project
+  resources. All four templates now ship manifests/defaults/build assets;
+  the wheel gate verifies the installed closure after deleting build sources.

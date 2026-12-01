@@ -1,0 +1,7 @@
+# CPU control/packaging gate only. Native runtimes use their own image locks.
+setuptools==75.8.2
+wheel==0.45.1
+numpy==1.26.4
+PyYAML==6.0.2
+packaging==24.2
+pytest==8.3.5

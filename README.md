@@ -33,7 +33,9 @@ export. See its [usage guide](code/apps/workflow-builder/README.md).
 The experiment runner and benchmark adapter execute together in a runner process or container. Each VLA implementation runs independently as a policy service, communicating through a dependency-light policy protocol. This separation allows Vanilla, LoRA, OFT, and QuIC implementations to keep distinct dependency environments.
 
 Model and benchmark implementations connect through independent, versioned SDKs
-and one [extension registry](docs/EXTENSION_ARCHITECTURE.md). The registry binds
+and one [extension registry](docs/EXTENSION_ARCHITECTURE.md).
+The [developer workflow](docs/EXTENSION_DEVELOPMENT.md) covers independent
+projects, CPU qualification, CI and reviewed source updates. The registry binds
 each project to a Git commit or local directory; its manifest owns typed provider
 declarations, source pins, defaults and image recipes. All published projects use
 `extension.json`; the [LIBERO project](https://github.com/kon0327/ovlab-plugin-libero/blob/main/README.md) uses
