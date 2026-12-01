@@ -138,3 +138,19 @@ def test_build_registry_identity_ignores_unselected_registration_and_host_locati
     second = ExtensionCatalog(other, document=after).snapshot(build_refs=['sample/worker'])
     assert first.sha256 == second.sha256
     assert str(root) not in json.dumps(first.lock)
+
+
+def test_checkpoint_validation_cannot_load_an_unstaged_model_from_image_inventory(tmp_path):
+    from ovlab_benchctl.policy_plugins import checkpoint_validator
+    registry = {'plugins': {
+        'unavailable': {'id': 'unavailable', 'family': 'dense', 'project': 'other', 'entrypoint': 'missing:plugin'},
+        'available': {'id': 'available', 'family': 'adapted', 'project': 'own', 'entrypoint': 'selected:plugin',
+                      'artifact_forms': ['merged']}},
+        'projects': {'other': {'source_id': 'other/self'}, 'own': {'source_id': 'own/self'}},
+        'source_identities': {'own/self': {'kind': 'git', 'url': 'https://example.invalid/own.git', 'revision': 'a' * 40}}}
+    checkpoint = {'method': {'family': 'dense'}, 'artifact': {'form': 'merged'}}
+    owner = checkpoint_validator(checkpoint, tmp_path, registry=registry)
+    assert owner.descriptor['id'] == 'available'
+    # Host registrations without an image closure still select the method owner.
+    del registry['source_identities']
+    assert checkpoint_validator(checkpoint, tmp_path, registry=registry).descriptor['id'] == 'unavailable'

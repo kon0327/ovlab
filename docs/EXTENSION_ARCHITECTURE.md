@@ -6,6 +6,10 @@ It is a development plan and evidence log; qualification applies to the exact
 gates and runs recorded below. The starting revision is `6196ecb` on
 `feat/benchmark-plugin-architecture`.
 
+Later phases are recorded in [the module implementation log](MODULE_ARCHITECTURE.md)
+and [standalone plugin extraction](PLUGIN_EXTRACTION.md). The scope statements
+below describe this earlier migration stage.
+
 ## Scope and ownership
 
 A project has a category (`plugin` or `module`). Its providers have explicit

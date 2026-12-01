@@ -192,12 +192,10 @@ def build_images(repository_root, roles=None, *, offline=False, dry_run=False, i
             registry_path = Path(temporary) / "plugin-registry.json"
             image_registry = deepcopy(registry)
             from .plugin_identity import source_identities
-            image_registry["source_identities"] = source_identities(registry, rows)
             for row in rows:
                 if row["kind"] == "local":
                     from .plugin_sources import managed_source_relative
                     image_registry["sources"][row["id"]]["path"] = f"/opt/ovlab/{managed_source_relative(row['id'])}"
-            registry_path.write_text(json.dumps(image_registry, sort_keys=True))
             config_path = None
             if bundle is not None:
                 config_path = Path(temporary) / "config-bundle.tar"
@@ -209,6 +207,10 @@ def build_images(repository_root, roles=None, *, offline=False, dry_run=False, i
             for plan in plans:
                 role, image = plan["role"], plan["image"]
                 build = registry["builds"][role]
+                # Every image may describe the global registration inventory,
+                # but only its own recipe closure provides installed hooks.
+                image_registry["source_identities"] = source_identities(registry, plan["sources"])
+                registry_path.write_text(json.dumps(image_registry, sort_keys=True))
                 recipe = Path(plan["dockerfile"]).read_text()
                 if bundle is not None and any(value not in recipe for value in ("ovlab_config_bundle", "OVLAB_CONFIG_BUNDLE_SHA256")):
                     raise ConfigCompatibilityError(f"configured build recipe for {role} must consume ovlab_config_bundle and its OVLAB_CONFIG_BUNDLE_SHA256 build argument")

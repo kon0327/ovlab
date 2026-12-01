@@ -472,6 +472,11 @@ def checkpoint_validator(entry, repository_root=None, *, registry=None):
     root = _root(repository_root)
     registry = registry_document(root) if registry is None else registry
     candidates = [descriptor for descriptor in registry["plugins"].values() if descriptor.get("entrypoint")]
+    identities = registry.get("source_identities")
+    if identities is not None:
+        candidates = [descriptor for descriptor in candidates
+                      if not descriptor.get("project") or
+                      registry["projects"][descriptor["project"]]["source_id"] in identities]
     family = entry.get("method", {}).get("family")
     form = entry.get("artifact", {}).get("form")
     matches = [descriptor for descriptor in candidates if family and descriptor["family"] == family]

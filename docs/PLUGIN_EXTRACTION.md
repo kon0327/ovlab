@@ -80,3 +80,42 @@ controls, including rejection of a mismatched recorded revision.
 The initial clean-checkout build at `7609df8` was stopped after this control
 check failed, before completing all recipes. It is diagnostic evidence, not a
 completed acceptance gate. Qualification resumes from the corrected commit.
+
+## Regression and CPU qualification
+
+- Full regression: 1,599 passed and four optional cases skipped in the restricted
+  environment. Local socket restrictions caused the RPC/HTTP failures; rerunning
+  the affected suites with socket access, together with all acquisition,
+  configuration, packaging and embedded-source checks, passed **241 tests**.
+- Standalone project packaging: **6 passed**. Workflow editor: **21 passed**.
+- Dedicated Chromium report suite: **11 passed, zero skipped**.
+- Clean GitHub checkout CPU example: independently built policy/benchmark
+  services, evaluation, metric execution, report, canonical verification,
+  isolated export and independent recomputation all passed. All **58 canonical
+  files** remained unchanged; checkout stayed clean and had no root `external/`.
+- Production image and real QuIC/LIBERO workflow qualification are in progress.
+
+Qualification receipts and logs are retained outside the checkout under
+`/tmp/ovlab-plugin-extraction-20261201/`. User data and development sources are
+not qualification workspaces.
+
+The second clean build completed all **10 images** at `058ad2a` in 1,445.6 s,
+with a clean checkout and no root `external/`. The isolated control gate then
+exposed a further image-scope bug: the shared build registry marked sources for
+all ten recipes as installed in every image. Checkpoint-catalog validation in
+QuIC selected a different model's validator from that inventory. Build records
+now identify only each recipe's own source closure; checkpoint dispatch honors
+that installed closure. No concrete model names were added to core dispatch.
+
+The corrected QuIC control path passed a diagnostic read-only overlay check;
+this is recorded separately from clean image acceptance. Focused source/build/
+training-discovery tests passed **48 cases**. Final cleanup also removed ambient
+plugin-directory scanning and framework-version coupling to independently
+released plugin recipes; its **180 tests** passed.
+
+The scoped diagnostic gate then passed on **all nine plugin images**, including
+all declared policy, benchmark and dataset SDK providers, with networking and
+GPU disabled. Checkpoint/source/configuration regression passed **201 tests**.
+The final acceptance build repeats the standard recipes from another empty
+GitHub checkout with the scope fix embedded; diagnostic mounts are not used in
+that gate.

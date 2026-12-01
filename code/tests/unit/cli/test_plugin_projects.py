@@ -178,6 +178,11 @@ def test_build_bakes_explicit_user_extensions_and_selected_plugin(project, monke
             if value != '--secret':
                 continue
             declaration = command[index + 1]
+            if declaration.startswith('id=ovlab_plugin_registry,'):
+                image_registry = json.loads(Path(declaration.split('src=', 1)[1]).read_text())
+                image = command[command.index('--tag') + 1]
+                owner = 'example-policy' if image == 'ovlab-policy-example:local' else 'example-benchmark'
+                assert set(image_registry['source_identities']) == {owner + '/self'}
             if declaration.startswith('id=ovlab_config_bundle,'):
                 archive_path = Path(declaration.split('src=', 1)[1])
                 archives.append(archive_path)

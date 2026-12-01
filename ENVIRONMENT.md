@@ -26,8 +26,13 @@ available to the host; the selected project loader exposes its source or install
 distribution without making the core depend on that package. Upstream model
 dependencies stay in their Docker image. For direct Python development, clone the selected plugin and its declared support
 library into your own workspace and install their local paths explicitly, for
-example `python -m pip install --no-deps -e /work/ovlab-openvla-support
--e /work/ovlab-plugin-openvla`. Install the declared lightweight dependencies in
+example:
+
+```bash
+python -m pip install --no-deps -e /work/ovlab-openvla-support -e /work/ovlab-plugin-openvla
+```
+
+Install the declared lightweight dependencies in
 that environment first. OVLAB's core does not import these as implicit installed
 fallbacks: select local source paths explicitly in your user registry.
 
