@@ -1,4 +1,6 @@
 """Configuration composition and runtime contracts, independent of study presets."""
+
+from helpers.extension_projects import project_root, local_registry
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -36,7 +38,7 @@ def workspace(tmp_path):
     (root / "configs/plugins").mkdir(parents=True)
     (root / "experiments").mkdir()
     shutil.copytree(REPOSITORY / "config", root / "config")
-    registry = json.loads((REPOSITORY / "plugins/registry.json").read_text())
+    registry = local_registry()
     for source in registry.get("infrastructure", {}).get("sources", {}).values():
         if source["kind"] == "local": source["path"] = str(REPOSITORY / source["path"])
     for entry in registry["projects"].values():
@@ -300,7 +302,7 @@ def test_deployment_profile_must_match_policy(workspace, tmp_path):
 
 def test_unsupported_renderer_is_rejected_without_native_imports(workspace, tmp_path):
     experiment = scenario(workspace)
-    renderer = write(workspace, "configs/execution/invalid.yaml", load(REPOSITORY / "plugins/libero/configs/execution/egl.yaml"))
+    renderer = write(workspace, "configs/execution/invalid.yaml", load(project_root('libero') / 'configs/execution/egl.yaml'))
     update(renderer, lambda d: d["execution"]["libero"]["renderer"].update(backend="vulkan"))
     before = {name for name in sys.modules if name in {"mujoco", "robosuite"} or name.startswith("libero.libero")}
     with pytest.raises(ConfigSchemaError, match="egl, glfw"):
@@ -352,7 +354,7 @@ def test_cross_component_camera_mismatch_is_rejected(workspace, tmp_path):
 
 def test_cross_component_action_convention_mismatch_is_rejected(workspace, tmp_path):
     experiment = scenario(workspace)
-    action = write(workspace, "configs/interfaces/custom.yaml", load(REPOSITORY / "plugins/libero/configs/interfaces/osc-pose-v1.yaml"))
+    action = write(workspace, "configs/interfaces/custom.yaml", load(project_root('libero') / 'configs/interfaces/osc-pose-v1.yaml'))
     update(action, lambda d: d.update(gripper_convention="open_positive"))
     update(workspace / "configs/policy/local.yaml", lambda d: d["settings"].update(action={"action_interface": "interfaces/custom.yaml"}))
     with pytest.raises(ConfigCompatibilityError, match="native action interface"):

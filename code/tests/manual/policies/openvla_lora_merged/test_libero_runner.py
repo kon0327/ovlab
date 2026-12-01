@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from helpers.extension_projects import project_root
+
 from dataclasses import replace
 
 import json
@@ -76,7 +78,7 @@ def _service_process(socket_path: Path, log_path: Path) -> OwnedPolicyServicePro
         "--socket",
         str(socket_path),
         "--registry",
-        str(REPOSITORY / "plugins/openvla/configs/registry/default.yaml"),
+        str(project_root('openvla') / 'configs/registry/default.yaml'),
         "--resource-id",
         "openvla-7b-finetuned-libero-10",
         "--unnorm-key",

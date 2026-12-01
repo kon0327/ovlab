@@ -3,29 +3,30 @@
   "projects": {
     "openvla": {
       "source": {
-        "kind": "local",
-        "path": "plugins/openvla"
-      },
-      "manifest": "plugin.json"
+        "kind": "git",
+        "url": "https://github.com/kon0327/ovlab-plugin-openvla.git",
+        "commit": "1af61a14fdc94b694e92d7c2fa044d5765db8d62"
+      }
     },
     "openvla-oft": {
       "source": {
-        "kind": "local",
-        "path": "plugins/openvla-oft"
-      },
-      "manifest": "plugin.json"
+        "kind": "git",
+        "url": "https://github.com/kon0327/ovlab-plugin-openvla-oft.git",
+        "commit": "279cba17230dcfebc648842fe96ddc746eaacfee"
+      }
     },
     "openvla-quic": {
       "source": {
-        "kind": "local",
-        "path": "plugins/openvla-quic"
-      },
-      "manifest": "plugin.json"
+        "kind": "git",
+        "url": "https://github.com/kon0327/ovlab-plugin-openvla-quic.git",
+        "commit": "599d010d21169488efb3b1057f08f3fb4a6f84c6"
+      }
     },
     "libero": {
       "source": {
-        "kind": "local",
-        "path": "plugins/libero"
+        "kind": "git",
+        "url": "https://github.com/kon0327/ovlab-plugin-libero.git",
+        "commit": "dc28f8117766e95fd66e0074ec3f9ed6d2de52d9"
       }
     },
     "metrics-standard": {

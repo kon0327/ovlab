@@ -1,6 +1,6 @@
 # QuIC model plugin runtime
 
-The independent [`openvla-quic` project](../../plugins/openvla-quic/README.md)
+The independent [`openvla-quic` project](https://github.com/kon0327/ovlab-plugin-openvla-quic/blob/main/README.md)
 owns its policy, training and checkpoint-finalizer recipes. Its manifest declares
 pinned upstream OpenVLA-QuIC and QuIC-PEFT sources plus the shared OpenVLA support
 package. OVLAB acquires those dependencies through the same source interface as
@@ -32,7 +32,7 @@ plugin://openvla-quic/evaluate/default.yaml
 Train/evaluate defaults are fragments completed by an experiment. Task selection,
 smoke limits and ablations belong to ignored user experiments, rather than the
 plugin's shipped defaults. Each supported category has one commented example in
-`plugins/openvla-quic/examples/`.
+the project's [`examples/`](https://github.com/kon0327/ovlab-plugin-openvla-quic/tree/main/examples/).
 
 The policy default intentionally contains no fabricated adapter path or SHA.
 `checkpoint_from` binds the finalized adapter from a selected training phase and
@@ -49,7 +49,7 @@ machine-local adapter location; it does not replace identity verification.
 
 ## Dependency and finalization boundaries
 
-QuIC locks live in [`plugins/openvla-quic/locks/`](../../plugins/openvla-quic/locks/).
+QuIC locks live in [`plugins/openvla-quic/locks/`](https://github.com/kon0327/ovlab-plugin-openvla-quic/tree/main/locks/).
 They select the standard Transformers runtime and exclude the OFT-specific
 Transformers fork. Policy/training roles include the preprocessing and tensor
 libraries they need; rollout environments remain in the benchmark image. Every

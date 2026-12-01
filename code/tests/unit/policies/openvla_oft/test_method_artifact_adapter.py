@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from helpers.extension_projects import project_root
+
 from dataclasses import replace
 from pathlib import Path
 import json
@@ -30,7 +32,7 @@ def test_policy_service_entrypoint_imports_without_loading_the_model():
 
 
 def test_recorded_oft_source_commit_matches_the_plugin_pin():
-    manifest = json.loads((REPOSITORY / "plugins/openvla-oft/plugin.json").read_text())
+    manifest = json.loads((project_root('openvla-oft') / 'extension.json').read_text())
     actual = manifest["sources"]["openvla-oft"]["commit"]
     assert OPENVLA_OFT_GIT_COMMIT == actual
     assert _resolved().policy_settings.artifact.method["training_provenance"]["source_commit"] == actual

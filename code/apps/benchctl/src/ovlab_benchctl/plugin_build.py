@@ -113,6 +113,9 @@ def _plans(root, selected, registry, rows, *, dry_run):
 def build_images(repository_root, roles=None, *, offline=False, dry_run=False, isolated_sources=True,
                  config=None, execution_profile=None, runner=subprocess.run):
     root = Path(repository_root).resolve()
+    from .extension_sources import prepare_build_sources
+    prepare_build_sources(root, roles, config=config, execution_profile=execution_profile,
+                          offline=offline, dry_run=dry_run)
     registry = registry_document(root, offline=offline or dry_run)
     from .policy_plugins import resolve_build_role
     selected = list(registry["builds"]) if roles is None else list(dict.fromkeys(resolve_build_role(role, registry) for role in roles))

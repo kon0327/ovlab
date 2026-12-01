@@ -138,6 +138,9 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--offline", action="store_true")
         if name in {"sync", "build"}:
             command.add_argument("--dry-run", action="store_true")
+        if name == "sync":
+            command.add_argument("--controls-only", action="store_true",
+                                 help="acquire project manifests and SDK controls into the ignored cache; leave external/ untouched")
         if name == "build":
             command.add_argument("--config", help="experiment/deployment configuration to resolve and include in the image")
             command.add_argument("--execution-profile", help="execution profile included with --config")
@@ -1230,10 +1233,17 @@ def _dispatch(args):
             elif args.plugin_command == "check":
                 result = check_project(root, selection)
             else:
+                from .extension_sources import prepare_projects
+                prepare_projects(root, [selection] if selection else None, offline=args.offline,
+                                 controls=not args.dry_run, acquire=not args.dry_run)
                 registry = registry_document(root)
                 if args.plugin_command == "sync":
-                    sources = project_sources(registry, selection) if selection else None
-                    result = sync_sources(root, sources, offline=args.offline, dry_run=args.dry_run)
+                    if args.controls_only:
+                        result = [inspect_project(root, project) for project in registry["projects"]
+                                  if selection is None or selection == project]
+                    else:
+                        sources = project_sources(registry, selection) if selection else None
+                        result = sync_sources(root, sources, offline=args.offline, dry_run=args.dry_run)
                 else:
                     roles = project_roles(registry, selection)
                     if selection and not roles:

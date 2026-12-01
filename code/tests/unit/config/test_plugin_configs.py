@@ -1,4 +1,6 @@
 """Project-owned config inheritance and frozen worker handoff."""
+
+from helpers.extension_projects import local_registry
 from pathlib import Path
 import json
 import os
@@ -83,7 +85,7 @@ def test_bundle_contains_project_code_configs_and_resolves_without_original_proj
     (root / "configs/plugins").mkdir(parents=True)
     (root / "examples").mkdir()
     shutil.copytree(ROOT / "config", root / "config")
-    registry = json.loads((ROOT / "plugins/registry.json").read_text())
+    registry = local_registry()
     for source in registry.get("infrastructure", {}).get("sources", {}).values():
         if source["kind"] == "local": source["path"] = str(ROOT / source["path"])
     for item in registry["projects"].values():

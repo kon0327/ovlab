@@ -42,8 +42,8 @@ OpenVLA supports LoRA and full fine-tuning. OpenVLA-QuIC supports its own adapte
 training. OFT currently supports inference only. Quantization and adaptation
 support is declared in each plugin manifest and validated by that plugin;
 unsupported combinations fail rather than silently selecting another method.
-See [OpenVLA](plugins/openvla/README.md), [OFT](plugins/openvla-oft/README.md) and
-[QuIC](plugins/openvla-quic/README.md).
+See [OpenVLA](https://github.com/kon0327/ovlab-plugin-openvla/blob/main/README.md), [OFT](https://github.com/kon0327/ovlab-plugin-openvla-oft/blob/main/README.md) and
+[QuIC](https://github.com/kon0327/ovlab-plugin-openvla-quic/blob/main/README.md).
 
 Local extensions can `extends: plugin://openvla/train/default.yaml` and supply
 only their changed fields. Select the extension explicitly in your workflow.

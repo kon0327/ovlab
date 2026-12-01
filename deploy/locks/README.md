@@ -3,10 +3,10 @@
 This directory owns infrastructure locks for the reporting image. Benchmark,
 dataset and model runtime/training/finalizer locks live in their projects:
 
-- [`plugins/libero/locks/`](../../plugins/libero/locks/) for benchmark and dataset.
-- [`plugins/openvla/locks/`](../../plugins/openvla/locks/) for Vanilla and LoRA.
-- [`plugins/openvla-oft/locks/`](../../plugins/openvla-oft/locks/) for native OFT.
-- [`plugins/openvla-quic/locks/`](../../plugins/openvla-quic/locks/) for QuIC.
+- [`plugins/libero/locks/`](https://github.com/kon0327/ovlab-plugin-libero/tree/main/locks/) for benchmark and dataset.
+- [`plugins/openvla/locks/`](https://github.com/kon0327/ovlab-plugin-openvla/tree/main/locks/) for Vanilla and LoRA.
+- [`plugins/openvla-oft/locks/`](https://github.com/kon0327/ovlab-plugin-openvla-oft/tree/main/locks/) for native OFT.
+- [`plugins/openvla-quic/locks/`](https://github.com/kon0327/ovlab-plugin-openvla-quic/tree/main/locks/) for QuIC.
 
 Each `*.in` describes a reviewed dependency set. Its PEP 751 `*.pylock.toml`
 records immutable artifacts and hashes; the corresponding `*.requirements.txt`
@@ -18,8 +18,8 @@ checks and integration smoke.
 For example, using the target Python runtime:
 
 ```bash
-python -m pip lock --output plugins/libero/locks/benchmark.pylock.toml -r plugins/libero/locks/benchmark.in
-python deploy/scripts/render_requirements_lock.py plugins/libero/locks/benchmark.pylock.toml plugins/libero/locks/benchmark.requirements.txt
+python -m pip lock --output /work/ovlab-plugin-libero/locks/benchmark.pylock.toml -r /work/ovlab-plugin-libero/locks/benchmark.in
+python deploy/scripts/render_requirements_lock.py /work/ovlab-plugin-libero/locks/benchmark.pylock.toml /work/ovlab-plugin-libero/locks/benchmark.requirements.txt
 ```
 
 The benchmark closure explicitly selects headless runtime dependencies instead

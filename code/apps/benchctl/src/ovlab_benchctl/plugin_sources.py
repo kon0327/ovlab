@@ -166,6 +166,16 @@ def _sync_git(root, name, source, offline, git_cache_root=None):
     fetch_from = "origin"
     if offline:
         cached = _destination(git_cache_root, name) if git_cache_root is not None else None
+        if (cached is None or not (cached / ".git").exists()) and git_cache_root is not None:
+            # A clean checkout may have acquired registered controls without
+            # ever materializing a development external/ workspace.
+            from .extensions import ExtensionCatalog
+            catalog = ExtensionCatalog(git_cache_root, document={
+                "schema_version": "ovlab.extensions/v1", "projects": {}}, offline=True)
+            try:
+                cached = catalog._git_root(source, acquire=False)
+            except ConfigReferenceError:
+                cached = None
         if (cached is None or not (cached / ".git").exists()
                 or _git(cached, "cat-file", "-t", source["commit"], check=False) != "commit"):
             raise ConfigReferenceError(f"source {name}@{source['commit']} is unavailable offline; sync it first")

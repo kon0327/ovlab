@@ -5,9 +5,9 @@ Model runtime recipes live with their independently registered plugin projects:
 
 | Project | Recipes |
 | --- | --- |
-| [`openvla`](../../plugins/openvla/README.md) | Vanilla/LoRA policy, reference training, checkpoint finalizer. |
-| [`openvla-oft`](../../plugins/openvla-oft/README.md) | Native OFT policy. |
-| [`openvla-quic`](../../plugins/openvla-quic/README.md) | QuIC policy, training and checkpoint finalizer. |
+| [`openvla`](https://github.com/kon0327/ovlab-plugin-openvla/blob/main/README.md) | Vanilla/LoRA policy, reference training, checkpoint finalizer. |
+| [`openvla-oft`](https://github.com/kon0327/ovlab-plugin-openvla-oft/blob/main/README.md) | Native OFT policy. |
+| [`openvla-quic`](https://github.com/kon0327/ovlab-plugin-openvla-quic/blob/main/README.md) | QuIC policy, training and checkpoint finalizer. |
 
 Build recipes and their dependency locks are selected by the plugin registry.
 Shared support code is installed through explicitly declared sources; the core

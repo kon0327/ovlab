@@ -49,7 +49,7 @@ hostitelského modelu.
 | `action` | Poslední jazykové vrstvy nebo lm head | posledních `action_proximal_last_n` vrstev |
 
 Rozhraní pro klasifikaci regionů je implementované v
-[quic_experiments.py](../plugins/_shared/openvla-support/src/ovlab_openvla_training/quic_experiments.py).
+[quic_experiments.py](https://github.com/kon0327/ovlab-openvla-support/blob/main/src/ovlab_openvla_training/quic_experiments.py).
 `language_model.lm_head` je automaticky klasifikován jako `action`.
 
 ### QP profily
@@ -158,7 +158,7 @@ PLACEMENTS = {
 }
 ```
 
-Zdroj: [quic_experiments.py](../plugins/_shared/openvla-support/src/ovlab_openvla_training/quic_experiments.py).
+Zdroj: [quic_experiments.py](https://github.com/kon0327/ovlab-openvla-support/blob/main/src/ovlab_openvla_training/quic_experiments.py).
 
 ## Společná konfigurace hostitele a dat
 

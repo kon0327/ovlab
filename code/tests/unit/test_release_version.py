@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from helpers.extension_projects import project_root
+
 from pathlib import Path
 import re
 
@@ -61,7 +63,7 @@ def test_internal_distribution_requirements_do_not_accept_an_older_release() -> 
 def test_container_images_publish_the_same_release_version() -> None:
     version = (REPOSITORY / "VERSION").read_text(encoding="utf-8").strip()
     dockerfiles = sorted((REPOSITORY / "deploy/docker").glob("Dockerfile.*"))
-    dockerfiles += sorted((REPOSITORY / "plugins/openvla/docker").glob("Dockerfile.*"))
+    dockerfiles += sorted((project_root('openvla') / 'docker').glob("Dockerfile.*"))
     assert dockerfiles
     for dockerfile in dockerfiles:
         source = dockerfile.read_text(encoding="utf-8")

@@ -213,6 +213,13 @@ def project_root(name, root, registry, *, acquire=True):
         raise ConfigReferenceError(f"project {name} is missing from the frozen bundle")
     source_id = metadata["source_id"]
     source = registry["sources"][source_id]
+    if metadata.get("category") in {"plugin", "module"}:
+        from .extensions import ExtensionCatalog
+        catalog = ExtensionCatalog(root, document={"schema_version": "ovlab.extensions/v1", "projects": {
+            name: {"source": source, "manifest": metadata["manifest"]}}})
+        # Neutral projects are acquired explicitly by host build/sync/register.
+        # Read-only policy/training facades consume that same verified cache.
+        return catalog.project_root(name)
     if source["kind"] == "local":
         original = Path(source["path"]).expanduser()
         if not original.is_absolute():
@@ -274,6 +281,10 @@ def control_source_root(name, root, registry, *, acquire=True):
         if not path.is_dir():
             raise ConfigReferenceError(f"control source does not exist: {path}")
         return path
+    if "/" in name:
+        from .extensions import ExtensionCatalog
+        catalog = ExtensionCatalog(root, document={"schema_version": "ovlab.extensions/v1", "projects": {}})
+        return catalog._git_root(source, acquire=False)
     cache = root / "plugins/.cache/control" / name / source["commit"]
     for parent in (root / "plugins", root / "plugins/.cache", root / "plugins/.cache/control",
                    cache.parent, cache):

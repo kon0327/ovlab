@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from helpers.extension_projects import project_root
+
 from dataclasses import replace
 from collections.abc import Mapping
 import hashlib
@@ -150,7 +152,7 @@ def _service(socket_path, log_path):
         [
             shutil.which("conda"), "run", "--no-capture-output", "-n", "openvla-oft",
             "python", "-m", "ovlab_openvla_oft.service", "--socket", str(socket_path),
-            "--registry", str(REPOSITORY / "plugins/openvla-oft/configs/registry/default.yaml"),
+            "--registry", str(project_root('openvla-oft') / 'configs/registry/default.yaml'),
             "--resource-id", "openvla-oft-7b-finetuned-libero-10", "--device", "cuda:0",
         ],
         socket_path, log_path,

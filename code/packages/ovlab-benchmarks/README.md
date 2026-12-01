@@ -4,7 +4,7 @@
 hooks, portable task catalogs, capability checks and the stateful benchmark
 adapter lifecycle. Concrete simulators, their configuration, task bindings,
 renderers and dependency environments belong to independent projects. The
-LIBERO implementation is [plugins/libero](../../../plugins/libero/README.md),
+LIBERO implementation is [plugins/libero](https://github.com/kon0327/ovlab-plugin-libero/blob/main/README.md),
 installed as `ovlab-libero` and imported as `ovlab_libero`.
 
 ## Dependency boundary

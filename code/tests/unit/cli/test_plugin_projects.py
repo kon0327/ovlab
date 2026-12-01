@@ -143,9 +143,10 @@ def test_uncached_remote_manifest_is_not_fetched_for_offline_or_dry_run(project,
     registration = {'schema_version': 'ovlab.extensions/v1', 'projects': {'unknown': {'source': {
         'kind': 'git', 'url': 'https://example.invalid/plugin.git', 'commit': 'a' * 40}}}}
     (root / 'configs/extensions/registry.json').write_text(json.dumps(registration))
-    with pytest.raises(ConfigReferenceError, match='unknown or ambiguous'):
+    with pytest.raises(ConfigReferenceError, match='unavailable offline|no cached manifest'):
         build_images(root, ['unknown/policy'], **options)
-    assert not (root / 'plugins').exists()
+    if options.get('dry_run'):
+        assert not (root / 'plugins').exists()
 
 
 def test_invalid_manifest_does_not_change_registry(project):
@@ -308,7 +309,7 @@ def test_project_check_validates_templates_with_custom_category_labels(project):
         'reference':'plugin://example-policy/policy.yaml', 'kind':'policy', 'complete':True}]
 
 
-def test_repository_template_checks_do_not_import_runtime_libraries():
+def test_repository_template_checks_do_not_import_runtime_libraries(tmp_path):
     script = '''
 import importlib.abc, sys
 class RejectRuntime(importlib.abc.MetaPathFinder):
@@ -328,7 +329,11 @@ for project in ('openvla', 'openvla-oft', 'openvla-quic', 'libero'):
     assert checked['valid'] and not checked['model_loaded']
     assert all(value['complete'] == (project == 'libero') for value in checked['template_checks'])
 '''
-    result = subprocess.run([sys.executable, '-c', script, str(ROOT)], capture_output=True, text=True)
+    from helpers.extension_projects import local_registry
+    registry = tmp_path / 'registry.json'
+    registry.write_text(json.dumps(local_registry()))
+    result = subprocess.run([sys.executable, '-c', script, str(ROOT)], capture_output=True, text=True,
+                            env={**os.environ, 'OVLAB_EXTENSION_REGISTRY': str(registry)})
     assert result.returncode == 0, result.stderr
 
 
@@ -389,3 +394,60 @@ def test_plugin_cli_selection_uses_project_identity_not_variant_or_policy_type(p
     for invalid in ('constant-variant', 'example_policy'):
         with pytest.raises(ConfigReferenceError, match='unknown extension project'):
             cli._dispatch(cli._parser().parse_args(['plugin', 'inspect', invalid]))
+
+
+def _bind_unacquired_project(root, source):
+    initialize(source)
+    target = root / 'configs/extensions/registry.json'
+    document = json.loads(target.read_text())
+    document['projects']['example-policy'] = {'source': {
+        'kind': 'git', 'url': source.as_uri(), 'commit': git(source, 'rev-parse', 'HEAD')}}
+    document['projects']['unrelated'] = {'source': {
+        'kind': 'git', 'url': 'https://example.invalid/unavailable.git', 'commit': 'a' * 40}}
+    target.write_text(json.dumps(document))
+
+
+def test_first_build_acquires_only_selected_remote_project(project):
+    root, source = project
+    _bind_unacquired_project(root, source)
+    initialize(root)
+    contexts = []
+
+    def docker(command, **kwargs):
+        context = Path(command[-1])
+        assert (context / 'external/extensions/example-policy/self/extension.json').is_file()
+        contexts.append(context)
+        return SimpleNamespace(returncode=0)
+
+    plans = build_images(root, ['example-policy/policy-example'], runner=docker)
+    assert [row['role'] for row in plans] == ['example-policy/policy-example']
+    assert plans[0]['sources'][0]['selection']['kind'] == 'git'
+    assert not (root / 'external').exists()
+    assert contexts and all(not path.exists() for path in contexts)
+    assert len(list((root / 'plugins/.cache/extensions').iterdir())) == 1
+    assert build_images(root, ['example-policy/policy-example'], dry_run=True, offline=True)
+    assert build_images(root, ['example-policy/policy-example'], offline=True, runner=docker)
+
+
+def test_uncached_dry_run_and_offline_build_cannot_silently_build_only_infrastructure(project):
+    root, source = project
+    _bind_unacquired_project(root, source)
+    with pytest.raises(ConfigReferenceError, match='no cached manifest'):
+        build_images(root, dry_run=True)
+    assert not (root / 'plugins').exists()
+    with pytest.raises(ConfigReferenceError, match='unavailable offline|no cached manifest'):
+        build_images(root, ['example-policy/policy-example'], offline=True)
+    assert not (root / 'external').exists()
+
+
+def test_configured_build_acquires_explicit_remote_configuration_closure(project, monkeypatch):
+    root, source = project
+    _bind_unacquired_project(root, source)
+    reference = configure_experiment(root)
+    initialize(root)
+    monkeypatch.setattr('ovlab_benchctl.module_execution.prepare_metric_execution',
+        lambda *args, **kwargs: {'evaluation': {'image': 'selected-metrics:local'}})
+    plans = build_images(root, config=reference, runner=lambda *args, **kwargs: SimpleNamespace(returncode=0))
+    assert {row['role'] for row in plans} == {'example-policy/policy-example', 'example-benchmark/benchmark-example'}
+    assert len(list((root / 'plugins/.cache/extensions').iterdir())) == 1
+    assert not (root / 'external').exists()

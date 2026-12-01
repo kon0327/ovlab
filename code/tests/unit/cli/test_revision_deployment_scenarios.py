@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from helpers.extension_projects import copy_projects
+
 import io
 import json
 from pathlib import Path
@@ -23,7 +25,7 @@ def _experiment(tmp_path: Path, selector: str) -> Path:
     shutil.copytree(ROOT / "configs", root / "configs")
     shutil.copytree(ROOT / "config", root / "config")
     shutil.copytree(ROOT / "experiments", root / "experiments")
-    shutil.copytree(ROOT / "plugins", root / "plugins", ignore=shutil.ignore_patterns('.cache', '__pycache__', '*.egg-info'))
+    copy_projects(root)
     registry = root / "plugins/openvla/configs/registry/default.yaml"
     content = registry.read_text(encoding="utf-8")
     start = content.index("  openvla-7b:\n")

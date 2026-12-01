@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from helpers.extension_projects import copy_projects
+
 import hashlib
 import io
 import json
@@ -118,7 +120,7 @@ def test_direct_eval_revision_scenarios_resolve_to_content_identity(tmp_path, se
     shutil.copytree(REPOSITORY / "configs", root / "configs")
     shutil.copytree(REPOSITORY / "config", root / "config")
     shutil.copytree(REPOSITORY / "experiments", root / "experiments")
-    shutil.copytree(REPOSITORY / "plugins", root / "plugins", ignore=shutil.ignore_patterns(".cache", "__pycache__", "*.egg-info", "build", "dist"))
+    copy_projects(root)
     shutil.copytree(REPOSITORY / "modules/metrics-standard", root / "modules/metrics-standard",
                     ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build", "dist"))
     registry = root / "plugins/openvla/configs/registry/default.yaml"

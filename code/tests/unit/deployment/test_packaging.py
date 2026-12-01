@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from helpers.extension_projects import project_root, local_registry
+
 import json
 from pathlib import Path
 import re
@@ -17,7 +19,7 @@ from ovlab_benchctl.versioning import repository_revision
 
 ROOT = Path(__file__).resolve().parents[4]
 DOCKER = ROOT / "deploy/docker"
-PROJECTS = tuple(ROOT / "plugins" / name for name in ("openvla", "openvla-oft", "openvla-quic", "libero"))
+PROJECTS = tuple(project_root(name) for name in ("openvla", "openvla-oft", "openvla-quic", "libero"))
 COMPOSE = (ROOT / "deploy/compose/compose.yaml").read_text(encoding="utf-8")
 from ovlab_benchctl.deployment import ComposeDeployment
 
@@ -30,7 +32,7 @@ def deployment_workspace(tmp_path_factory):
     shutil.copytree(ROOT / "examples/experiments", root / "examples/experiments")
     shutil.copytree(ROOT / "deploy/compose", root / "deploy/compose")
     (root / "configs/plugins").mkdir(parents=True)
-    registry = json.loads((ROOT / "plugins/registry.json").read_text())
+    registry = local_registry()
     for source in registry.get("infrastructure", {}).get("sources", {}).values():
         if source["kind"] == "local": source["path"] = str(ROOT / source["path"])
     for entry in registry["projects"].values():
@@ -49,7 +51,7 @@ def _evaluation_services(root, profile="openvla", renderer="egl"):
 
 
 def _dockerfile(name: str) -> str:
-    paths = [ROOT / "plugins/libero/docker/Dockerfile"] if name == "Dockerfile.benchmark" else [DOCKER / name, *(project / "docker" / name for project in PROJECTS)]
+    paths = [project_root('libero') / 'docker/Dockerfile'] if name == "Dockerfile.benchmark" else [DOCKER / name, *(project / "docker" / name for project in PROJECTS)]
     return next(path for path in paths if path.is_file()).read_text(encoding="utf-8")
 
 
@@ -323,7 +325,7 @@ def test_benchmark_renderer_is_selected_at_runtime_and_libero_paths_are_portable
     assert "install -d -o root -g root -m 0755 /etc/ovlab/libero" in benchmark
     assert "external/extensions/libero/self/runtime/config.yaml /etc/ovlab/libero/config.yaml" in benchmark
 
-    config = (ROOT / "plugins/libero/runtime/config.yaml").read_text(encoding="utf-8")
+    config = (project_root('libero') / 'runtime/config.yaml').read_text(encoding="utf-8")
     assert "datasets: /datasets" in config
     assert "/opt/ovlab/external/extensions/libero/libero/libero/libero" in config
     assert "/home/" not in config

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from helpers.extension_projects import copy_projects
+
 from dataclasses import dataclass
 from io import StringIO
 import json
@@ -432,7 +434,7 @@ def test_evaluation_offline_setting_is_resolved_from_yaml(tmp_path):
     shutil.copytree(REPOSITORY / "configs", repository / "configs")
     shutil.copytree(REPOSITORY / "config", repository / "config")
     shutil.copytree(REPOSITORY / "experiments", repository / "experiments")
-    shutil.copytree(REPOSITORY / "plugins", repository / "plugins", ignore=shutil.ignore_patterns('.cache', '__pycache__', '*.egg-info', 'build', 'dist'))
+    copy_projects(repository)
     shutil.copytree(REPOSITORY / "modules", repository / "modules", ignore=shutil.ignore_patterns('__pycache__', '*.egg-info', 'build', 'dist'))
     environment_file = repository / "deploy/compose/.env"
     environment_file.parent.mkdir(parents=True)
@@ -813,7 +815,7 @@ def test_config_bundle_identity_changes_when_selected_yaml_changes(tmp_path):
     shutil.copytree(source, destination)
     shutil.copytree(REPOSITORY / "config", copied / "config")
     shutil.copytree(REPOSITORY / "experiments", copied / "experiments")
-    shutil.copytree(REPOSITORY / "plugins", copied / "plugins", ignore=shutil.ignore_patterns('.cache', '__pycache__', '*.egg-info', 'build', 'dist'))
+    copy_projects(copied)
     shutil.copytree(REPOSITORY / "modules", copied / "modules", ignore=shutil.ignore_patterns('__pycache__', '*.egg-info', 'build', 'dist'))
     builder = ConfigBundleBuilder(copied)
     before = builder.build(LORA, "plugin://libero/execution/egl.yaml")

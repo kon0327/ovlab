@@ -43,7 +43,7 @@ training. `run --dry-run` performs no build, download, Docker call, or directory
 
 ## Deployment YAML
 
-Example: [`plugins/openvla/configs/deploy/default.yaml`](plugins/openvla/configs/deploy/default.yaml).
+Example: [`plugins/openvla/configs/deploy/default.yaml`](https://github.com/kon0327/ovlab-plugin-openvla/blob/main/configs/deploy/default.yaml).
 
 ```yaml
 schema_version: ovlab.deployment/v1

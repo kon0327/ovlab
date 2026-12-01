@@ -25,7 +25,7 @@ ovlab train ablate run --suite configs/ablations/my-study.yaml \
 ```
 
 These commands require your own suite and profiles; those paths are not shipped
-presets. See the [plugin training example](../plugins/openvla-quic/examples/train.yaml)
+presets. See the [plugin training example](https://github.com/kon0327/ovlab-plugin-openvla-quic/blob/main/examples/train.yaml)
 and [pipeline smoke](../examples/experiments/plugin-pipeline-smoke.yaml) for
 composition and checkpoint handoff.
 

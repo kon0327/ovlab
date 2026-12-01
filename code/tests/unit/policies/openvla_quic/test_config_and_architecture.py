@@ -1,4 +1,6 @@
 """QuIC defaults are explicit templates; algorithms remain outside OVLAB."""
+
+from helpers.extension_projects import project_root
 from pathlib import Path
 
 import pytest
@@ -8,7 +10,7 @@ from ovlab_benchctl.policy_plugins import call_plugin, plugin_for_type
 from ovlab_benchctl.schema import validate
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
-PACKAGE_ROOT = REPOSITORY_ROOT / "plugins/openvla-quic"
+PACKAGE_ROOT = project_root('openvla-quic')
 
 
 def test_default_adapter_template_validates_only_for_explicit_checkpoint_handoff():

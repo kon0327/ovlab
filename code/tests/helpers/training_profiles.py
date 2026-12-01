@@ -2,6 +2,8 @@
 
 These are fixtures for behavior tests, not an archived production preset catalog.
 """
+
+from helpers.extension_projects import project_root, local_registry
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -14,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def training_document(method='lora'):
     project = 'openvla-quic' if method == 'quic' else 'openvla'
-    document = deepcopy(load(ROOT / 'plugins' / project / 'configs/train/default.yaml'))
+    document = deepcopy(load(project_root(project) / 'configs/train/default.yaml'))
     document['id'] = f'test-{method}'
     document['dataset']['ref'] = 'libero/libero_10'
     document['training'].update(max_steps=3, per_device_batch_size=1, gradient_accumulation_steps=1)
@@ -35,7 +37,7 @@ def write_training_profile(path, method='lora'):
 
 def register_models(repository):
     repository = Path(repository)
-    document = json.loads((ROOT / 'plugins/registry.json').read_text())
+    document = local_registry()
     for source in document.get("infrastructure", {}).get("sources", {}).values():
         if source["kind"] == "local": source["path"] = str(ROOT / source["path"])
     for registration in document['projects'].values():

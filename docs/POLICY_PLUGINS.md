@@ -60,13 +60,16 @@ The command reads the project manifest to obtain its ID and validate the complet
 registration. It writes `configs/extensions/registry.json` by default; `--registry`
 selects another destination. A conflicting existing registration is preserved.
 Remote registration acquires the pinned manifest into an ignored project cache.
+Build and sync explicitly acquire missing project manifests and declared control
+sources. `ovlab plugin sync --controls-only` prepares these without touching
+`external/`, including the shared support library deduplicated by URL and commit.
 Offline operations and build dry runs require that cached manifest; they never
 fetch an uncached project. `plugin register --dry-run` previews a remote acquisition
 without creating a cache or writing the registry.
 The checked-in registry registers independent `openvla`, `openvla-oft` and
 `openvla-quic` projects. OpenVLA owns Vanilla and LoRA adapter support; OFT and
 QuIC own their distinct runtimes. Shared implementation code lives in the
-reusable `plugins/_shared/openvla-support` distribution, explicitly declared as
+reusable [ovlab-openvla-support](https://github.com/kon0327/ovlab-openvla-support) distribution, explicitly declared at an immutable Git commit as
 a control/build source by each consuming project. Core packages do not depend
 on that distribution. The independent `libero` project owns the benchmark and
 RLDS dataset provider. Transitional generic recipes remain under the registry's
@@ -83,9 +86,8 @@ mappings without modifying `os.environ`. A selected registry is a complete
 selection; registering into a new file starts from the selected default to retain
 existing registrations.
 
-New projects default to `extension.json`. Existing model projects retain the
-filename `plugin.json` through the registry's explicit `manifest` field, with
-the same new schema. Do not publish two competing manifests. A project manifest
+All published projects use `extension.json`. The optional registry `manifest`
+field supports a custom filename; do not publish two competing manifests. A project manifest
 with a policy provider looks like this:
 
 ```json
@@ -338,7 +340,7 @@ pin external dependencies to Git commits instead of relying on sibling paths.
 
 Benchmark projects use the same registry and explicit configuration origins.
 `BenchmarkPlugin` API `"1"` owns their settings, catalog, native adapter and
-deployment requirements; [LIBERO](../plugins/libero/README.md) is a concrete
+deployment requirements; [LIBERO](https://github.com/kon0327/ovlab-plugin-libero/blob/main/README.md) is a concrete
 project. Policies receive canonical `BenchmarkContext`, not benchmark-specific
 YAML. A normalization key is a model setting and cannot establish peer identity.
 Metric/report module metadata is reserved; their runtime modularization remains

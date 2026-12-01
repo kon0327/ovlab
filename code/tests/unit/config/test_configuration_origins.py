@@ -1,4 +1,6 @@
 """Explicit configuration ownership, partial defaults and frozen workers."""
+
+from helpers.extension_projects import local_registry
 from pathlib import Path
 import json
 import os
@@ -96,7 +98,7 @@ def test_partial_model_evaluation_defaults_are_validated_after_user_composition(
     (root / "plugins").mkdir(parents=True)
     (root / "configs").mkdir()
     (root / "plugins/registry.json").write_text((ROOT / "plugins/registry.json").read_text())
-    registration = json.loads((root / "plugins/registry.json").read_text())
+    registration = local_registry()
     for name, entry in registration["projects"].items():
         entry["source"]["path"] = str(ROOT / entry["source"]["path"])
     (root / "plugins/registry.json").write_text(json.dumps(registration))
@@ -139,7 +141,7 @@ def test_frozen_model_bundle_contains_shared_control_code_and_builtin_closure(tm
     (root / "configs").mkdir(parents=True)
     (root / "plugins").mkdir()
     shutil.copytree(ROOT / "config", root / "config")
-    registration = json.loads((ROOT / "plugins/registry.json").read_text())
+    registration = local_registry()
     for source in registration.get("infrastructure", {}).get("sources", {}).values():
         if source["kind"] == "local": source["path"] = str(ROOT / source["path"])
     for name, entry in registration["projects"].items():

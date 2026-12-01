@@ -35,8 +35,8 @@ The experiment runner and benchmark adapter execute together in a runner process
 Model and benchmark implementations connect through independent, versioned SDKs
 and one [extension registry](docs/EXTENSION_ARCHITECTURE.md). The registry binds
 each project to a Git commit or local directory; its manifest owns typed provider
-declarations, source pins, defaults and image recipes. Existing model projects
-retain `plugin.json`; the [LIBERO project](plugins/libero/README.md) uses
+declarations, source pins, defaults and image recipes. All published projects use
+`extension.json`; the [LIBERO project](https://github.com/kon0327/ovlab-plugin-libero/blob/main/README.md) uses
 `extension.json` and owns its benchmark, renderer and dataset provider. The
 [policy developer guide](docs/POLICY_PLUGINS.md) describes model integration.
 Register a project
@@ -53,7 +53,7 @@ providers through evaluation, canonical metrics and report/export.
 ## Repository layout
 
 - `code/`: generic core packages, policy/benchmark/metric/report SDKs, metric services, applications, and tests.
-- `plugins/`: independent OpenVLA, OpenVLA-OFT, OpenVLA-QuIC and LIBERO projects, with reusable model integration code under `_shared/`.
+- `plugins/`: the pinned source registry; model and benchmark implementations live in independent GitHub projects. The ignored `.cache/` holds acquired controls.
 - `modules/`: independent scientific metrics and report presentation, with owned defaults and assets.
 - `config/`: tracked generic OVLAB interface, protocol and artifact defaults, addressed with `ovlab://`; concrete benchmark and metric defaults belong to their projects.
 - `configs/`: ignored user extensions of module, plugin or OVLAB defaults.

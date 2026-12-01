@@ -13,7 +13,7 @@ only inference omits `training` and `preparation` from its manifest.
 ## Registration
 
 The project registration binds the complete integration to a local directory or
-an immutable Git commit. Add optional extension metadata to its `plugin.json`:
+an immutable Git commit. Add optional extension metadata to its `extension.json`:
 
 ```json
 {

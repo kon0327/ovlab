@@ -4,7 +4,7 @@ Module coverage is a property of a research experiment, not a model-plugin
 default. The old preset matrix and `train-quic-lora-coverage` helper have been
 removed. Create an explicit user profile extending
 `plugin://openvla-quic/train/default.yaml`, then select it from your experiment.
-The [training example](../plugins/openvla-quic/examples/train.yaml) explains the
+The [training example](https://github.com/kon0327/ovlab-plugin-openvla-quic/blob/main/examples/train.yaml) explains the
 composition fields; the [pipeline smoke](../examples/experiments/plugin-pipeline-smoke.yaml)
 shows checkpoint handoff and reporting.
 

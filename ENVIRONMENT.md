@@ -14,7 +14,7 @@ still use their dedicated Docker images for model and simulator dependencies.
 Independent model projects are selected through the [plugin registry](docs/POLICY_PLUGINS.md).
 Register a local project using `./ovlab plugin register /path/to/project`, or a
 remote project with `./ovlab plugin register GIT_URL --commit FULL_COMMIT`.
-The project's `plugin.json` supplies its integration, configs and dependency recipes;
+The project's `extension.json` supplies its integration, configs and dependency recipes;
 the host installer does not install every model integration into the core CLI.
 Image builds fetch registered Git commits or snapshot local directories into a
 temporary context; no prepared `external/` is required. Use `./ovlab plugin sync`
@@ -24,12 +24,18 @@ For local development, register a filesystem project rather than editing a
 managed remote checkout. The OVLAB adapter's lightweight control hooks must be
 available to the host; the selected project loader exposes its source or installed
 distribution without making the core depend on that package. Upstream model
-dependencies stay in their Docker image. For direct Python development, install
-the selected project explicitly, for example
-`python -m pip install --no-deps -e plugins/_shared/openvla-support -e plugins/openvla -e plugins/openvla-oft -e plugins/openvla-quic`. Its declared lightweight
-dependencies must already be available in the environment. Installed plugins can
-expose their manifest directory through the `ovlab.plugin_projects` entrypoint;
-the OpenVLA wheel includes its project assets under `share/ovlab/plugins/openvla`.
+dependencies stay in their Docker image. For direct Python development, clone the selected plugin and its declared support
+library into your own workspace and install their local paths explicitly, for
+example `python -m pip install --no-deps -e /work/ovlab-openvla-support
+-e /work/ovlab-plugin-openvla`. Install the declared lightweight dependencies in
+that environment first. OVLAB's core does not import these as implicit installed
+fallbacks: select local source paths explicitly in your user registry.
+
+For OVLAB's integration suite, prepare the registered project/control cache with
+`./ovlab plugin sync --controls-only`, then run `bash deploy/scripts/test.sh` in
+the test environment. The test runner adds only sources selected by the checked-in
+registry; it never fetches missing projects. Private fixture copies may be edited;
+the managed Git cache remains immutable. See [plugin registration](plugins/README.md).
 
 ## Linux and macOS
 

@@ -201,7 +201,7 @@ Important ownership rules are:
   common catalog. Core SDKs and plugin control contracts do not import it.
 - `ovlab_benchmarks.plugin` provides standard-library control hooks;
   `ovlab_benchmarks.catalog` provides typed task/capability utilities. Concrete
-  LIBERO control/runtime/configuration/renderer code belongs to `plugins/libero`.
+  LIBERO control/runtime/configuration/renderer code belongs to the standalone `ovlab-plugin-libero` project.
 - Policy API `"2"` consumes canonical `BenchmarkContext`, containing identity,
   capabilities, selected task identity and explicit method claims. A model
   integration never reads a peer's YAML; standalone serving receives no peer.
@@ -771,7 +771,7 @@ extensions, isolated builds and source-absent execution.
 | Capability negotiation | `code/packages/ovlab-core/src/ovlab_core/compatibility.py` |
 | Extension catalog/selected lock | `code/apps/benchctl/src/ovlab_benchctl/extensions.py` |
 | Benchmark SDK | `code/packages/ovlab-benchmarks/src/ovlab_benchmarks/` |
-| LIBERO project/adapter | `plugins/libero/extension.json`, `plugins/libero/src/ovlab_libero/` |
+| LIBERO project/adapter | [`ovlab-plugin-libero`](https://github.com/kon0327/ovlab-plugin-libero) manifest and `src/ovlab_libero/` |
 | RPC protocol/service | `code/packages/ovlab-remote-policy/src/ovlab_remote_policy/` |
 | Runner and episode loop | `code/apps/runner/src/ovlab_runner/runner.py`, `execution.py` |
 | Trace persistence | `code/apps/runner/src/ovlab_runner/artifacts/` |

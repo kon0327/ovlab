@@ -12,7 +12,7 @@ the original migration; the old preset collections are no longer shipped.
 ## Ownership
 
 ```text
-OVLAB orchestrator -> plugins/openvla-quic + declared integration support
+OVLAB orchestrator -> ovlab-plugin-openvla-quic + pinned ovlab-openvla-support
     -> external/openvla-quic (standalone OpenVLA model, loader, neutral provider)
         -> external/quic-peft-vla (portable PyTorch method)
 
@@ -30,7 +30,7 @@ adapter-only artifacts and in-memory merge know nothing about OVLAB,
 Transformers, OpenVLA, TFDS or LIBERO. The OpenVLA fork supplies the host
 identity and a model-level adapter API. Named QP profiles and A1–A9 target
 resolution live in the plugin-side support module
-`plugins/_shared/openvla-support/src/ovlab_openvla_training/quic_experiments.py`.
+[`quic_experiments.py`](https://github.com/kon0327/ovlab-openvla-support/blob/main/src/ovlab_openvla_training/quic_experiments.py).
 Experiment hierarchy and generic ablation orchestration remain in OVLAB. The fork also has its own explicit
 standalone CLI, tuner, verified episode-data interface, optional RLDS preparation
 and HTTP deployment; none requires OVLAB or a benchmark simulator. The
@@ -133,7 +133,7 @@ saved in the run and bundled checkpoint. The adapter binds the exact contract
 digest into its host identity; serving restores the same frozen statistics
 directly from the verified adapter. Ablation variants must agree on the fitted
 statistics and split manifest. The plugin
-[training example](../plugins/openvla-quic/examples/train.yaml) demonstrates
+[training example](https://github.com/kon0327/ovlab-plugin-openvla-quic/blob/main/examples/train.yaml) demonstrates
 train-only fitting with an explicit dataset and normalization key.
 
 Reference full/LoRA profiles may opt into the partition workflow with

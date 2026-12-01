@@ -37,9 +37,8 @@ not a request to omit the reporting/export execution role.
 
 The registration format is `ovlab.extensions/v1` with a `projects` mapping.
 Each binding selects a local directory or a full immutable Git commit and an
-optional manifest path. New projects default to `extension.json`; the three
-existing model projects explicitly retain the filename `plugin.json` with the
-new `ovlab.extension/v1` contents. There is one manifest per project, not a pair
+optional manifest path. All published projects use `extension.json` with
+`ovlab.extension/v1` contents. There is one manifest per project, not a pair
 of competing declarations.
 
 Manifest category belongs to the project; provider kind belongs to each entry
@@ -80,7 +79,7 @@ YAML. Standalone serving has no benchmark context and must not infer one from
 a model normalization key. `BenchmarkResolutionContext` carries already
 resolved orchestration inputs into the benchmark's own settings hook.
 
-`plugins/libero` owns the concrete benchmark distribution (`ovlab_libero`),
+The independent [LIBERO project](https://github.com/kon0327/ovlab-plugin-libero) owns the concrete benchmark distribution (`ovlab_libero`),
 portable task catalog and native bindings, action/observation/signal mapping,
 execution profiles, renderer, runtime configuration, dependency locks and image
 recipes. Its benchmark provider declares the benchmark image/GPU/mount needs;

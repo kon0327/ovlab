@@ -18,7 +18,8 @@ model:
 Create a user profile from the plugin's one training example:
 
 ```bash
-cp plugins/openvla-quic/examples/train.yaml experiments/my-chunk-train.yaml
+git clone https://github.com/kon0327/ovlab-plugin-openvla-quic.git /work/ovlab-plugin-openvla-quic
+cp /work/ovlab-plugin-openvla-quic/examples/train.yaml experiments/my-chunk-train.yaml
 ```
 
 Add `model.action_head` as above, retain explicit dataset/normalization choices,
