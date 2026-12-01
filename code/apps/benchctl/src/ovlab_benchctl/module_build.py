@@ -55,7 +55,7 @@ def _requirements(path):
     return requirements
 
 
-def _audit_wheel(wheel, distribution_names, namespaces, commands):
+def _audit_wheel(wheel, distribution_names, namespaces, commands, *, data_project=None):
     """Inspect a module OR dependency wheel before it can overwrite any files.
 
     The same function is embedded into the target-ABI installer. Keep it
@@ -68,7 +68,7 @@ def _audit_wheel(wheel, distribution_names, namespaces, commands):
     import re
     import zipfile
 
-    own_namespaces, own_commands = set(), set()
+    own_namespaces, own_commands, own_resources = set(), set(), set()
     with zipfile.ZipFile(wheel) as archive:
         entries = [entry for entry in archive.namelist() if entry.endswith(".dist-info/METADATA")]
         if len(entries) != 1:
@@ -84,8 +84,16 @@ def _audit_wheel(wheel, distribution_names, namespaces, commands):
             parts = PurePosixPath(entry).parts
             if not parts or PurePosixPath(entry).is_absolute() or ".." in parts or "\\" in entry:
                 raise ValueError("module/dependency wheel has an unsafe file path")
-            if parts[0].endswith(".data") or entry.endswith(".pth"):
+            if entry.endswith(".pth"):
                 raise ValueError("module/dependency wheels cannot install path hooks or external data/scripts")
+            if parts[0].endswith(".data"):
+                expected = ("data", "share", "ovlab", "extensions", data_project)
+                data_directory = entries[0].split("/", 1)[0].removesuffix(".dist-info") + ".data"
+                if (data_project is None or parts[0] != data_directory
+                        or len(parts) < 7 or parts[1:6] != expected):
+                    raise ValueError("module/dependency wheels cannot install path hooks or external data/scripts outside their own project assets")
+                own_resources.add("/".join(parts[2:]))
+                continue
             if not parts[0].endswith((".dist-info", ".egg-info")):
                 own_namespaces.add(parts[0].split(".")[0])
             if entry.endswith(".dist-info/entry_points.txt"):
@@ -104,11 +112,25 @@ def _audit_wheel(wheel, distribution_names, namespaces, commands):
     commands.update(own_commands)
     return {"name": name, "version": version, "file": wheel.name,
             "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
-            "namespaces": sorted(own_namespaces), "commands": sorted(own_commands)}
+            "namespaces": sorted(own_namespaces), "commands": sorted(own_commands),
+            "project_resources": sorted(own_resources)}
+
+
+def _check_project_asset_destination(prefix, project):
+    """Reject preexisting or redirected asset destinations in a role image."""
+    from pathlib import Path
+
+    target = Path(prefix).resolve()
+    for part in ("share", "ovlab", "extensions", project):
+        target = target / part
+        if target.is_symlink():
+            raise ValueError("module project asset destination cannot contain symlinks: " + project)
+    if target.exists():
+        raise ValueError("module project assets conflict with the base environment: " + project)
 
 
 # Executed inside the target base image, ensuring wheels use its Python ABI.
-_INSTALL_SCRIPT = inspect.getsource(_audit_wheel) + r'''
+_INSTALL_SCRIPT = inspect.getsource(_audit_wheel) + inspect.getsource(_check_project_asset_destination) + r'''
 import hashlib
 import importlib.metadata as metadata
 import json
@@ -156,17 +178,27 @@ with tempfile.TemporaryDirectory(prefix='ovlab-module-wheels-') as temporary:
     shutil.copytree(ROOT, source, symlinks=True)
     wheels = temporary / 'wheels'
     wheels.mkdir()
-    for project, package in sorted(plan['packages'].items()):
-        run('wheel', '--no-deps', '--no-build-isolation', '--no-cache-dir', '--wheel-dir', str(wheels), str(source / package['path']))
-    wheel_inventory = []
+    wheel_inventory, module_wheels = [], []
     names = set(before)
-    for wheel in sorted(wheels.glob('*.whl')):
+    for project, package in sorted(plan['packages'].items()):
+        destination = wheels / project
+        destination.mkdir()
+        run('wheel', '--no-deps', '--no-build-isolation', '--no-cache-dir', '--wheel-dir', str(destination), str(source / package['path']))
+        built = sorted(destination.glob('*.whl'))
+        if len(built) != 1:
+            raise SystemExit('each selected module project must build exactly one wheel')
+        wheel, = built
         try:
-            wheel_inventory.append(_audit_wheel(wheel, names, base_namespaces, base_commands))
+            record = _audit_wheel(wheel, names, base_namespaces, base_commands, data_project=project)
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
-    if len(wheel_inventory) != len(plan['packages']):
-        raise SystemExit('each selected module project must build exactly one wheel')
+        if record['project_resources']:
+            try:
+                _check_project_asset_destination(sys.prefix, project)
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from exc
+        wheel_inventory.append(record)
+        module_wheels.append(wheel)
     dependency_inventory, base_pins, new_pins = [], [], []
     for pin in plan['dependencies']:
         if pin['name'] in before:
@@ -190,7 +222,7 @@ with tempfile.TemporaryDirectory(prefix='ovlab-module-wheels-') as temporary:
                 raise SystemExit(str(exc)) from exc
     # Every new wheel has passed the same ownership checks before any install.
     run('install', '--no-cache-dir', '--no-deps', '--no-index',
-        *map(str, sorted(wheels.glob('*.whl')) + sorted(dependencies.glob('*.whl'))))
+        *map(str, module_wheels + sorted(dependencies.glob('*.whl'))))
     after = installed()
     changed = [name for name, version in before.items() if after.get(name) != version]
     if changed:

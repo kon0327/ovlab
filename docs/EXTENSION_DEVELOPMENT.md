@@ -236,3 +236,14 @@ evaluated `cpu-plugin-example_2026-12-01_15-45-37_7d85e2ae`, verified canonical
 integrity, recomputed metrics and verified the report. Old/new source pins and
 full receipts are in `/tmp/ovlab-developer-20261201/update-smoke.json`.
 The preceding hosted root gate also passed at `677b016`.
+
+### Stage 4 review finding
+
+The first real external-module image build rejected the newly packaged wheel
+assets: the existing installer prohibited all `.data` entries. The correction
+permits only the selected module's own `share/ovlab/extensions/PROJECT` resources,
+binds each built wheel to its project, and records the resource inventory.
+Dependency wheels retain the external-data prohibition; scripts, path hooks,
+foreign project paths, existing base assets and symlink destinations are
+rejected. Module artifact/runtime/SDK regression: 182 passed. Docker acceptance
+is repeated against this corrected installer before completing this stage.

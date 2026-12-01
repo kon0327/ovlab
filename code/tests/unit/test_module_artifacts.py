@@ -15,7 +15,7 @@ import pytest
 from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
 from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_benchctl.module_artifacts import artifact_catalog, freeze_module_artifact, verify_module_artifact
-from ovlab_benchctl.module_build import _audit_wheel, build_module_image
+from ovlab_benchctl.module_build import _audit_wheel, _check_project_asset_destination, build_module_image
 
 
 REF = "module:metric:toy/mean"
@@ -381,3 +381,56 @@ def test_dependency_wheel_cannot_install_path_hooks_external_scripts_or_escape(t
     dependency = wheel(tmp_path, "some-library", "some_library", extra_file=extra_file)
     with pytest.raises(ValueError, match="path hooks|unsafe file path"):
         _audit_wheel(dependency, set(), set(), set())
+
+
+def test_selected_module_wheel_may_ship_only_its_own_project_resources(tmp_path):
+    resource = 'my_metric-1.0.data/data/share/ovlab/extensions/my-metric/configs/default.yaml'
+    module = wheel(tmp_path, 'my-metric', 'my_metric', extra_file=resource)
+    namespaces = set()
+    record = _audit_wheel(module, set(), namespaces, set(), data_project='my-metric')
+    assert record['project_resources'] == ['share/ovlab/extensions/my-metric/configs/default.yaml']
+    assert namespaces == {'my_metric'}
+    with pytest.raises(ValueError, match='external data/scripts'):
+        _audit_wheel(module, set(), set(), set())  # dependency wheels have no asset ownership
+
+
+@pytest.mark.parametrize('resource', [
+    'my_metric-1.0.data/data/share/ovlab/extensions/other/extension.json',
+    'my_metric-1.0.data/data/share/ovlab/plugins/my-metric/extension.json',
+    'my_metric-1.0.data/data/share/ovlab/extensions/my-metric/../../core/config.json',
+    'other-1.0.data/data/share/ovlab/extensions/my-metric/extension.json',
+    'my_metric-1.0.data/scripts/ovlab',
+    'my_metric-1.0.data/purelib/ovlab_core/__init__.py',
+    'my_metric-1.0.data/data/share/ovlab/extensions/my-metric/escape.pth',
+])
+def test_module_resource_permission_cannot_escape_selected_project(tmp_path, resource):
+    module = wheel(tmp_path, 'my-metric', 'my_metric', extra_file=resource)
+    with pytest.raises(ValueError, match='path hooks|unsafe file path'):
+        _audit_wheel(module, set(), set(), set(), data_project='my-metric')
+
+
+def test_module_assets_preserve_existing_base_project(tmp_path):
+    target = tmp_path / 'share/ovlab/extensions/toy'
+    target.mkdir(parents=True)
+    sentinel = target / 'extension.json'
+    sentinel.write_text('preserve')
+    with pytest.raises(ValueError, match='conflict'):
+        _check_project_asset_destination(tmp_path, 'toy')
+    assert sentinel.read_text() == 'preserve'
+
+
+@pytest.mark.parametrize('relative', ['share', 'share/ovlab', 'share/ovlab/extensions', 'share/ovlab/extensions/toy'])
+def test_module_assets_cannot_follow_base_symlink(tmp_path, relative):
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    target = tmp_path / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match='symlinks'):
+        _check_project_asset_destination(tmp_path, 'toy')
+    assert not list(outside.iterdir())
+
+
+def test_module_asset_destination_check_has_no_side_effects(tmp_path):
+    _check_project_asset_destination(tmp_path, 'toy')
+    assert not list(tmp_path.iterdir())
