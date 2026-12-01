@@ -52,14 +52,15 @@ those gates are tracked separately below.
 - Common first-use build/control acquisition and cache readers implemented.
 - Vendored integration sources removed; integration fixtures use private copies
   resolved through the source catalog, with no network in the test runner.
-- Standalone packaging suites: 6 passed. Targeted OVLAB integration/configuration/
-  build suite: 182 passed. Full regression and clean-checkout runtime gates remain.
+- Final regression: 1,620 passed, four optional cases skipped; dedicated browser
+  gate: 11 passed. All ten production images and all provider controls qualified.
+- CPU evaluation/metrics/report/recompute passed; the real training/LIBERO GPU
+  workflow is waiting for unrelated GPU work. Its inputs are retained below.
 
 ## Published source pins
 
 | Project | Repository | Commit |
 | --- | --- | --- |
-
 | openvla-support | [ovlab-openvla-support](https://github.com/kon0327/ovlab-openvla-support) | `9031e7827d97fccd1f0181cecd85a48c46b950de` |
 | openvla | [ovlab-plugin-openvla](https://github.com/kon0327/ovlab-plugin-openvla) | `1af61a14fdc94b694e92d7c2fa044d5765db8d62` |
 | openvla-oft | [ovlab-plugin-openvla-oft](https://github.com/kon0327/ovlab-plugin-openvla-oft) | `279cba17230dcfebc648842fe96ddc746eaacfee` |
@@ -119,3 +120,70 @@ GPU disabled. Checkpoint/source/configuration regression passed **201 tests**.
 The final acceptance build repeats the standard recipes from another empty
 GitHub checkout with the scope fix embedded; diagnostic mounts are not used in
 that gate.
+
+## Final qualification at `beaaed4`
+
+The standard `bash deploy/scripts/build-images.sh` completed all **10 production
+images** from a new GitHub checkout at
+`beaaed4f436124b67239ab9cf9f2977ca9e2a19c` in **1,502.9 s**. The checkout began
+without a project cache or root `external/`, remained clean, and still had no
+root `external/` after builds and controls. Source-content SHA-256:
+`371c2e2c3b41c6b765b2cbf9d66285d154df3155bc4d31a221658a72be0482d3`.
+Every image has clean Git source provenance. Every plugin image passed both its
+public offline CLI check and direct loading of **all declared SDK providers**,
+with networking disabled, no GPU and no host source mounts. Baked registration
+identities match each recipe's own source closure.
+
+The final complete regression passed **1,620 tests**, with four optional cases
+skipped, in 1,310.70 s. Dedicated Chromium tests passed **11/11** without skips;
+workflow-editor tests passed **21/21**. No concrete model/LIBERO implementation
+imports or sibling support paths remain in core packages, applications or
+shared deployment scripts.
+
+| Role | Qualified image ID |
+| --- | --- |
+| `@infrastructure/reporting` | `sha256:3c3ee541b6f12449fc937650210492ea7c580f7396f39795bddf556198b928a2` |
+| `openvla/policy-openvla` | `sha256:93bfa08f6a238ac4296d397c075b9569e1d4382842c2a4b87120f26ff4dcfdfb` |
+| `openvla/training-openvla` | `sha256:699dbbe8c52f7346792990497c738a0d8b050ffe3d981a62512a7f9edd4b6407` |
+| `openvla/finalizer-openvla` | `sha256:905fbd99b707b59ead59df67ad4b15e43b8c1383137b8103a2ef6af0d4917f6c` |
+| `openvla-oft/policy-openvla-oft` | `sha256:06d40cd109e014ac376257d2b47c2ed38f67e020777f3222820450c0c330b916` |
+| `openvla-quic/policy-openvla-quic` | `sha256:f33ef9407013796634025b79176fa26488fbc3a804b680facabadd69381b9b6b` |
+| `openvla-quic/training-openvla-quic` | `sha256:16663a6f7e579e6aeb28da0e5421f153d5b68d7d08632da78c4e3220660348fc` |
+| `openvla-quic/finalizer-openvla-quic` | `sha256:c81361b0a59d15ce72a4b0153cb625d3ea06f31e81f41e38912a7d87fc620b1e` |
+| `libero/benchmark` | `sha256:78cb5c0f8a3fd2a12cd9b00aa51427afe5d0d06cae19f0936ff53e933966b4b8` |
+| `libero/dataset` | `sha256:fc8626feeac4f09db60b38f0f940d609c205575358b181310934860ed0e3b24f` |
+
+### Remaining gate: real QuIC training and LIBERO evaluation
+
+The GPU workflow has **not started**. Its resource guard found another training
+process, `quic_wc.pilot.recover train` (PID 3360471), occupying almost all 24 GiB
+and 100% GPU compute. That process is outside this qualification and was left
+running. Image/SDK checks and CPU evaluation/report qualification do not establish
+that this final GPU workflow has passed.
+
+The exact workflow, local profile, Compose environment and isolated dataset
+copy are ready under `qualification-final/`. The new Git LIBERO provider reused
+the existing immutable dataset identity `dataset-49cb996a15354c54e8e10324ee3ee40f`
+and verified all **68 copied files**. Copies share no inodes with the original
+store. Original datasets and checkpoint cache were not modified.
+
+After the GPU is free, resume the prepared gate with:
+
+```bash
+python /tmp/ovlab-plugin-extraction-20261201/gpu_smoke.py
+```
+
+It runs three optimizer steps, finalizes a checkpoint, evaluates it in native
+LIBERO, and verifies training/evaluation canonical evidence, checkpoint identity,
+workflow integrity, exact metric recomputation, reports and isolated exports.
+The script requires at least 21,000 MiB free and never stops another job.
+
+### Cleanup
+
+Nine owned temporary source/build directories and both temporary CPU example
+base-image tags were removed. Test-owned `configs/.tests` was removed. Docker
+retains only the two pre-existing stopped user containers and their original
+RPC volume; no qualification containers or volumes remain. Production images,
+exact metric/report execution images, canonical CPU evidence and receipts remain.
+The final checkout and independent dataset copy are deliberately retained for
+the pending GPU gate. The main worktree is clean after this evidence commit.

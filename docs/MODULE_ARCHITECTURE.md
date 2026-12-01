@@ -618,3 +618,12 @@ The usable browser environment and binary cache are retained under ignored
 Logs, exact package/browser identities, missing-dependency controls and mobile
 screenshots are retained in `/tmp/ovlab-browser-qualification/`. Both outstanding
 verification items from the module rollout are now closed.
+
+
+### Standalone plugin repository follow-up
+
+Model/benchmark repository extraction and explicit shared-library Git pins are
+implemented in the [plugin extraction log](PLUGIN_EXTRACTION.md). All ten images
+and their offline provider controls qualified from a clean GitHub checkout. The
+final real QuIC training/evaluation gate is waiting for an unrelated GPU job;
+the module rollout evidence above remains unchanged.
