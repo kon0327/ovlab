@@ -1,0 +1,164 @@
+"""Immutable requirements describe needs; bindings/engines decide placement."""
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+import re
+from types import MappingProxyType
+
+
+class ExecutionCompatibilityError(ValueError):
+    """The selected engine cannot satisfy a declared requirement."""
+
+
+def _text(value, label):
+    if not isinstance(value, str) or not value or '\0' in value:
+        raise ValueError(f'{label} must be a non-empty literal string')
+
+
+def _environment(values):
+    if not isinstance(values, Mapping) or any(
+        not isinstance(k, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', k)
+        or not isinstance(v, str) or '\0' in v for k, v in values.items()
+    ):
+        raise ValueError('environment must contain literal string names/values')
+    return MappingProxyType(dict(values))
+
+
+@dataclass(frozen=True, slots=True)
+class Artifact:
+    kind: str
+    reference: str
+    sha256: str | None = None
+
+    def __post_init__(self):
+        if self.kind not in {'oci', 'sif', 'local'}:
+            raise ValueError('artifact kind must be oci, sif or local')
+        _text(self.reference, 'artifact reference')
+        if self.reference.startswith('-'):
+            raise ValueError('artifact reference cannot be an option')
+        if self.sha256 is not None and not re.fullmatch(r'[0-9a-f]{64}', self.sha256):
+            raise ValueError('artifact sha256 must contain 64 lowercase hex characters')
+
+
+@dataclass(frozen=True, slots=True)
+class Endpoint:
+    transport: str
+    host: str | None = None
+    port: int | None = None
+    path: str | None = None
+    protocol: str = 'ovlab-policy-rpc/2.0.0'
+
+    def __post_init__(self):
+        _text(self.protocol, 'endpoint protocol')
+        if self.transport == 'tcp':
+            if (not isinstance(self.host, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]+', self.host)
+                    or type(self.port) is not int or not 1 <= self.port <= 65535 or self.path is not None):
+                raise ValueError('TCP endpoint requires a literal host and port in 1..65535')
+        elif self.transport == 'unix':
+            if (not isinstance(self.path, str) or not self.path.startswith('/') or '\0' in self.path
+                    or '..' in PurePosixPath(self.path).parts or self.host is not None or self.port is not None):
+                raise ValueError('Unix endpoint requires an absolute socket path')
+        else:
+            raise ValueError('endpoint transport must be tcp or unix')
+
+    def document(self):
+        return {'transport': self.transport, 'protocol': self.protocol,
+                **({'host': self.host, 'port': self.port} if self.transport == 'tcp' else {'path': self.path})}
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeMount:
+    source: str
+    target: str
+    read_only: bool = True
+
+    def __post_init__(self):
+        for name in ('source', 'target'):
+            value = getattr(self, name)
+            _text(value, f'mount {name}')
+            path = PurePosixPath(value)
+            if not path.is_absolute() or '..' in path.parts or '\\' in value:
+                raise ValueError('mount paths must be absolute and bounded')
+        if self.target == '/' or type(self.read_only) is not bool:
+            raise ValueError('mount target cannot be root; read_only must be boolean')
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeRequirements:
+    """Public plugin needs, with no container/orchestrator configuration."""
+    gpu: bool = False
+    network_isolation: bool = False
+    read_only_root: bool = False
+    environment: Mapping[str, str] = field(default_factory=dict)
+    mounts: tuple[RuntimeMount, ...] = ()
+    transports: tuple[str, ...] = ('unix', 'tcp')
+
+    def __post_init__(self):
+        if any(type(getattr(self, name)) is not bool for name in ('gpu', 'network_isolation', 'read_only_root')):
+            raise ValueError('runtime requirement flags must be booleans')
+        mounts = tuple(self.mounts)
+        if any(not isinstance(item, RuntimeMount) for item in mounts):
+            raise ValueError('mounts require RuntimeMount values')
+        targets = [PurePosixPath(item.target) for item in mounts]
+        if any(a.is_relative_to(b) or b.is_relative_to(a)
+               for i, a in enumerate(targets) for b in targets[i + 1:]):
+            raise ValueError('runtime mount targets overlap')
+        transports = tuple(self.transports)
+        if not transports or any(value not in {'unix', 'tcp'} for value in transports) or len(set(transports)) != len(transports):
+            raise ValueError('transports must select unique unix/tcp values')
+        object.__setattr__(self, 'environment', _environment(self.environment))
+        object.__setattr__(self, 'mounts', mounts)
+        object.__setattr__(self, 'transports', transports)
+
+
+@dataclass(frozen=True, slots=True)
+class EngineCapabilities:
+    name: str
+    artifact_kinds: tuple[str, ...]
+    gpu: bool
+    network_isolation: bool
+    read_only_root: bool
+    transports: tuple[str, ...] = ('unix', 'tcp')
+
+
+def negotiate(requirements: RuntimeRequirements, capabilities: EngineCapabilities, *, artifact=None, endpoint=None):
+    issues = []
+    for flag in ('gpu', 'network_isolation', 'read_only_root'):
+        if getattr(requirements, flag) and not getattr(capabilities, flag):
+            issues.append(flag)
+    if artifact is not None and artifact.kind not in capabilities.artifact_kinds:
+        issues.append(f'artifact kind {artifact.kind}')
+    if endpoint is not None and (endpoint.transport not in requirements.transports
+                                 or endpoint.transport not in capabilities.transports):
+        issues.append(f'endpoint transport {endpoint.transport}')
+    if issues:
+        raise ExecutionCompatibilityError(f'engine {capabilities.name} cannot satisfy: {", ".join(issues)}')
+
+
+@dataclass(frozen=True, slots=True)
+class LaunchRequest:
+    name: str
+    artifact: Artifact
+    command: tuple[str, ...]
+    requirements: RuntimeRequirements = field(default_factory=RuntimeRequirements)
+    environment: Mapping[str, str] = field(default_factory=dict)
+    endpoint: Endpoint | None = None
+    network: str = 'none'
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', self.name):
+            raise ValueError('service name must be a literal identifier')
+        command = tuple(self.command)
+        if not command:
+            raise ValueError('launch command is empty')
+        for value in command:
+            _text(value, 'command argument')
+        if self.network not in {'none', 'host'}:
+            raise ValueError('network must be none or host')
+        if self.requirements.network_isolation and self.network != 'none':
+            raise ExecutionCompatibilityError('network-isolated service cannot use host networking')
+        overlap = set(self.environment) & set(self.requirements.environment)
+        if overlap:
+            raise ValueError('engine and plugin environment overlap: ' + ', '.join(sorted(overlap)))
+        object.__setattr__(self, 'environment', _environment(self.environment))
+        object.__setattr__(self, 'command', command)

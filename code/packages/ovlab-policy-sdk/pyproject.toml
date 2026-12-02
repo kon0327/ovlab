@@ -9,7 +9,7 @@ description = "Abstract policy adapter boundary for OpenVLABenchmark"
 readme = "README.md"
 authors = [{ name = "Jiří Konečný" }]
 requires-python = ">=3.10"
-dependencies = ["ovlab-core>=0.2.0"]
+dependencies = ["ovlab-core>=0.2.0", "ovlab-execution-sdk>=0.2.0,<0.3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

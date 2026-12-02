@@ -1,0 +1,74 @@
+"""Engine negotiation rejects unsatisfied needs before starting a process."""
+from dataclasses import replace
+import hashlib
+
+import pytest
+from ovlab_execution_sdk import Artifact, Endpoint, LaunchRequest, RuntimeMount, RuntimeRequirements, ExecutionCompatibilityError
+from ovlab_benchctl.execution_engines import ApptainerEngine, DockerEngine, ExecutionEngines
+
+
+def request(**kwargs):
+    return LaunchRequest('policy', Artifact('oci', 'sha256:' + 'a' * 64), ('ovlab', 'deploy', 'serve', '/config.yaml'), **kwargs)
+
+
+def test_docker_preserves_literal_arguments_and_immutable_image():
+    spec = request(requirements=RuntimeRequirements(mounts=(RuntimeMount('/host/a path', '/data'),)),
+                   environment={'TEXT': 'literal,$(never-execute)'})
+    command = DockerEngine().compile(spec)
+    assert command.arguments[-4:] == ('sha256:' + 'a' * 64, 'deploy', 'serve', '/config.yaml')
+    assert 'TEXT=literal,$(never-execute)' in command.arguments
+    assert 'type=bind,source=/host/a path,target=/data,readonly' in command.arguments
+    assert '--pull=never' in command.arguments
+
+
+def test_engine_rejects_artifact_and_network_mismatch():
+    with pytest.raises(ExecutionCompatibilityError, match='artifact kind'):
+        ApptainerEngine().compile(request())
+    with pytest.raises(ExecutionCompatibilityError, match='network'):
+        replace(request(), artifact=Artifact('sif', '/model.sif', 'a' * 64), network='host',
+                requirements=RuntimeRequirements(network_isolation=True))
+
+
+def test_apptainer_compiles_sif_gpu_readonly_mounts_and_literal_environment():
+    spec = replace(request(environment={'JSON': '{"items":[1,2]}'}),
+                   artifact=Artifact('sif', '/model.sif', 'a' * 64), network='host',
+                   requirements=RuntimeRequirements(gpu=True, mounts=(RuntimeMount('/host', '/data'),)))
+    command = ApptainerEngine().compile(spec)
+    assert '--nv' in command.arguments and '/host:/data:ro' in command.arguments
+    assert command.environment['APPTAINERENV_JSON'] == '{"items":[1,2]}'
+    assert command.artifact_identity['kind'] == 'sif'
+
+
+def test_changed_sif_is_rejected_before_runner(tmp_path, monkeypatch):
+    path = tmp_path / 'model.sif';path.write_bytes(b'changed')
+    engine = ApptainerEngine();monkeypatch.setattr(engine, 'available', lambda: True)
+    engines = ExecutionEngines();engines._engines['apptainer'] = engine
+    spec = replace(request(), artifact=Artifact('sif', str(path), hashlib.sha256(b'original').hexdigest()), network='host')
+    def forbidden(*args, **kwargs):
+        pytest.fail('started a changed artifact')
+    with pytest.raises(ExecutionCompatibilityError, match='sha256'):
+        engines.run('apptainer', spec, runner=forbidden)
+
+
+@pytest.mark.parametrize('port', [0, 65536, True])
+def test_endpoint_rejects_invalid_port(port):
+    with pytest.raises(ValueError): Endpoint('tcp', host='localhost', port=port)
+
+
+def test_requirements_are_immutable_and_mount_conflicts_are_rejected():
+    environment = {'VAR': 'original'}
+    spec = RuntimeRequirements(environment=environment)
+    environment['VAR'] = 'edited'
+    assert spec.environment['VAR'] == 'original'
+    with pytest.raises(ValueError, match='overlap'):
+        RuntimeRequirements(mounts=(RuntimeMount('/a', '/data'), RuntimeMount('/b', '/data/nested')))
+
+
+def test_placement_is_explicit_and_never_falls_back_to_docker():
+    from ovlab_benchctl.execution_bindings import execution_bindings
+    from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigSchemaError
+    assert execution_bindings({}) == {}
+    with pytest.raises(ConfigSchemaError): execution_bindings({'policy': {'engine': 'typo'}})
+    with pytest.raises(ConfigCompatibilityError): execution_bindings({'benchmark': {'engine': 'apptainer'}})
+    value = execution_bindings({'policy': {'engine': 'external', 'endpoint': {'transport': 'tcp', 'host': '127.0.0.1', 'port': 8123}}})
+    assert value['policy']['endpoint']['port'] == 8123

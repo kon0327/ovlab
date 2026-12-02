@@ -11,6 +11,7 @@ authors = [{ name = "Jiří Konečný" }]
 requires-python = ">=3.10"
 dependencies = [
   "ovlab-core>=0.2.0",
+  "ovlab-execution-sdk>=0.2.0,<0.3",
   "ovlab-policy-sdk>=0.2.0",
   "ovlab-metric-sdk>=0.2.0",
   "ovlab-report-sdk>=0.2.0",

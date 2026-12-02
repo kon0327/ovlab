@@ -174,6 +174,12 @@ class BenchmarkPlugin(ABC):
         """Describe container requirements using only stdlib control dependencies."""
         raise BenchmarkPluginUnavailableError("this benchmark has no container deployment control hook")
 
+    def execution_requirements(self, document: dict, *, execution_profile: dict,
+                               local_execution: dict, devices: Mapping,
+                               environment: Mapping, deployment: dict):
+        """Optional neutral RuntimeRequirements, evaluated by the execution backend."""
+        return None
+
 def __getattr__(name):
     if name in {"AssetRequirement", "CapabilityRefinement", "TaskCatalog", "TaskSelection",
                 "validate_runtime_capabilities", "create_benchmark_adapter"}:

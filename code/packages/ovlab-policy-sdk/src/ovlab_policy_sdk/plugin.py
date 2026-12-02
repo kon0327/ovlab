@@ -115,3 +115,11 @@ class PolicyPlugin(ABC):
     def runtime_mounts(self, doc: dict, repository_root: Path, environment: Mapping) -> list[dict]:
         """Return absolute source/target directories, optionally environment/required_files."""
         return []
+
+    def execution_requirements(self, doc: dict, repository_root: Path, environment: Mapping):
+        """Optional RuntimeRequirements; execution placement is owned by OVLAB.
+
+        Return None to project the existing declarative deployment metadata.
+        This control hook must not start processes or import model runtimes.
+        """
+        return None
