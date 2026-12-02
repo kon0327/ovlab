@@ -36,7 +36,7 @@ class Artifact:
         _text(self.reference, 'artifact reference')
         if self.reference.startswith('-'):
             raise ValueError('artifact reference cannot be an option')
-        if self.sha256 is not None and not re.fullmatch(r'[0-9a-f]{64}', self.sha256):
+        if self.sha256 is not None and (not isinstance(self.sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', self.sha256)):
             raise ValueError('artifact sha256 must contain 64 lowercase hex characters')
 
 
@@ -126,6 +126,17 @@ class EngineCapabilities:
     read_only_root: bool
     transports: tuple[str, ...] = ('unix', 'tcp')
 
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', self.name):
+            raise ValueError('engine name must be a literal identifier')
+        if any(type(getattr(self, name)) is not bool for name in ('gpu', 'network_isolation', 'read_only_root')):
+            raise ValueError('engine capability flags must be booleans')
+        for name, supported in (('artifact_kinds', {'oci', 'sif', 'local'}), ('transports', {'unix', 'tcp'})):
+            values = tuple(getattr(self, name))
+            if any(value not in supported for value in values) or len(set(values)) != len(values):
+                raise ValueError(f'engine {name} must contain unique supported values')
+            object.__setattr__(self, name, values)
+
 
 def negotiate(requirements: RuntimeRequirements, capabilities: EngineCapabilities, *, artifact=None, endpoint=None):
     issues = []
@@ -134,6 +145,8 @@ def negotiate(requirements: RuntimeRequirements, capabilities: EngineCapabilitie
             issues.append(flag)
     if artifact is not None and artifact.kind not in capabilities.artifact_kinds:
         issues.append(f'artifact kind {artifact.kind}')
+    if endpoint is not None and endpoint.protocol != 'ovlab-policy-rpc/2.0.0':
+        issues.append(f'endpoint protocol {endpoint.protocol}')
     if endpoint is not None and (endpoint.transport not in requirements.transports
                                  or endpoint.transport not in capabilities.transports):
         issues.append(f'endpoint transport {endpoint.transport}')
@@ -154,6 +167,10 @@ class LaunchRequest:
     def __post_init__(self):
         if not isinstance(self.name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', self.name):
             raise ValueError('service name must be a literal identifier')
+        if not isinstance(self.artifact, Artifact) or not isinstance(self.requirements, RuntimeRequirements):
+            raise ValueError('launch requires Artifact and RuntimeRequirements values')
+        if isinstance(self.command, str):
+            raise ValueError('launch command must contain arguments, not a shell string')
         command = tuple(self.command)
         if not command:
             raise ValueError('launch command is empty')

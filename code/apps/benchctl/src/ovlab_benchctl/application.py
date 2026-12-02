@@ -461,14 +461,25 @@ class OvlabApplication:
                 identity["runtime_versions"]["execution_service_persistent"] = str(persistent).lower()
             return identity
 
-        PolicyService(
+        service = PolicyService(
             socket,
             adapter,
             identity_provider=identity_provider,
             startup_context=startup_context,
             listen_address=(host, port) if port is not None else None,
             persistent=persistent,
-        ).serve()
+        )
+        import signal
+        import threading
+        handle_shutdown = port is not None and threading.current_thread() is threading.main_thread()
+        previous = signal.getsignal(signal.SIGTERM) if handle_shutdown else None
+        if handle_shutdown:
+            signal.signal(signal.SIGTERM, lambda _signal, _frame: service.shutdown())
+        try:
+            service.serve()
+        finally:
+            if handle_shutdown:
+                signal.signal(signal.SIGTERM, previous)
         return {"socket": str(socket) if port is None else None, "host": host if port else None,
                 "port": port, "closed": True}
 

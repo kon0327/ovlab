@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -30,6 +31,10 @@ class DockerEngine:
 
     def compile(self, request):
         negotiate(request.requirements, self.capabilities, artifact=request.artifact, endpoint=request.endpoint)
+        reference = request.artifact.reference
+        if (not re.fullmatch(r'(?:sha256:[0-9a-f]{64}|[^@\s]+@sha256:[0-9a-f]{64})', reference)
+                or (request.artifact.sha256 is not None and not reference.endswith(request.artifact.sha256))):
+            raise ExecutionCompatibilityError('Docker launch requires a resolved immutable image ID or digest')
         command = ['docker', 'run', '--rm', '--pull=never', '--name', request.name,
                    '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
                    '--network', request.network, '--user', '10001:10001',

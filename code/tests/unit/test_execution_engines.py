@@ -74,3 +74,8 @@ def test_placement_is_explicit_and_never_falls_back_to_docker():
     with pytest.raises(ConfigCompatibilityError): execution_bindings({'benchmark': {'engine': 'apptainer'}})
     value = execution_bindings({'policy': {'engine': 'external', 'endpoint': {'transport': 'tcp', 'host': '127.0.0.1', 'port': 8123}}})
     assert value['policy']['endpoint']['port'] == 8123
+
+
+def test_mutable_docker_tag_is_not_accepted_as_resolved_launch_artifact():
+    with pytest.raises(ExecutionCompatibilityError, match='immutable'):
+        DockerEngine().compile(replace(request(), artifact=Artifact('oci', 'model:latest')))

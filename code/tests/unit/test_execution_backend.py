@@ -94,3 +94,37 @@ def test_policy_identity_ignores_placement_but_binds_weights_and_plugin_sources(
         plugin = cpu_root / 'examples/policy-plugin/src/example_policy/plugin.py'
         plugin.write_text(plugin.read_text() + '\n# changed provider implementation\n')
         assert expected != policy_execution_identity(cpu_root, reference, {})
+
+
+def test_managed_process_is_reaped_on_benchmark_failure(tmp_path, monkeypatch):
+    """Exercise the real process context without requiring a container runtime."""
+    import hashlib
+    import os
+    import subprocess
+    import sys
+    import ovlab_benchctl.execution_backend as backend
+    from ovlab_benchctl.execution_engines import EngineCommand
+    from ovlab_execution_sdk import Artifact, LaunchRequest
+    path = tmp_path / 'fixture.sif'
+    path.write_bytes(b'qualification fixture')
+    spec = {**binding('apptainer'), 'artifact': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+    request = LaunchRequest('owned', Artifact('sif', str(path), spec['sha256']), ('fixture',), network='host')
+    process = None
+    class FixtureEngine:
+        def __init__(self, *args): pass
+        def compile(self, request):
+            return EngineCommand((sys.executable, '-c', 'import time; time.sleep(120)'), {}, {})
+        def verify_artifact(self, artifact): pass
+    def start(*args, **kwargs):
+        nonlocal process
+        process = subprocess.Popen(*args, **kwargs)
+        return process
+    monkeypatch.setattr(backend, 'ApptainerEngine', FixtureEngine)
+    monkeypatch.setattr(backend, 'preflight_policy', lambda *_: None)
+    monkeypatch.setattr(backend, 'check_endpoint', lambda *_: None)
+    # The fixture has no listener. The context owns and terminates only this child.
+    with pytest.raises(RuntimeError, match='benchmark failure'):
+        with policy_process(spec, request, popen=start):
+            assert process.poll() is None
+            raise RuntimeError('benchmark failure')
+    assert process.poll() is not None

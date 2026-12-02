@@ -61,6 +61,10 @@ class PolicyService:
         self._session_owner = None
         self._shutdown = threading.Event()
 
+    def shutdown(self) -> None:
+        """Request orderly TCP listener shutdown without closing a client's socket."""
+        self._shutdown.set()
+
     def serve(self) -> None:
         if self.listen_address is None and self.socket_path.exists():
             raise RuntimeError(f"socket path already exists: {self.socket_path}")
