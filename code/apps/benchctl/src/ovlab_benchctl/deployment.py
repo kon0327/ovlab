@@ -199,7 +199,10 @@ class ComposeDeployment:
     def _policy_document(self, plan):
         builder = ConfigBundleBuilder(self.repository_root)
         experiment = builder.load_component(plan.experiment.removeprefix("configs/"), "experiment")
-        return builder.load_component(experiment["components"]["policy"], "policy")
+        policy = builder.load_component(experiment["components"]["policy"], "policy")
+        if getattr(plan, "quantization", None) is not None:
+            policy["settings"]["runtime"]["quantization"] = plan.quantization
+        return policy
 
     def _runtime_mounts(self, plan, *, check_files=True):
         from .policy_plugins import call_plugin
@@ -282,6 +285,8 @@ class ComposeDeployment:
                                           self.repository_root, self.environment, mounts)
         from .execution_backend import negotiate_policy
         negotiate_policy(self._execution_binding(plan), policy_needs)
+        if set(policy_needs.environment) & set(policy["environment"]):
+            raise ComposeDeploymentError("policy environment overlaps OVLAB-owned runtime configuration")
         policy["environment"].update({k: v.replace("$", "$$") for k, v in policy_needs.environment.items()})
         for mount in policy_needs.mounts:
             if not any(isinstance(row, dict) and row.get('target') == mount.target for row in policy['volumes']):

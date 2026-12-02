@@ -944,3 +944,28 @@ def test_experiment_bundle_rejects_inheritance_outside_experiments(tmp_path):
         ConfigBundleBuilder(repository).load_component(
             "experiments/evaluation/escape.yaml", "experiment"
         )
+
+
+def test_policy_requirements_cannot_override_offline_or_provenance_controls(monkeypatch):
+    from ovlab_execution_sdk import RuntimeRequirements
+    import ovlab_benchctl.execution_bindings as bindings
+    monkeypatch.setattr(bindings, 'policy_requirements', lambda *args, **kwargs:
+                        RuntimeRequirements(environment={'HF_HUB_OFFLINE': '0'}))
+    deployment = ComposeDeployment(REPOSITORY, environment={})
+    plan = deployment.plan(LORA, env_file=ENV_FILE)
+    with pytest.raises(ComposeDeploymentError, match='policy environment overlaps'):
+        deployment.service_spec(plan)
+
+
+def test_policy_requirements_see_selected_cli_quantization(monkeypatch):
+    import ovlab_benchctl.execution_bindings as bindings
+    original = bindings.policy_requirements
+    observed = []
+    def requirements(plugin, document, *args, **kwargs):
+        observed.append(document['settings']['runtime']['quantization'])
+        return original(plugin, document, *args, **kwargs)
+    monkeypatch.setattr(bindings, 'policy_requirements', requirements)
+    deployment = ComposeDeployment(REPOSITORY, environment={})
+    plan = deployment.plan(LORA, env_file=ENV_FILE, quantization='8bit')
+    deployment.service_spec(plan)
+    assert observed == ['8bit']

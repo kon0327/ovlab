@@ -95,7 +95,9 @@ def check_endpoint(endpoint):
     client = TcpPolicyClient(endpoint.host, endpoint.port, request_timeout_s=2.0)
     try:
         client.connect()
-        client.health()
+        health = client.health()
+        if health['state'] != 'ready':
+            raise ExecutionCompatibilityError(f"policy endpoint is not ready (state={health['state']!r})")
     finally:
         client.close_socket()
 

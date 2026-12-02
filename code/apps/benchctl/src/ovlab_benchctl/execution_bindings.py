@@ -77,6 +77,8 @@ def policy_requirements(plugin, document, root, environment, mounts=()):
 def benchmark_requirements(owner, document, *, execution_profile, local_execution, devices, environment, deployment):
     from .benchmark_plugins import call_benchmark
     from .plugin_mounts import validate_runtime_environment, validate_runtime_mounts
+    # The plugin describes needs without knowing OVLAB's selected engine.
+    deployment = {key: value for key, value in deployment.items() if key != 'execution'}
     custom = call_benchmark(owner, 'execution_requirements', document,
         execution_profile=execution_profile, local_execution=local_execution, devices=devices,
         environment=environment, deployment=deployment)

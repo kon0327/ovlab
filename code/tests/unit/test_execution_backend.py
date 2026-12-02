@@ -139,11 +139,14 @@ def test_neutral_benchmark_hook_does_not_require_legacy_container_declaration():
     needs = RuntimeRequirements(gpu=False, transports=('tcp',))
     def forbidden(*args, **kwargs):
         pytest.fail('neutral plugin must not need a legacy container hook')
+    def describe(document, **context):
+        assert 'execution' not in context['deployment']
+        return needs
     owner = SimpleNamespace(implementation=SimpleNamespace(
-        execution_requirements=lambda *args, **kwargs: needs, resolve_deployment=forbidden),
+        execution_requirements=describe, resolve_deployment=forbidden),
         descriptor={'deployment': {'role': 'benchmark', 'image': 'fixture', 'image_env': 'FIXTURE_IMAGE'}})
     runtime, actual = benchmark_requirements(owner, {}, execution_profile={}, local_execution={},
-        devices={}, environment={}, deployment={})
+        devices={}, environment={}, deployment={'execution': {'policy': binding()}})
     assert actual is needs and runtime.build_role == 'benchmark'
 
 
@@ -157,3 +160,19 @@ def test_sif_cannot_bypass_registered_plugin_build_identity(tmp_path, monkeypatc
     monkeypatch.setattr(backend.ApptainerEngine, 'inspect_labels', lambda *_: {'plugin-build': 'different'})
     with pytest.raises(ExecutionCompatibilityError, match='metadata differs'):
         backend.preflight_policy(spec, expected_labels={'plugin-build': 'selected'})
+
+
+def test_busy_external_endpoint_fails_readiness_and_closes_only_probe(monkeypatch):
+    import ovlab_remote_policy
+    from ovlab_benchctl.execution_backend import check_endpoint
+    from ovlab_execution_sdk import Endpoint
+    closed = []
+    class BusyClient:
+        def __init__(self, *args, **kwargs): pass
+        def connect(self): pass
+        def health(self): return {'state': 'episode_active'}
+        def close_socket(self): closed.append(True)
+    monkeypatch.setattr(ovlab_remote_policy, 'TcpPolicyClient', BusyClient)
+    with pytest.raises(ExecutionCompatibilityError, match='not ready'):
+        check_endpoint(Endpoint('tcp', host='127.0.0.1', port=8123))
+    assert closed == [True]
