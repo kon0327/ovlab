@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from contextlib import contextmanager
 import json
 import os
@@ -90,6 +90,7 @@ class ComposeDeploymentPlan:
     policy_provider: str = ""
     execution_profile: str | None = None
     execution_profile_source: str = "benchmark"
+    execution: dict = field(default_factory=dict)
 
     def document(self, *, side_effects_performed: bool) -> dict[str, object]:
         return {
@@ -120,6 +121,7 @@ class ComposeDeploymentPlan:
             "down_command": list(self.down_command),
             "postprocess_command": list(self.postprocess_command),
             "side_effects_performed": side_effects_performed,
+            **({"execution": self.execution} if self.execution else {}),
         }
 
 
@@ -143,7 +145,7 @@ class ComposeDeployment:
         from .benchmark_plugins import benchmark_for_document
         return benchmark_for_document(self._benchmark_document(plan), self.repository_root)
 
-    def _benchmark_control(self, plan):
+    def _benchmark_runtime(self, plan):
         from .benchmark_plugins import call_benchmark
         builder = ConfigBundleBuilder(self.repository_root)
         experiment = builder.load_component(plan.experiment, "experiment")
@@ -160,18 +162,37 @@ class ComposeDeployment:
             execution_profile=profile, local_execution=local.get("execution", {}),
             devices=local.get("devices", {"primary_gpu": "cuda:0"}), environment=self.environment,
             deployment=experiment.get("deployment", {}))
+        from .execution_bindings import benchmark_requirements
+        needs = benchmark_requirements(owner, self._benchmark_document(plan), runtime=runtime,
+            execution_profile=profile, local_execution=local.get("execution", {}),
+            devices=local.get("devices", {"primary_gpu": "cuda:0"}), environment=self.environment,
+            deployment=experiment.get("deployment", {}))
+        from ovlab_benchmarks import BenchmarkDeploymentSpec, BenchmarkRuntimeMount
+        runtime = BenchmarkDeploymentSpec(runtime.build_role, runtime.image, runtime.image_env, needs.gpu,
+            needs.environment, tuple(BenchmarkRuntimeMount(m.source, m.target, m.read_only, m.required_files) for m in needs.mounts))
         declared = owner.descriptor["deployment"]
         role = runtime.build_role if "/" in runtime.build_role else f"{owner.ref.project}/{runtime.build_role}"
         if (role, runtime.image, runtime.image_env) != (declared["role"], declared["image"], declared["image_env"]):
             raise ComposeDeploymentError("benchmark deployment hook differs from its registered build/image")
-        return runtime
+        return runtime, needs
+
+    def _benchmark_control(self, plan):
+        return self._benchmark_runtime(plan)[0]
+
+    def _execution_binding(self, plan):
+        return getattr(plan, 'execution', {}).get('policy', {'engine': 'docker'})
+
+    def _managed_policy(self, plan):
+        return self._execution_binding(plan)['engine'] == 'docker'
 
     def _profile_images(self, plan):
         deploy = self._plugin(plan).descriptor["deployment"]
         benchmark = self._benchmark(plan).descriptor["deployment"]
-        return ((benchmark["image_env"], benchmark["image"], benchmark["role"]),
-                (deploy["image_env"], deploy["image"], deploy["role"]),
-                ("OVLAB_REPORTING_IMAGE", "ovlab-reporting:local", "reporting"))
+        images = [(benchmark["image_env"], benchmark["image"], benchmark["role"])]
+        if self._managed_policy(plan):
+            images.append((deploy["image_env"], deploy["image"], deploy["role"]))
+        images.append(("OVLAB_REPORTING_IMAGE", "ovlab-reporting:local", "reporting"))
+        return tuple(images)
 
     def _image_contract(self, role):
         from .policy_plugins import registry_document
@@ -203,6 +224,37 @@ class ComposeDeployment:
         except ValueError as exc:
             raise ComposeDeploymentError(str(exc)) from exc
 
+    def _policy_launch_request(self, plan, environment, checkpoint, bundle_root, mounts):
+        binding = self._execution_binding(plan)
+        if binding['engine'] != 'apptainer':
+            return None
+        from dataclasses import replace
+        from ovlab_execution_sdk import Artifact, Endpoint, LaunchRequest, RuntimeMount
+        from .execution_bindings import policy_requirements
+        needs = policy_requirements(self._plugin(plan), self._policy_document(plan), self.repository_root, environment, mounts)
+        needs = replace(needs, mounts=(
+            RuntimeMount(str(bundle_root), '/opt/ovlab/configs'),
+            RuntimeMount(str(checkpoint.host_path), checkpoint.container_path), *needs.mounts))
+        names = ('OVLAB_RESOLVED_CHECKPOINT_ID', 'OVLAB_RESOLVED_CHECKPOINT_CONTAINER_PATH',
+                 'OVLAB_CHECKPOINT_SOURCE_KIND', 'OVLAB_CHECKPOINT_REPOSITORY', 'OVLAB_CHECKPOINT_REVISION',
+                 'OVLAB_CHECKPOINT_SHA256', 'OVLAB_CONFIG_BUNDLE_SHA256')
+        values = {name: str(environment[name]) for name in names}
+        values.update(OVLAB_ROOT='/opt/ovlab', OVLAB_PLUGIN_REGISTRY='/opt/ovlab/configs/plugins/registry.json',
+            OVLAB_EXTENSION_REGISTRY='/opt/ovlab/configs/extensions/registry.json',
+            OVLAB_LOCAL_PROFILE='/opt/ovlab/configs/plugins/runtime-profile.yaml',
+            HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', HF_HOME='/tmp/huggingface',
+            HF_HUB_CACHE='/tmp/huggingface/hub', HF_MODULES_CACHE='/tmp/transformers-modules',
+            OVLAB_EXECUTION_BACKEND=json.dumps(binding, sort_keys=True, separators=(',', ':')))
+        for mount in mounts:
+            if mount.get('environment'):
+                values[mount['environment']] = mount['target']
+        endpoint = Endpoint(**binding['endpoint'])
+        return LaunchRequest('ovlab-policy-' + plan.project_name,
+            Artifact('sif', binding['artifact'], binding['sha256']),
+            ('ovlab', 'deploy', 'serve', environment['OVLAB_EXPERIMENT_CONFIG'],
+             '--host', endpoint.host, '--port', str(endpoint.port), '--persistent'),
+            needs, values, endpoint, 'host')
+
     @with_registry
     def service_spec(self, plan, mounts=()):
         deploy = self._plugin(plan).descriptor["deployment"]
@@ -230,12 +282,22 @@ class ComposeDeployment:
                 service["volumes"].append({"type": "bind", "source": mount["source"].replace("$", "$$"), "target": mount["target"], "read_only": True})
                 if mount.get("environment"):
                     service["environment"][mount["environment"]] = mount["target"]
-        if not deploy.get("gpu", True):
+        from .execution_bindings import policy_requirements
+        policy_needs = policy_requirements(self._plugin(plan), self._policy_document(plan),
+                                          self.repository_root, self.environment, mounts)
+        from .execution_backend import negotiate_policy
+        negotiate_policy(self._execution_binding(plan), policy_needs)
+        policy["environment"].update({k: v.replace("$", "$$") for k, v in policy_needs.environment.items()})
+        for mount in policy_needs.mounts:
+            if not any(isinstance(row, dict) and row.get('target') == mount.target for row in policy['volumes']):
+                policy['volumes'].append({'type': 'bind', 'source': mount.source.replace('$', '$$'),
+                                          'target': mount.target, 'read_only': mount.read_only})
+        if not policy_needs.gpu:
             policy.pop("gpus", None)
             for key in ("NVIDIA_VISIBLE_DEVICES", "NVIDIA_DRIVER_CAPABILITIES"):
                 policy["environment"].pop(key, None)
         from .benchmark_plugins import call_benchmark
-        runtime = self._benchmark_control(plan)
+        runtime, benchmark_needs = self._benchmark_runtime(plan)
         try:
             validate_runtime_environment(runtime.environment)
         except ValueError as exc:
@@ -255,7 +317,9 @@ class ComposeDeployment:
         if self.environment.get("OVLAB_DEBUG") == "1":
             for service in (policy, benchmark):
                 service["command"].insert(0, "--debug")
-        return document
+        from .execution_backend import wire_policy_services
+        return wire_policy_services(document, deploy["policy_service"], benchmark_service,
+                                    self._execution_binding(plan), policy_needs, benchmark_needs)
 
     @contextmanager
     def _compose_spec(self, plan, mounts):
@@ -322,6 +386,8 @@ class ComposeDeployment:
                 "experiment does not declare deployment.profile and deployment.renderer; "
                 "add the portable deployment block"
             )
+        from .execution_bindings import execution_bindings
+        bindings = execution_bindings(configured.get('execution', {}))
         selected_profile = profile or configured["profile"]
         selected_renderer = renderer or configured.get("renderer", "")
         selected_execution = execution_profile or configured.get("execution_profile")
@@ -403,6 +469,7 @@ class ComposeDeployment:
         benchmark = benchmark_deploy.get("benchmark_service", "benchmark")
         return ComposeDeploymentPlan(
             experiment=experiment_reference,
+            execution=bindings,
             plugin_type=policy_type,
             policy_provider=policy_doc.get("provider", ""),
             benchmark_provider=str(benchmark_owner.ref),
@@ -490,7 +557,8 @@ class ComposeDeployment:
         except (TypeError, json.JSONDecodeError) as exc:
             raise ComposeDeploymentError("Docker Compose returned malformed service status") from exc
         services = {row.get("Service"): row for row in rows if isinstance(row, dict)}
-        expected = (self._plugin(plan).descriptor["deployment"]["policy_service"], plan.benchmark_service)
+        expected = ((self._plugin(plan).descriptor["deployment"]["policy_service"], plan.benchmark_service)
+                    if self._managed_policy(plan) else (plan.benchmark_service,))
         missing = [service for service in expected if service not in services]
         if missing:
             raise ComposeDeploymentError(
@@ -809,6 +877,10 @@ class ComposeDeployment:
                 "report_execution": report_execution_plan(self._report_selection(plan),
                     reporting_image=self._environment_value(plan, "OVLAB_REPORTING_IMAGE") or "ovlab-reporting:local"),
             }
+        from .execution_backend import preflight_policy
+        preflight_policy(self._execution_binding(plan))
+        # Negotiate every role before image/module work or checkpoint acquisition.
+        self.service_spec(plan, self._runtime_mounts(plan, check_files=False))
         self._preflight_bind_sources(plan)
         datasets_root = self._bind_source(plan, "OVLAB_DATASETS_PATH")
         image_ids = self._preflight_images(plan) or {}
@@ -819,6 +891,10 @@ class ComposeDeployment:
             image_ids[benchmark_role] = metric_execution["evaluation"]["image_id"]
         mounts = self._runtime_mounts(plan)
         from .plugin_mounts import validate_runtime_mounts
+        from .execution_bindings import policy_requirements
+        policy_needs = policy_requirements(self._plugin(plan), self._policy_document(plan), self.repository_root, self.environment, mounts)
+        validate_runtime_mounts([{"source": mount.source, "target": mount.target, "required_files": list(mount.required_files)}
+                                 for mount in policy_needs.mounts], check_files=True)
         validate_runtime_mounts([{"source": mount.source, "target": mount.target, "required_files": list(mount.required_files)}
                                  for mount in self._benchmark_control(plan).mounts], check_files=True, protect_tmp=False)
         checkpoint = self._resolve_checkpoint(plan)
@@ -874,8 +950,11 @@ class ComposeDeployment:
 
             run_error: ComposeDeploymentError | None = None
             service_statuses: tuple[dict[str, object], ...] = ()
+            from .execution_backend import policy_process
+            request = self._policy_launch_request(plan, environment, checkpoint, bundle_root, mounts)
             try:
-                completed = self._execute_up(plan, environment)
+                with policy_process(self._execution_binding(plan), request):
+                    completed = self._execute_up(plan, environment)
                 if completed.returncode != 0:
                     run_error = ComposeDeploymentError(
                         f"Docker Compose benchmark failed with exit code {completed.returncode}"

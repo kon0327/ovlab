@@ -388,6 +388,7 @@ class OvlabApplication:
             "config_bundle_sha256": "OVLAB_CONFIG_BUNDLE_SHA256",
             "container_runtime_version": "OVLAB_CONTAINER_RUNTIME_VERSION",
             "service_topology": "OVLAB_SERVICE_TOPOLOGY",
+            "execution_backend": "OVLAB_EXECUTION_BACKEND",
             "offline_mode": "OVLAB_OFFLINE_MODE",
             "mount_contract": "OVLAB_MOUNT_CONTRACT",
             "checkpoint_id": "OVLAB_CHECKPOINT_ID",
@@ -429,7 +430,7 @@ class OvlabApplication:
         policy_type = getattr(resolved, "policy_type", None)
         if policy_type is None and hasattr(resolved, "scientific_config"):
             policy_type = resolved.scientific_config["components"]["policy"]["type"]
-        policy_document = resolved.scientific_config["components"]["policy"] if hasattr(resolved, "scientific_config") else {}
+        policy_document = resolved.scientific_config["components"]["policy"] if hasattr(resolved, "scientific_config") else getattr(resolved, "policy_document", {})
         plugin = plugin_for_type(policy_type, self.repository_root, provider=policy_document.get("provider")) if policy_type and policy_type != "mock" else None
         if plugin is None and adapter_factory is None:
             raise ConfigCompatibilityError("policy serving requires an explicitly selected plugin; mock adapters are test-only")
@@ -447,10 +448,23 @@ class OvlabApplication:
             resolved.experiment_id,
             resolved.protocol_settings.base_seed,
         )
+        policy_identity = None
+        if plugin is not None and port is not None:
+            from .policy_execution_identity import policy_execution_identity
+            policy_identity = policy_execution_identity(self.repository_root, path, self.environment, config_root=self.config_root)
+
+        def identity_provider(caps):
+            identity = (self._with_deployment_identity(call_plugin(plugin, "identity", caps))
+                        if plugin else self._identity_provider(caps))
+            if policy_identity is not None:
+                identity["runtime_versions"]["execution_policy_sha256"] = policy_identity
+                identity["runtime_versions"]["execution_service_persistent"] = str(persistent).lower()
+            return identity
+
         PolicyService(
             socket,
             adapter,
-            identity_provider=(lambda caps: self._with_deployment_identity(call_plugin(plugin, "identity", caps))) if plugin else self._identity_provider,
+            identity_provider=identity_provider,
             startup_context=startup_context,
             listen_address=(host, port) if port is not None else None,
             persistent=persistent,
@@ -562,7 +576,7 @@ class OvlabApplication:
         local_profile: str | Path | None = None,
     ) -> dict[str, object]:
         from ovlab_core.contracts import RunContext, RunId
-        from ovlab_remote_policy import RemotePolicyAdapter, UnixPolicyClient
+        from ovlab_remote_policy import RemotePolicyAdapter, TcpPolicyClient, UnixPolicyClient
         from ovlab_runner import (
             ExperimentRunner, FilesystemRunArtifactStore,
         )
@@ -611,7 +625,7 @@ class OvlabApplication:
                 "resolved_config_identity": resolved.experiment_id,
                 "scientific_config_hash": resolved.scientific_config_hash,
                 "execution_config_hash": resolved.execution_config_hash,
-                "service_topology": "external-af-unix",
+                "service_topology": "external-tcp" if self.environment.get("OVLAB_POLICY_ENDPOINT") else "external-af-unix",
                 "socket": "machine-local",
                 "output_root_overridden": output_root is not None,
             },
@@ -633,7 +647,12 @@ class OvlabApplication:
             from .report_services import SelectedRunReporter
             postprocessor = SelectedRunReporter(self, reporting, root)
         socket = self.default_socket(config)
-        policy = RemotePolicyAdapter(UnixPolicyClient(socket))
+        endpoint = self.environment.get("OVLAB_POLICY_ENDPOINT")
+        if endpoint:
+            from .execution_backend import remote_policy_adapter
+            policy = remote_policy_adapter(self.repository_root, config, self.environment, config_root=self.config_root)
+        else:
+            policy = RemotePolicyAdapter(UnixPolicyClient(socket))
         from .benchmark_plugins import benchmark_for_document, create_adapter
         benchmark_owner = benchmark_for_document(resolved.scientific_config["components"]["benchmark"], self.repository_root)
         runner = ExperimentRunner(

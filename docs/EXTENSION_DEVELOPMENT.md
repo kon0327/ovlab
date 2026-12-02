@@ -219,3 +219,8 @@ the authoring project and source cache.
 
 The completed staged acceptance and source/image/test receipts are recorded in
 [developer qualification](EXTENSION_DEVELOPER_QUALIFICATION.md).
+
+Runtime requirements and execution placement are separate. Plugins may return
+`ovlab_execution_sdk.RuntimeRequirements` through the public SDK hook; the
+experiment selects a policy engine. See the [execution backend guide](EXECUTION_BACKENDS.md)
+for Docker, persistent external endpoints, pinned Apptainer SIFs and role limits.

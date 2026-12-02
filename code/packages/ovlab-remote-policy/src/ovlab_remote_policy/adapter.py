@@ -23,6 +23,8 @@ class RemotePolicyAdapter(PolicyAdapter):
         start_service: Callable[[], None] | None = None,
         stop_service: Callable[[], None] | None = None,
         transport_metadata: Mapping[str, object] | None = None,
+        identity_validator: Callable[[Mapping[str, object]], None] | None = None,
+        close_remote_session: bool = True,
     ) -> None:
         super().__init__()
         if not isinstance(client, UnixPolicyClient):
@@ -32,6 +34,8 @@ class RemotePolicyAdapter(PolicyAdapter):
         self._stop_service = stop_service
         self._transport_metadata = {} if transport_metadata is None else dict(transport_metadata)
         self._service_health = None
+        self._identity_validator = identity_validator
+        self._close_remote_session = close_remote_session
 
     @property
     def handshake(self):
@@ -42,6 +46,8 @@ class RemotePolicyAdapter(PolicyAdapter):
             self._start_service()
         self.client.connect()
         capabilities = self.client.initialize(run_context)
+        if self._identity_validator is not None:
+            self._identity_validator(self.client.handshake)
         self._service_health = self.client.health()
         handshake_metadata = {
             key: value for key, value in self.client.handshake.items() if key != "capabilities"
@@ -83,7 +89,8 @@ class RemotePolicyAdapter(PolicyAdapter):
 
     def _close(self) -> None:
         try:
-            self.client.request_close()
+            if self._close_remote_session:
+                self.client.request_close()
         finally:
             self.client.close_socket()
             if self._stop_service is not None:

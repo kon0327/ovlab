@@ -71,6 +71,7 @@ class RuntimeMount:
     source: str
     target: str
     read_only: bool = True
+    required_files: tuple[str, ...] = ()
 
     def __post_init__(self):
         for name in ('source', 'target'):
@@ -81,6 +82,11 @@ class RuntimeMount:
                 raise ValueError('mount paths must be absolute and bounded')
         if self.target == '/' or type(self.read_only) is not bool:
             raise ValueError('mount target cannot be root; read_only must be boolean')
+        required = tuple(self.required_files)
+        if any(not isinstance(value, str) or not value or PurePosixPath(value).is_absolute()
+               or '..' in PurePosixPath(value).parts or '\\' in value or '\0' in value for value in required):
+            raise ValueError('required files must remain within their mount')
+        object.__setattr__(self, 'required_files', required)
 
 
 @dataclass(frozen=True, slots=True)

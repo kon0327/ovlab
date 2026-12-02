@@ -9,7 +9,7 @@ from .errors import ConfigCompatibilityError
 
 _RESERVED = tuple(map(PurePosixPath, ("/opt/ovlab/configs", "/opt/ovlab/module-artifact", "/usr/share/ovlab",
                                    "/checkpoints/resolved", "/checkpoints/base", "/var/lib/ovlab/training-run", "/run/ovlab", "/tmp")))
-_ENV_RESERVED = {"OVLAB_ROOT", "OVLAB_EXTENSION_REGISTRY", "OVLAB_PLUGIN_REGISTRY", "OVLAB_EXPERIMENT_CONFIG",
+_ENV_RESERVED = {"OVLAB_POLICY_ENDPOINT", "OVLAB_EXECUTION_BACKEND", "OVLAB_POLICY_SOCKET", "OVLAB_SERVICE_TOPOLOGY", "OVLAB_OFFLINE_MODE", "OVLAB_ROOT", "OVLAB_EXTENSION_REGISTRY", "OVLAB_PLUGIN_REGISTRY", "OVLAB_EXPERIMENT_CONFIG",
                  "OVLAB_CONFIG_BUNDLE_PATH", "OVLAB_CONFIG_BUNDLE_SHA256", "OVLAB_RESOLVED_CHECKPOINT_ID",
                  "OVLAB_RESOLVED_CHECKPOINT_CONTAINER_PATH", "OVLAB_CHECKPOINT_REVISION", "OVLAB_CHECKPOINT_SHA256",
                  "OVLAB_LOCAL_PROFILE", "OVLAB_EXECUTION_PROFILE", "OVLAB_DEPLOYMENT_PROFILE",

@@ -55,3 +55,41 @@ def test_tcp_service_keeps_loaded_model_between_sessions(tmp_path, contexts, obs
     thread.join(timeout=3)
     assert not thread.is_alive()
     assert not (tmp_path / "unused.sock").exists()
+
+
+def test_unowned_adapter_checks_identity_and_disconnects_without_stopping_service(tmp_path, contexts):
+    import pytest
+    from ovlab_remote_policy import RemotePolicyAdapter, RemotePolicyProtocolError
+    run, _ = contexts
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    service = PolicyService(tmp_path / 'unused.sock', SevenDPolicy(), identity_provider=identity_provider,
+                            startup_context=run, listen_address=('127.0.0.1', port), persistent=True)
+    thread = threading.Thread(target=service.serve, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 3
+    while True:
+        health = TcpPolicyClient('127.0.0.1', port, request_timeout_s=1)
+        try:
+            health.connect()
+            break
+        except ConnectionRefusedError:
+            assert time.monotonic() < deadline
+            time.sleep(.005)
+    def reject(handshake):
+        assert handshake['model_identity']['checkpoint'] == 'test-checkpoint'
+        raise RemotePolicyProtocolError('wrong checkpoint')
+    policy = RemotePolicyAdapter(TcpPolicyClient('127.0.0.1', port), identity_validator=reject, close_remote_session=False)
+    try:
+        with pytest.raises(RemotePolicyProtocolError, match='wrong checkpoint'):
+            policy.initialize(run)
+        policy.close()
+        assert thread.is_alive()
+        assert health.health()['pid'] > 0
+    finally:
+        policy.client.close_socket()
+        health.close_socket()
+        service._shutdown.set()
+        thread.join(timeout=3)
+    assert not thread.is_alive()

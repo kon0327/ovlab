@@ -403,4 +403,4 @@ def resolve_policy_service(application, path):
     context = call_plugin(plugin_for_type(policy["type"], resolver.repository_root, provider=policy.get("provider")), "deployment_context", policy, doc)
     action = resolver.load_component(settings["action"]["action_interface"], "action_interface")
     typed = resolver._policy(policy, context, resolver._action_spec(action), checkpoints, local["devices"], environment=env)
-    return SimpleNamespace(policy_type=policy["type"], policy_settings=typed, experiment_id=doc["id"], protocol_settings=SimpleNamespace(base_seed=0))
+    return SimpleNamespace(policy_type=policy["type"], policy_document=policy, policy_settings=typed, experiment_id=doc["id"], protocol_settings=SimpleNamespace(base_seed=0))

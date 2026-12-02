@@ -69,7 +69,8 @@ class ApptainerEngine:
         path = Path(request.artifact.reference)
         if not path.is_absolute() or not request.artifact.sha256:
             raise ExecutionCompatibilityError('Apptainer requires an absolute SIF path and its sha256')
-        command = [self.executable, 'exec', '--cleanenv', '--containall', '--no-home', '--pwd', '/opt/ovlab']
+        command = [self.executable, 'exec', '--cleanenv', '--containall', '--no-home', '--no-eval',
+                   '--no-mount', 'hostfs,cwd,bind-paths', '--pwd', '/opt/ovlab']
         if request.requirements.gpu:
             command.append('--nv')
         for mount in request.requirements.mounts:
@@ -77,7 +78,8 @@ class ApptainerEngine:
                 raise ExecutionCompatibilityError('Apptainer bind paths cannot contain comma or colon')
             command += ['--bind', f'{mount.source}:{mount.target}:{"ro" if mount.read_only else "rw"}']
         command += [str(path), *request.command]
-        environment = {f'APPTAINERENV_{key}': value for key, value in
+        prefix = 'SINGULARITYENV_' if Path(self.executable).name == 'singularity' else 'APPTAINERENV_'
+        environment = {f'{prefix}{key}': value for key, value in
                        {**request.requirements.environment, **request.environment}.items()}
         return EngineCommand(tuple(command), MappingProxyType(environment),
                              {'kind': 'sif', 'path': str(path), 'sha256': request.artifact.sha256})

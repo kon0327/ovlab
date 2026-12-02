@@ -30,7 +30,7 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _ENTRYPOINT = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$")
 _MODULE_IMPORT_LOCK = RLock()
 _MODULE_NAMESPACE_STATE = {}
-_SDK_NAMESPACES = frozenset({"ovlab_core", "ovlab_benchmarks", "ovlab_policy_sdk", "ovlab_metric_sdk",
+_SDK_NAMESPACES = frozenset({"ovlab_execution_sdk", "ovlab_core", "ovlab_benchmarks", "ovlab_policy_sdk", "ovlab_metric_sdk",
                            "ovlab_report_sdk", "ovlab_metrics", "ovlab_runner", "ovlab_benchctl"})
 
 

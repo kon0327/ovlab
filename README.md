@@ -225,3 +225,6 @@ fails when the browser is unavailable instead of treating skipped tests as a pas
 The experimental QuIC integration, portable method, isolated images and
 supported migration scope are described in [QuIC migration](docs/QUIC_MIGRATION.md).
 Shared training variants use the [ablation workflow](docs/ABLATIONS.md).
+
+Execution engines are selected independently of model plugins; see the
+[execution backend guide](docs/EXECUTION_BACKENDS.md) for role support and configuration.

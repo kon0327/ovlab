@@ -15,7 +15,7 @@ def execution_bindings(document):
         engine = binding.get('engine', 'docker')
         if engine not in {'docker', 'external', 'apptainer'}:
             raise ConfigSchemaError(f'unknown execution engine {engine!r}')
-        if role == 'benchmark' and engine != 'docker':
+        if role == 'benchmark' and ('endpoint' in binding or engine != 'docker'):
             raise ConfigCompatibilityError('this phase supports Docker benchmark execution; select an external/Apptainer policy independently')
         selected = dict(binding, engine=engine)
         endpoint = binding.get('endpoint')
@@ -35,6 +35,12 @@ def execution_bindings(document):
             selected['endpoint'] = value.document()
         if engine == 'apptainer':
             from pathlib import Path
+            from .execution_engines import ApptainerEngine
+            if 'executable' in binding:
+                try:
+                    ApptainerEngine(binding['executable'])
+                except (TypeError, ValueError) as exc:
+                    raise ConfigSchemaError(str(exc)) from exc
             import re
             if not isinstance(binding.get('artifact'), str) or not Path(binding['artifact']).is_absolute():
                 raise ConfigSchemaError('Apptainer policy requires an absolute SIF artifact path')
@@ -55,10 +61,17 @@ def policy_requirements(plugin, document, root, environment, mounts=()):
         if not isinstance(custom, RuntimeRequirements):
             raise ConfigCompatibilityError('policy execution_requirements must return RuntimeRequirements')
         validate_runtime_environment(custom.environment)
-        validate_runtime_mounts([{'source': m.source, 'target': m.target} for m in custom.mounts])
-        return custom
+        validate_runtime_mounts([{'source': m.source, 'target': m.target, 'required_files': list(m.required_files)} for m in custom.mounts])
+        from dataclasses import replace
+        merged = {m.target: m for m in custom.mounts}
+        for row in mounts:
+            legacy = RuntimeMount(row['source'], row['target'], required_files=tuple(row.get('required_files', [])))
+            if legacy.target in merged and merged[legacy.target] != legacy:
+                raise ConfigCompatibilityError('policy runtime_mounts and execution_requirements disagree about a mount')
+            merged[legacy.target] = legacy
+        return replace(custom, mounts=tuple(merged.values()))
     return RuntimeRequirements(gpu=plugin.descriptor['deployment'].get('gpu', True),
-        mounts=tuple(RuntimeMount(row['source'], row['target']) for row in mounts))
+        mounts=tuple(RuntimeMount(row['source'], row['target'], required_files=tuple(row.get('required_files', []))) for row in mounts))
 
 
 def benchmark_requirements(owner, document, *, runtime, execution_profile, local_execution, devices, environment, deployment):
@@ -69,9 +82,9 @@ def benchmark_requirements(owner, document, *, runtime, execution_profile, local
         environment=environment, deployment=deployment)
     if custom is None:
         custom = RuntimeRequirements(gpu=runtime.requires_gpu, environment=runtime.environment,
-            mounts=tuple(RuntimeMount(m.source, m.target, m.read_only) for m in runtime.mounts))
+            mounts=tuple(RuntimeMount(m.source, m.target, m.read_only, m.required_files) for m in runtime.mounts))
     if not isinstance(custom, RuntimeRequirements):
         raise ConfigCompatibilityError('benchmark execution_requirements must return RuntimeRequirements')
     validate_runtime_environment(custom.environment)
-    validate_runtime_mounts([{'source': m.source, 'target': m.target} for m in custom.mounts], protect_tmp=False)
+    validate_runtime_mounts([{'source': m.source, 'target': m.target, 'required_files': list(m.required_files)} for m in custom.mounts], protect_tmp=False)
     return custom

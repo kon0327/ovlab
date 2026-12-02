@@ -68,7 +68,7 @@ def _install_control_wheels(temporary):
     """Build copied distributions offline so the repository stays untouched."""
     projects = []
     for relative in ("code/apps/benchctl", "code/packages/ovlab-policy-sdk", "code/packages/ovlab-benchmarks",
-                     "code/packages/ovlab-metric-sdk"):
+                     "code/packages/ovlab-metric-sdk", "code/packages/ovlab-execution-sdk"):
         destination = temporary / "wheel-sources" / Path(relative).name
         shutil.copytree(ROOT / relative, destination,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", "build", "dist"))
@@ -79,7 +79,7 @@ def _install_control_wheels(temporary):
     _run([sys.executable, "-m", "pip", "wheel", "--no-index", "--no-deps", "--no-build-isolation",
           "--wheel-dir", str(wheels), *projects], cwd=temporary, environment=environment)
     built = sorted(wheels.glob("*.whl"))
-    assert len(built) == 4
+    assert len(built) == 5
     installed = temporary / "installed-control"
     _run([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", "--no-compile",
           "--target", str(installed), *(str(wheel) for wheel in built)],

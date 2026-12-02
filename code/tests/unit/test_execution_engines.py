@@ -35,6 +35,8 @@ def test_apptainer_compiles_sif_gpu_readonly_mounts_and_literal_environment():
                    requirements=RuntimeRequirements(gpu=True, mounts=(RuntimeMount('/host', '/data'),)))
     command = ApptainerEngine().compile(spec)
     assert '--nv' in command.arguments and '/host:/data:ro' in command.arguments
+    assert '--no-eval' in command.arguments
+    assert 'hostfs,cwd,bind-paths' in command.arguments
     assert command.environment['APPTAINERENV_JSON'] == '{"items":[1,2]}'
     assert command.artifact_identity['kind'] == 'sif'
 
