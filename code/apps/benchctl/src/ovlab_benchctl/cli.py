@@ -753,7 +753,7 @@ _SUMMARY_FIELDS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("canonical run modified", ("canonical_run_modified",)),
     ),
     "report verify": (
-        ("run", ("run_id",)), ("profile", ("profile_id",)),
+        ("run", ("run_id", "name")), ("profile", ("profile_id",)),
         ("build", ("derived_build_id",)), ("status", ("status",)),
         ("integrity", ("integrity",)), ("files", ("verified_file_count",)),
         ("output", ("output",)),
@@ -894,7 +894,16 @@ _SUMMARY_FIELDS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
 
 def _compact(command: str, result) -> str:
     if command in {"run", "experiment plan", "experiment run"} and isinstance(result, dict):
-        lines = [f"experiment  {result.get('experiment_id', result.get('id', '-'))}"]
+        experiment_id = result.get("experiment_id")
+        if result.get("source_type") == "run" and isinstance(result.get("id"), str) and result["id"]:
+            from .run_references import run_hash
+            lines = [f"run         {result['id']}", f"ID          {run_hash(result['id'])}"]
+        else:
+            lines = [f"experiment  {experiment_id or result.get('id', '-')}"]
+            if isinstance(experiment_id, str):
+                match = re.search(r"_([0-9a-fA-F]{8}|[0-9a-fA-F]{10})$", experiment_id)
+                if match:
+                    lines.append(f"ID          {match.group(1).lower()}")
         if "status" in result:
             lines.append(f"status      {result['status']}")
         if "source_type" in result:
@@ -1006,6 +1015,16 @@ def _compact(command: str, result) -> str:
         if label == "compatibility issues" and isinstance(value, list):
             value = len(value)
         rendered.append((label, _scalar(value)))
+        if (command in {"eval run", "eval inspect", "eval verify", "run inspect", "run verify",
+                        "report publish", "report verify", "train run", "train status",
+                        "train inspect", "train verify"}
+                and label == "run" and isinstance(value, str) and value):
+            from .run_references import run_hash
+            rendered.append(("ID", run_hash(Path(value).name)))
+        elif (command == "train report" and label == "training run"
+              and isinstance(result.get("training_run_id"), str) and result["training_run_id"]):
+            from .run_references import run_hash
+            rendered.append(("ID", run_hash(result["training_run_id"])))
     if command == "train run":
         rendered.extend(_training_check_rows(result))
     if not rendered:
