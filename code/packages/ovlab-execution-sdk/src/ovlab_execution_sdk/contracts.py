@@ -145,8 +145,6 @@ def negotiate(requirements: RuntimeRequirements, capabilities: EngineCapabilitie
             issues.append(flag)
     if artifact is not None and artifact.kind not in capabilities.artifact_kinds:
         issues.append(f'artifact kind {artifact.kind}')
-    if endpoint is not None and endpoint.protocol != 'ovlab-policy-rpc/2.0.0':
-        issues.append(f'endpoint protocol {endpoint.protocol}')
     if endpoint is not None and (endpoint.transport not in requirements.transports
                                  or endpoint.transport not in capabilities.transports):
         issues.append(f'endpoint transport {endpoint.transport}')

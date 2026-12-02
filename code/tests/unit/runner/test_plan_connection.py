@@ -158,3 +158,15 @@ def test_renderer_runtime_metadata_is_recorded_before_and_after_execution() -> N
             "model_identity": {"checkpoint": "test"},
         }
     }
+
+
+def test_failed_connection_preserves_peer_diagnostic_and_closes_resources():
+    class WrongCheckpoint(TrackingPolicy):
+        def _initialize(self, context):
+            raise RuntimeError('endpoint checkpoint identity differs')
+    benchmark, policy = TrackingBenchmark(), WrongCheckpoint()
+    runner = ExperimentRunner(runner_plan(), benchmark, policy, InMemoryRunArtifactStore(), metric_registry=standard_registry())
+    with pytest.raises(ConnectionError, match='endpoint checkpoint identity differs'):
+        runner.connect()
+    assert runner.state == RunnerState.FAILED
+    assert runner._resources_closed

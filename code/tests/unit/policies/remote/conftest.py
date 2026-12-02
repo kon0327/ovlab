@@ -151,3 +151,9 @@ def running_method_service(tmp_path):
     assert socket_path.is_socket()
     yield socket_path, thread
     thread.join(timeout=2)
+
+
+@pytest.fixture
+def policy_service_components():
+    """Use pytest resolution instead of importing an ambiguous conftest module."""
+    return SevenDPolicy, identity_provider

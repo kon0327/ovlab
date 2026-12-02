@@ -99,7 +99,7 @@ def test_policy_identity_ignores_placement_but_binds_weights_and_plugin_sources(
 def test_managed_process_is_reaped_on_benchmark_failure(tmp_path, monkeypatch):
     """Exercise the real process context without requiring a container runtime."""
     import hashlib
-    import os
+    import socket
     import subprocess
     import sys
     import ovlab_benchctl.execution_backend as backend
@@ -108,6 +108,9 @@ def test_managed_process_is_reaped_on_benchmark_failure(tmp_path, monkeypatch):
     path = tmp_path / 'fixture.sif'
     path.write_bytes(b'qualification fixture')
     spec = {**binding('apptainer'), 'artifact': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(('127.0.0.1', 0))
+        spec['endpoint']['port'] = probe.getsockname()[1]
     request = LaunchRequest('owned', Artifact('sif', str(path), spec['sha256']), ('fixture',), network='host')
     process = None
     class FixtureEngine:
@@ -128,3 +131,29 @@ def test_managed_process_is_reaped_on_benchmark_failure(tmp_path, monkeypatch):
             assert process.poll() is None
             raise RuntimeError('benchmark failure')
     assert process.poll() is not None
+
+
+def test_neutral_benchmark_hook_does_not_require_legacy_container_declaration():
+    from types import SimpleNamespace
+    from ovlab_benchctl.execution_bindings import benchmark_requirements
+    needs = RuntimeRequirements(gpu=False, transports=('tcp',))
+    def forbidden(*args, **kwargs):
+        pytest.fail('neutral plugin must not need a legacy container hook')
+    owner = SimpleNamespace(implementation=SimpleNamespace(
+        execution_requirements=lambda *args, **kwargs: needs, resolve_deployment=forbidden),
+        descriptor={'deployment': {'role': 'benchmark', 'image': 'fixture', 'image_env': 'FIXTURE_IMAGE'}})
+    runtime, actual = benchmark_requirements(owner, {}, execution_profile={}, local_execution={},
+        devices={}, environment={}, deployment={})
+    assert actual is needs and runtime.build_role == 'benchmark'
+
+
+def test_sif_cannot_bypass_registered_plugin_build_identity(tmp_path, monkeypatch):
+    import hashlib
+    import ovlab_benchctl.execution_backend as backend
+    path = tmp_path / 'fixture.sif'
+    path.write_bytes(b'fixture')
+    spec = {**binding('apptainer'), 'artifact': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+    monkeypatch.setattr(backend.ApptainerEngine, 'available', lambda *_: True)
+    monkeypatch.setattr(backend.ApptainerEngine, 'inspect_labels', lambda *_: {'plugin-build': 'different'})
+    with pytest.raises(ExecutionCompatibilityError, match='metadata differs'):
+        backend.preflight_policy(spec, expected_labels={'plugin-build': 'selected'})

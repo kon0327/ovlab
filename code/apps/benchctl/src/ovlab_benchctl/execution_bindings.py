@@ -74,17 +74,24 @@ def policy_requirements(plugin, document, root, environment, mounts=()):
         mounts=tuple(RuntimeMount(row['source'], row['target'], required_files=tuple(row.get('required_files', []))) for row in mounts))
 
 
-def benchmark_requirements(owner, document, *, runtime, execution_profile, local_execution, devices, environment, deployment):
+def benchmark_requirements(owner, document, *, execution_profile, local_execution, devices, environment, deployment):
     from .benchmark_plugins import call_benchmark
     from .plugin_mounts import validate_runtime_environment, validate_runtime_mounts
     custom = call_benchmark(owner, 'execution_requirements', document,
         execution_profile=execution_profile, local_execution=local_execution, devices=devices,
         environment=environment, deployment=deployment)
     if custom is None:
+        runtime = call_benchmark(owner, 'resolve_deployment', document,
+            execution_profile=execution_profile, local_execution=local_execution, devices=devices,
+            environment=environment, deployment=deployment)
         custom = RuntimeRequirements(gpu=runtime.requires_gpu, environment=runtime.environment,
             mounts=tuple(RuntimeMount(m.source, m.target, m.read_only, m.required_files) for m in runtime.mounts))
+    else:
+        from ovlab_benchmarks import BenchmarkDeploymentSpec
+        declared = owner.descriptor['deployment']
+        runtime = BenchmarkDeploymentSpec(declared['role'], declared['image'], declared['image_env'])
     if not isinstance(custom, RuntimeRequirements):
         raise ConfigCompatibilityError('benchmark execution_requirements must return RuntimeRequirements')
     validate_runtime_environment(custom.environment)
     validate_runtime_mounts([{'source': m.source, 'target': m.target, 'required_files': list(m.required_files)} for m in custom.mounts], protect_tmp=False)
-    return custom
+    return runtime, custom

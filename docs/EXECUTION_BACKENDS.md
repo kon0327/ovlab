@@ -95,7 +95,9 @@ Build the model's OCI image through `ovlab plugin build --config ...`. Convert i
 with `apptainer build policy.sif docker-daemon:IMAGE:TAG`, then obtain its own hash
 using `sha256sum policy.sif`. SIF production/conversion is currently an explicit
 artifact preparation step, not an implicit runtime download. OVLAB verifies the
-SIF before launch and after cleanup. It mounts the frozen config bundle,
+SIF before launch and after cleanup, and requires its embedded role, plugin-build
+identity and RPC contract to match the selected registration. OCI-to-SIF
+conversion preserves these labels. It mounts the frozen config bundle,
 verified checkpoint and declared plugin resources, starts `ovlab deploy serve`
 inside the SIF, waits for readiness, runs the benchmark and terminates only its
 own process group. An occupied managed endpoint is an error. Persistent external

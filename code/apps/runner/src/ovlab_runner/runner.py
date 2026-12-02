@@ -47,7 +47,7 @@ class ExperimentRunner:
         except Exception as exc:
             self.state = RunnerState.FAILED
             self._close_resources()
-            raise ConnectionError("runner connection failed") from exc
+            raise ConnectionError(f"runner connection failed: {exc}") from exc
         self.connection_report = report
         started = {
             "run_id": str(self.plan.run_context.run_id), "plan_hash": self.plan.hash,

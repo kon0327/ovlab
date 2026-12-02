@@ -79,3 +79,15 @@ def test_placement_is_explicit_and_never_falls_back_to_docker():
 def test_mutable_docker_tag_is_not_accepted_as_resolved_launch_artifact():
     with pytest.raises(ExecutionCompatibilityError, match='immutable'):
         DockerEngine().compile(replace(request(), artifact=Artifact('oci', 'model:latest')))
+
+
+def test_sif_metadata_is_parsed_without_running_the_container():
+    from types import SimpleNamespace
+    import json
+    calls = []
+    def runner(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({'data': {'attributes': {'labels': {'plugin': 'pinned'}}}}))
+    artifact = Artifact('sif', '/model.sif', 'a' * 64)
+    assert ApptainerEngine().inspect_labels(artifact, runner=runner) == {'plugin': 'pinned'}
+    assert calls == [['apptainer', 'inspect', '--json', '/model.sif']]

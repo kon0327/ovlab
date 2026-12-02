@@ -60,13 +60,14 @@ def wire_policy_services(document, policy_service, benchmark_service, binding, p
 def remote_policy_adapter(root, reference, environment, *, config_root=None):
     from ovlab_remote_policy import RemotePolicyAdapter, TcpPolicyClient
     from ovlab_remote_policy.errors import RemotePolicyProtocolError
+    from ovlab_remote_policy.protocol import PROTOCOL_VERSION
     from .policy_execution_identity import policy_execution_identity
     try:
         endpoint = Endpoint(**json.loads(environment['OVLAB_POLICY_ENDPOINT']))
     except (TypeError, ValueError) as exc:
         raise ExecutionCompatibilityError(f'invalid policy endpoint: {exc}') from exc
-    if endpoint.transport != 'tcp':
-        raise ExecutionCompatibilityError('cross-engine policy endpoint requires TCP')
+    if endpoint.transport != 'tcp' or endpoint.protocol != PROTOCOL_VERSION:
+        raise ExecutionCompatibilityError('cross-engine policy endpoint requires TCP with OVLAB RPC v2')
     expected = policy_execution_identity(root, reference, environment, config_root=config_root)
 
     def validate(handshake):
@@ -76,8 +77,16 @@ def remote_policy_adapter(root, reference, environment, *, config_root=None):
         if runtime.get('execution_service_persistent') != 'true':
             raise RemotePolicyProtocolError('cross-engine policy service must use --persistent')
 
+    try:
+        placement = json.loads(environment.get('OVLAB_EXECUTION_BACKEND', '{"engine":"external"}'))
+        engine = placement['engine']
+        if engine not in {'docker', 'external', 'apptainer'}:
+            raise ValueError('unknown placement')
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ExecutionCompatibilityError('invalid execution backend provenance') from exc
     return RemotePolicyAdapter(TcpPolicyClient(endpoint.host, endpoint.port), identity_validator=validate,
-        close_remote_session=False, transport_metadata={**endpoint.document(), 'ownership': 'coordinator-or-external'})
+        close_remote_session=False, transport_metadata={**endpoint.document(), 'engine': engine,
+            'ownership': 'external' if engine == 'external' else 'ovlab'})
 
 
 def check_endpoint(endpoint):
@@ -91,13 +100,18 @@ def check_endpoint(endpoint):
         client.close_socket()
 
 
-def preflight_policy(binding):
+def preflight_policy(binding, *, expected_labels=None):
     if binding.get('engine', 'docker') == 'apptainer':
         from ovlab_execution_sdk import Artifact
         engine = ApptainerEngine(binding.get('executable', 'apptainer'))
         if not engine.available():
             raise ExecutionCompatibilityError('execution engine apptainer is unavailable; install it or select another engine')
-        engine.verify_artifact(Artifact('sif', binding['artifact'], binding['sha256']))
+        artifact = Artifact('sif', binding['artifact'], binding['sha256'])
+        engine.verify_artifact(artifact)
+        if expected_labels:
+            labels = engine.inspect_labels(artifact)
+            if any(labels.get(key) != value for key, value in expected_labels.items()):
+                raise ExecutionCompatibilityError('SIF build metadata differs from the selected plugin sources/recipe/contract; rebuild and convert the policy image')
 
 
 @contextmanager

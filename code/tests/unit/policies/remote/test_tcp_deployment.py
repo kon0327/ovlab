@@ -3,12 +3,12 @@ import socket
 import threading
 import time
 
-from conftest import SevenDPolicy, identity_provider
 from ovlab_remote_policy import TcpPolicyClient
 from ovlab_remote_policy.service import PolicyService
 
 
-def test_tcp_service_keeps_loaded_model_between_sessions(tmp_path, contexts, observation):
+def test_tcp_service_keeps_loaded_model_between_sessions(tmp_path, contexts, observation, policy_service_components):
+    SevenDPolicy, identity_provider = policy_service_components
     run, episode = contexts
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -57,7 +57,8 @@ def test_tcp_service_keeps_loaded_model_between_sessions(tmp_path, contexts, obs
     assert not (tmp_path / "unused.sock").exists()
 
 
-def test_unowned_adapter_checks_identity_and_disconnects_without_stopping_service(tmp_path, contexts):
+def test_unowned_adapter_checks_identity_and_disconnects_without_stopping_service(tmp_path, contexts, policy_service_components):
+    SevenDPolicy, identity_provider = policy_service_components
     import pytest
     from ovlab_remote_policy import RemotePolicyAdapter, RemotePolicyProtocolError
     run, _ = contexts

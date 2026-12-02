@@ -146,7 +146,6 @@ class ComposeDeployment:
         return benchmark_for_document(self._benchmark_document(plan), self.repository_root)
 
     def _benchmark_runtime(self, plan):
-        from .benchmark_plugins import call_benchmark
         builder = ConfigBundleBuilder(self.repository_root)
         experiment = builder.load_component(plan.experiment, "experiment")
         owner = self._benchmark(plan)
@@ -158,12 +157,8 @@ class ComposeDeployment:
         if profile and profile.get("provider") != str(owner.ref):
             raise ComposeDeploymentError("execution profile belongs to a different benchmark provider")
         local = load(plan.local_profile) if plan.local_profile else {}
-        runtime = call_benchmark(owner, "resolve_deployment", self._benchmark_document(plan),
-            execution_profile=profile, local_execution=local.get("execution", {}),
-            devices=local.get("devices", {"primary_gpu": "cuda:0"}), environment=self.environment,
-            deployment=experiment.get("deployment", {}))
         from .execution_bindings import benchmark_requirements
-        needs = benchmark_requirements(owner, self._benchmark_document(plan), runtime=runtime,
+        runtime, needs = benchmark_requirements(owner, self._benchmark_document(plan),
             execution_profile=profile, local_execution=local.get("execution", {}),
             devices=local.get("devices", {"primary_gpu": "cuda:0"}), environment=self.environment,
             deployment=experiment.get("deployment", {}))
@@ -296,7 +291,6 @@ class ComposeDeployment:
             policy.pop("gpus", None)
             for key in ("NVIDIA_VISIBLE_DEVICES", "NVIDIA_DRIVER_CAPABILITIES"):
                 policy["environment"].pop(key, None)
-        from .benchmark_plugins import call_benchmark
         runtime, benchmark_needs = self._benchmark_runtime(plan)
         try:
             validate_runtime_environment(runtime.environment)
@@ -878,7 +872,15 @@ class ComposeDeployment:
                     reporting_image=self._environment_value(plan, "OVLAB_REPORTING_IMAGE") or "ovlab-reporting:local"),
             }
         from .execution_backend import preflight_policy
-        preflight_policy(self._execution_binding(plan))
+        binding = self._execution_binding(plan)
+        expected_labels = None
+        if binding['engine'] == 'apptainer':
+            from .plugin_identity import PLUGIN_BUILD_LABEL, plugin_build_identity
+            role = self._plugin(plan).descriptor['deployment']['role']
+            expected_labels = {'io.github.ovlab.role': role,
+                PLUGIN_BUILD_LABEL: plugin_build_identity(self.repository_root, role),
+                'io.github.ovlab.deployment.contract': self._POLICY_CONTRACT}
+        preflight_policy(binding, expected_labels=expected_labels)
         # Negotiate every role before image/module work or checkpoint acquisition.
         self.service_spec(plan, self._runtime_mounts(plan, check_files=False))
         self._preflight_bind_sources(plan)

@@ -1,6 +1,7 @@
 """Execution engines compile neutral requests; they never inspect model types."""
 from dataclasses import dataclass
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -93,6 +94,19 @@ class ApptainerEngine:
         path = Path(artifact.reference)
         if not path.is_file() or path.is_symlink() or _digest(path) != artifact.sha256:
             raise ExecutionCompatibilityError('SIF artifact is missing or differs from its pinned sha256')
+
+    def inspect_labels(self, artifact, *, runner=subprocess.run):
+        values = {key: value for key, value in os.environ.items()
+                  if not key.startswith(('APPTAINER_', 'APPTAINERENV_', 'SINGULARITY_', 'SINGULARITYENV_'))}
+        result = runner([self.executable, 'inspect', '--json', artifact.reference], env=values,
+                        text=True, capture_output=True, check=False)
+        try:
+            labels = json.loads(result.stdout)['data']['attributes']['labels']
+            if result.returncode != 0 or not isinstance(labels, dict):
+                raise ValueError('missing labels')
+            return labels
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ExecutionCompatibilityError('cannot read SIF build metadata with Apptainer inspect') from exc
 
     def available(self):
         return shutil.which(self.executable) is not None
