@@ -26,7 +26,7 @@
       "source": {
         "kind": "git",
         "url": "https://github.com/kon0327/ovlab-plugin-libero.git",
-        "commit": "dc28f8117766e95fd66e0074ec3f9ed6d2de52d9"
+        "commit": "23c066504b78601fd43e93e8447ef989184099ba"
       }
     },
     "metrics-standard": {
