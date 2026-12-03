@@ -67,6 +67,16 @@ def test_unavailable_daemon_is_not_successful_cleanup():
             runner=lambda *args,**kwargs: SimpleNamespace(returncode=1,stdout=''))
 
 
+def test_daemon_loss_during_removal_does_not_claim_successful_cleanup():
+    spec=request(('python',))
+    def runner(command,**kwargs):
+        if command[:2]==['docker','inspect'] and '--format' in command:
+            return SimpleNamespace(returncode=0,stdout=json.dumps({'io.github.ovlab.execution-owner':spec.owner_token}))
+        return SimpleNamespace(returncode=1,stdout='')
+    with pytest.raises(ExecutionCompatibilityError,match='cannot confirm'):
+        DockerEngine().cleanup(spec,environment={},runner=runner)
+
+
 def test_training_resources_compile_without_training_specific_engine_code():
     spec=LaunchRequest('train',Artifact('oci','sha256:'+'a'*64),('python','-m','worker'),
         RuntimeRequirements(gpu=True),groups=(1000,),scratch_memory_mb=4096,gpu_device='0',interactive=True)

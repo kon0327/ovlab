@@ -311,6 +311,14 @@ class ConfigResolver:
                 for resource_id in moving_selected
             }
         execution = {"scientific_config": scientific, "resolved_resources": resources}
+        if values.get("OVLAB_EXECUTION_BACKEND"):
+            try:
+                backend = json.loads(values["OVLAB_EXECUTION_BACKEND"])
+            except (TypeError, ValueError) as exc:
+                raise ConfigSchemaError("invalid execution backend provenance") from exc
+            if not isinstance(backend, dict) or backend.get("engine") not in {"docker", "apptainer", "external"}:
+                raise ConfigSchemaError("invalid execution backend provenance")
+            execution["execution_backend"] = backend
         if "deployment" in experiment_doc:
             configured_deployment = deepcopy(experiment_doc["deployment"])
             resolved_profile = values.get(

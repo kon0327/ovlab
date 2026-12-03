@@ -229,6 +229,8 @@ def test_launcher_uses_recorded_recompute_image_and_read_only_canonical_mount(se
     docker.write_text(f"#!{sys.executable}\n" + "import json,os,sys\n" +
         f"with open({str(calls)!r},'a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')\n" +
         f"row={metadata!r}\n" +
+        "if sys.argv[1]=='inspect': sys.exit(1)\n" +
+        "if sys.argv[1]=='ps': sys.exit(0)\n" +
         "if sys.argv[1:3]==['image','inspect']:\n" +
         "    if '--format' in sys.argv:\n" +
         "        template=sys.argv[sys.argv.index('--format')+1]\n" +

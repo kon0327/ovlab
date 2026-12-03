@@ -4,8 +4,10 @@ import fcntl
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError
@@ -32,11 +34,17 @@ def _origin(reference, runner):
         value=json.loads(result.stdout)
         identifier=value['Id'];labels=value['Config'].get('Labels') or {};user=value['Config'].get('User') or '0'
         from .execution_artifacts import _IMAGE
-        if not isinstance(identifier,str) or not _IMAGE.fullmatch(identifier) or not isinstance(labels,dict):
+        tags = value.get('RepoTags') or []
+        if (not isinstance(identifier,str) or not _IMAGE.fullmatch(identifier)
+                or not isinstance(labels,dict)
+                or any(not isinstance(key,str) or not isinstance(item,str) for key,item in labels.items())
+                or not isinstance(user,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?',user)
+                or not isinstance(tags,list)
+                or any(not isinstance(tag,str) or not tag or tag.startswith('-') or '\0' in tag for tag in tags)):
             raise ValueError('invalid OCI metadata')
     except (ValueError,KeyError,TypeError) as exc:
         raise ConfigCompatibilityError('cannot identify immutable OCI conversion input') from exc
-    return identifier,labels,user,(value.get('RepoTags') or [])
+    return identifier,labels,user,tags
 
 
 def _verify_labels(engine, artifact, labels):
@@ -50,6 +58,11 @@ def _verify_labels(engine, artifact, labels):
 
 def prepare_execution_images(references, output_root, *, executable='apptainer', reuse=None,
                              runner=subprocess.run, dry_run=False):
+    if isinstance(references,(str,bytes)):
+        raise ConfigReferenceError('execution images must be a sequence of explicit image references')
+    references=tuple(references)
+    if any(not isinstance(ref,str) or not ref or ref.startswith('-') or '\0' in ref for ref in references):
+        raise ConfigReferenceError('invalid execution image reference')
     references=tuple(dict.fromkeys(references))
     if not references:
         raise ConfigReferenceError('select at least one OCI image to prepare')
@@ -73,8 +86,14 @@ def prepare_execution_images(references, output_root, *, executable='apptainer',
             if target.is_symlink() or metadata.is_symlink():
                 raise ConfigReferenceError('execution cache artifacts cannot be symlinks')
             if target.exists() and metadata.exists():
-                row=json.loads(metadata.read_text())
-                if row.get('labels')!=labels or row.get('path')!=f'objects/{name}.sif':
+                try:
+                    row=json.loads(metadata.read_text())
+                except ValueError as exc:
+                    raise ConfigCompatibilityError('invalid execution cache metadata') from exc
+                if (not isinstance(row,dict) or set(row)!={'path','sha256','labels','runtime_user'}
+                        or row.get('labels')!=labels or row.get('path')!=f'objects/{name}.sif'
+                        or row.get('runtime_user')!=user or not isinstance(row.get('sha256'),str)
+                        or not re.fullmatch(r'[0-9a-f]{64}',row['sha256'])):
                     raise ConfigCompatibilityError('cached SIF origin differs from the selected OCI image')
                 _verify_labels(engine,Artifact('sif',str(target),row['sha256']),labels)
             else:
@@ -94,7 +113,7 @@ def prepare_execution_images(references, output_root, *, executable='apptainer',
                         exported=runner(['docker','save','--output',str(archive),identifier],check=False)
                         if exported.returncode: raise ConfigCompatibilityError('immutable OCI export failed')
                         converted=runner([engine.executable,'build','--disable-cache','--mksquashfs-args','-processors 4',
-                                          str(sif),'docker-archive:'+str(archive)],check=False)
+                                          str(sif),'docker-archive:'+str(archive)],check=False,stdout=sys.stderr)
                         if converted.returncode: raise ConfigCompatibilityError('OCI-to-SIF conversion failed')
                     digest=_digest(sif)
                     _verify_labels(engine,Artifact('sif',str(sif),digest),labels)

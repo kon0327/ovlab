@@ -235,12 +235,23 @@ def _parser() -> argparse.ArgumentParser:
     deploy = commands.add_parser("deploy", help="run, connect to and verify model services")
     deploy_commands = deploy.add_subparsers(dest="deploy_command", required=True)
     prepare = deploy_commands.add_parser("prepare", help="prepare pinned execution artifacts on the build host")
-    prepare.add_argument("--image", action="append", required=True, help="explicit local OCI image reference; repeat for each worker")
+    preparation = prepare.add_mutually_exclusive_group(required=True)
+    preparation.add_argument("--image", action="append", help="explicit local OCI image reference; repeat for each worker")
+    preparation.add_argument("--config", help="prepare a portable evaluation configuration and its exact worker images")
     prepare.add_argument("--output", required=True, help="portable SIF cache directory")
     prepare.add_argument("--executable", default="apptainer")
     prepare.add_argument("--reuse-sif", action="append", default=[], metavar="IMAGE=PATH")
     prepare.add_argument("--dry-run", action="store_true")
     _output_options(prepare)
+    execute = deploy_commands.add_parser("execute", help="run a pinned prepared evaluation bundle without Docker")
+    execute.add_argument("bundle")
+    execute.add_argument("--sha256", required=True)
+    execute.add_argument("--local-profile")
+    execute.add_argument("--data-root")
+    execute.add_argument("--runs-root")
+    execute.add_argument("--exports-root")
+    execute.add_argument("--dry-run", action="store_true")
+    _output_options(execute)
     serve = deploy_commands.add_parser("serve", help="serve a configured policy in the foreground")
     serve.add_argument("config", help="deployment/evaluation configuration path or plugin:// reference")
     transport = serve.add_mutually_exclusive_group()
@@ -1359,8 +1370,22 @@ def _dispatch(args):
                 if not separator or not reference or not path or reference in reuse:
                     raise ValueError("--reuse-sif requires unique IMAGE=PATH bindings")
                 reuse[reference] = path
+            if args.config:
+                from .execution_bundle import prepare_evaluation_bundle
+                return prepare_evaluation_bundle(_repository_root(), args.config, args.output, executable=args.executable,
+                    reuse=reuse, dry_run=args.dry_run), args.json, None
             return prepare_execution_images(args.image, args.output, executable=args.executable,
                 reuse=reuse, dry_run=args.dry_run), args.json, None
+        if args.deploy_command == "execute":
+            from .execution_bundle import execute_evaluation_bundle
+            previous = _install_interrupt_handlers()
+            try:
+                result = execute_evaluation_bundle(args.bundle, args.sha256, local_profile=args.local_profile,
+                    data_root=args.data_root, runs_root=args.runs_root, exports_root=args.exports_root,
+                    dry_run=args.dry_run)
+            finally:
+                _restore_handlers(previous)
+            return result, args.json, None
         if args.deploy_command == "serve":
             _validate_port(args.port)
             previous = _install_interrupt_handlers()

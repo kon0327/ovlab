@@ -246,7 +246,7 @@ def _report_request(repository_root, arguments, *, environment=None, runner=subp
     }
     import uuid
     return LaunchRequest('ovlab-report-'+uuid.uuid4().hex[:12],Artifact('oci',image),('ovlab',*translated),
-        RuntimeRequirements(read_only_root=True,mounts=tuple(mounts)),container_environment,
+        RuntimeRequirements(read_only_root=True,network_isolation=True,mounts=tuple(mounts)),container_environment,
         groups=tuple(sorted(groups)),scratch_memory_mb=256)
 
 

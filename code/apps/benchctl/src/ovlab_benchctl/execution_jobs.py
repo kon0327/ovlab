@@ -28,7 +28,8 @@ def bind_job(request, *, environment, binding=None):
             raise ExecutionCompatibilityError('Apptainer execution requires a pinned SIF or prepared execution catalog')
         executable=selected.get('executable') or (artifacts.engine.executable if artifacts else 'apptainer')
         # Host networking is an explicit catalog/binding choice, never a promised isolation guarantee.
-        network=selected.get('network') or (artifacts.document['network'] if artifacts else request.network)
+        network=selected.get('network') or ('none' if request.requirements.network_isolation
+            else artifacts.document['network'] if artifacts else request.network)
     else:
         artifact=request.artifact;executable='apptainer';network=request.network
     controls=dict(request.environment)

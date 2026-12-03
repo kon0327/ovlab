@@ -163,12 +163,12 @@ class ConfigBundleBuilder:
                 raise ValueError(f"{relative}.type must match its parent")
             resolved = _merge(parent_document, document)
         if validate_document:
-            if expected_kind == "metric":
+            if expected_kind in {"metric", "report"}:
                 from .extensions import ExtensionCatalog
                 from .module_catalog import normalize_module_config
                 from .policy_plugins import registry_path
                 normalize_module_config(ExtensionCatalog(self.repository_root, registry_path=registry_path(self.repository_root)),
-                                        resolved, relative, expected_kind="metric")
+                                        resolved, relative, expected_kind=expected_kind)
             else:
                 validate(resolved, relative, expected_kind, repository_root=self.repository_root)
         return resolved
@@ -181,7 +181,7 @@ class ConfigBundleBuilder:
     @with_registry
     def build(
         self, experiment: str, execution_profile: str | None, *, quantization: str | None = None,
-        kind: str = "experiment",
+        kind: str = "experiment", report_references: tuple[str, ...] = (),
     ) -> ConfigBundle:
         experiment_reference = self._relative(self._source(experiment))
         execution_reference = self._relative(self._source(execution_profile)) if execution_profile else None
@@ -209,14 +209,14 @@ class ConfigBundleBuilder:
             overlays[experiment_reference] = dumps(deployment_leaf)
         component_kinds = {"policy": "policy"} if kind == "deployment" else _COMPONENT_KINDS
         benchmark_provider = None
-        metric_provider_refs = set()
+        module_provider_refs = set()
         for name, component_kind in component_kinds.items():
             reference = experiment_document["components"][name]
             component = self._extends_closure(reference, component_kind, selected)
             if name == "metrics":
                 from .metric_selection import resolve_metric_selection
                 metrics = resolve_metric_selection(component, self.repository_root)
-                metric_provider_refs.update(metrics.providers.values())
+                module_provider_refs.update(metrics.providers.values())
                 for selection in component["metrics"].values():
                     if selection["enabled"]:
                         self._extends_closure(selection["config"], "metric", selected)
@@ -239,6 +239,9 @@ class ConfigBundleBuilder:
                     component["settings"]["action"]["action_interface"],
                     "action_interface", selected,
                 )
+        for reference in report_references:
+            report = self._extends_closure(reference, "report", selected)
+            module_provider_refs.add(report["provider"])
         registry = experiment_document["resources"]["registry"]
         self._extends_closure(registry, "resource_registry", selected)
         if execution_reference is not None:
@@ -257,13 +260,13 @@ class ConfigBundleBuilder:
         plugin = (plugin_for_type(policy_doc["type"], self.repository_root, provider=policy_doc.get("provider")).descriptor
                   if policy_doc["type"] != "mock" else {})
         provider_refs = {plugin["provider_ref"]} if plugin.get("provider_ref") else set()
-        provider_refs.update(metric_provider_refs)
+        provider_refs.update(module_provider_refs)
         project_ids = {Path(reference).parts[2] for reference in selected
                        if Path(reference).parts[:2] in {("plugins", "configs"), ("modules", "configs")} and len(Path(reference).parts) > 3}
         if plugin.get("project"):
             project_ids.add(plugin["project"])
         from .extensions import ProviderRef
-        project_ids.update(ProviderRef.parse(ref).project for ref in metric_provider_refs)
+        project_ids.update(ProviderRef.parse(ref).project for ref in module_provider_refs)
         if kind == "experiment":
             benchmark_doc = self.load_component(experiment_document["components"]["benchmark"], "benchmark")
             if benchmark_doc.get("provider"):
@@ -328,7 +331,7 @@ class ConfigBundleBuilder:
                     control_sources.update(descriptor.get("control_sources", []))
         module_control_sources = set()
         if catalog is not None:
-            for ref in metric_provider_refs:
+            for ref in module_provider_refs:
                 module_control_sources.update(catalog.resolve_provider(ref).descriptor["control_sources"])
         control_sources.update(module_control_sources)
         for source_id in sorted(control_sources):
@@ -393,7 +396,7 @@ class ConfigBundleBuilder:
             value["path"] = f"configs/plugins/projects/{owner}" if owner else f"external/{name}"
         if catalog is not None:
             refs = [value["provider_ref"] for value in descriptors if value.get("provider_ref")]
-            refs.extend(metric_provider_refs)
+            refs.extend(module_provider_refs)
             config_refs = [f"{Path(reference).parts[0][:-1]}://{Path(reference).parts[2]}/{'/'.join(Path(reference).parts[3:])}"
                            for reference in selected if Path(reference).parts[:2] in {("plugins", "configs"), ("modules", "configs")}]
             snapshot = catalog.snapshot(provider_refs=refs, config_refs=config_refs)

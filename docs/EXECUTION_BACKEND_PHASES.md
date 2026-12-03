@@ -81,3 +81,13 @@ become a runtime requirement on an Apptainer-only host.
   receipts live outside canonical runs. Report adapter regression: 34 checks;
   focused service-bundle/engine regression: 23 checks. SIF qualification of this
   full path is still in progress.
+
+- Shared Docker training/finalizer/report jobs passed a second real GPU workflow
+  (`13-04-06_fc4be93254`), finalized checkpoint and LIBERO evaluation/report.
+  Prepared CPU SIF policy → metric benchmark → report completed as
+  `13-11-11_509d8c1b` with Docker disabled by an invocation guard (zero calls),
+  preserving the independent Docker run's scientific hash. Portable controls,
+  native/composed images and module artifacts have separate integrity pins.
+  Resolver/preparation checks: 44 passed; adapter/isolation checks: 49 passed.
+  Batch network-none support was independently probed and now preserves required
+  training/report isolation, with explicit rejection on incapable hosts.

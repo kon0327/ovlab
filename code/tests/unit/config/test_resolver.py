@@ -90,6 +90,20 @@ def resolve(root, experiment, tmp_path, **options):
     return resolver(root).resolve(experiment, local_profile=profile(tmp_path), environment={}, **options)
 
 
+def test_execution_engine_changes_only_execution_identity(workspace, tmp_path):
+    experiment = scenario(workspace)
+    configured = resolver(workspace)
+    local = profile(tmp_path)
+    docker = configured.resolve(experiment, local_profile=local, environment={
+        "OVLAB_EXECUTION_BACKEND": json.dumps({"engine": "docker", "origin_image_id": "sha256:" + "a" * 64})})
+    sif = configured.resolve(experiment, local_profile=local, environment={
+        "OVLAB_EXECUTION_BACKEND": json.dumps({"engine": "apptainer", "origin_image_id": "sha256:" + "a" * 64,
+                                               "artifact": {"sha256": "b" * 64}})})
+    assert docker.scientific_config_hash == sif.scientific_config_hash
+    assert docker.execution_config_hash != sif.execution_config_hash
+    assert sif.execution_config["execution_backend"]["engine"] == "apptainer"
+
+
 @pytest.mark.parametrize("suite", ["libero_spatial", "libero_object", "libero_goal", "libero_10"])
 def test_local_extension_selects_any_supported_suite(workspace, suite):
     scenario(workspace, suite=suite)
@@ -408,3 +422,14 @@ def test_explicit_local_execution_profile_is_composed_frozen_and_used(workspace,
             worker / 'configs' / bundle.experiment, local_profile=profile(tmp_path, suffix='worker'), environment={})
         assert loaded.benchmark_settings.renderer.device_id == 2
         assert loaded.scientific_config_hash == host.scientific_config_hash
+
+
+def test_portable_bundle_freezes_report_controls_without_importing_renderers(workspace):
+    from ovlab_benchctl.config_bundle import ConfigBundleBuilder
+    scenario(workspace)
+    bundle = ConfigBundleBuilder(workspace).build('experiments/local.yaml', None,
+        report_references=('module://reports-standard/report/default.yaml',))
+    lock = json.loads(dict(bundle.overlays)['extensions/lock.json'])['lock']
+    assert 'module:report:reports-standard/standard' in lock['providers']
+    assert any(row['path'].startswith('modules/projects/reports-standard/') for row in bundle.files)
+    assert any(row['path'] == 'modules/configs/reports-standard/report/default.yaml' for row in bundle.files)

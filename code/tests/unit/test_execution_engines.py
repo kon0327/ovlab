@@ -104,3 +104,16 @@ def test_wsl_gpu_uses_nvidia_toolkit_without_claiming_readonly_root(monkeypatch)
     assert command.artifact_identity['root_mode']=='private-writable-overlay'
     with pytest.raises(ExecutionCompatibilityError,match='read_only_root'):
         ApptainerEngine().compile(replace(spec,requirements=RuntimeRequirements(gpu=True,read_only_root=True)))
+
+
+def test_apptainer_compiles_required_network_namespace_and_rejects_host_failure(monkeypatch):
+    from types import SimpleNamespace
+    spec=replace(request(),artifact=Artifact('sif','/model.sif','a'*64),network='none',
+                 requirements=RuntimeRequirements(network_isolation=True))
+    engine=ApptainerEngine()
+    args=engine.compile(spec).arguments
+    assert '--net' in args and args[args.index('--network')+1]=='none'
+    monkeypatch.setattr('ovlab_benchctl.execution_engines.subprocess.run',
+                        lambda *args,**kwargs: SimpleNamespace(returncode=1))
+    with pytest.raises(ExecutionCompatibilityError,match='host does not permit'):
+        engine.verify_runtime(spec)

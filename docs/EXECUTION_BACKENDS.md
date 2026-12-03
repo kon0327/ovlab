@@ -42,9 +42,9 @@ remain verified: alternative execution cannot bypass those checks.
 - Existing benchmark renderer profiles remain benchmark configuration; execution
   placement is a separate OVLAB-owned configuration section.
 - Module image composition and offline replay remain exact-artifact operations.
-  Supporting a policy engine does not imply supporting that engine for training,
-  report generation, metric image composition or replay; unsupported roles must
-  be rejected explicitly until their adapters are qualified.
+  Batch roles share the neutral managed-job lifecycle. Image composition remains
+  an explicit build-host operation. Qualification for a particular engine and
+  platform is recorded separately from adapter availability.
 
 ## Selecting a policy engine
 
@@ -118,8 +118,10 @@ The qualified role matrix is intentionally explicit:
 | Role | Docker | External | Apptainer |
 | --- | --- | --- | --- |
 | Evaluation policy | Managed Unix or TCP | Persistent TCP endpoint | Managed pinned SIF, TCP |
-| Evaluation benchmark | Managed | Unsupported | Unsupported |
-| Training, reports, metric composition/replay | Existing Docker owners | Unsupported | Unsupported |
+| Evaluation benchmark | Compose or independent job | Unsupported | Independent prepared SIF job |
+| Training and finalization | Independent job | Unsupported | Prepared SIF job |
+| Report generation and metric replay | Independent job | Unsupported | Exact prepared module SIF |
+| Image/module composition | Explicit build host | Unsupported | Explicit OCI-to-SIF conversion |
 
 A benchmark's renderer `execution_profile` is independent of this engine binding.
 A policy engine selection never changes the selected model, quantization,
@@ -225,3 +227,105 @@ is rejected before launch. The SIF and input mounts remain immutable, and the
 actual root mode is included in execution provenance. Standard Linux `--nv`
 execution retains its existing read-only SIF behavior. See the upstream
 [WSL GPU requirements](https://apptainer.org/docs/admin/1.5/installation.html#windows).
+
+
+## Independent jobs and prepared execution
+
+Set `deployment.backend: engines` to run a policy service and benchmark batch
+job independently of Compose. Select a TCP endpoint explicitly. The coordinator
+checks requirements, frozen plugin/module identities, checkpoint and readiness,
+then launches the benchmark and a separate report job. It stops only its own
+service. Docker and Apptainer use the same `LaunchRequest` and ownership rules;
+externally owned policy endpoints are never stopped.
+
+For an Apptainer-only evaluation host, select:
+
+```yaml
+deployment:
+  backend: engines
+  execution:
+    policy:
+      engine: apptainer
+      endpoint: {transport: tcp, host: 127.0.0.1, port: 8123}
+    benchmark:
+      engine: apptainer
+```
+
+On the build host, build the selected plugin images first. Select the local
+profile and resource bindings just as for a normal evaluation, then prepare:
+
+```bash
+ovlab deploy prepare --config configs/evaluation/my-eval.yaml \
+  --output /scratch/ovlab-prepared --executable apptainer --json
+```
+
+This selects the exact native, metric-evaluation, metric-recompute and report
+images. It exports immutable OCI IDs, converts SIFs once into a content-addressed
+cache, verifies inherited build/module labels and hashes, and freezes the selected
+configuration/control-source closure. The returned bundle SHA-256 pins that
+closure and a separately pinned image catalog. Preparation never downloads
+weights or datasets implicitly. `--dry-run` describes the configuration closure
+without starting an engine or writing artifacts.
+
+Copy the prepared directory to the execution host, install OVLAB and Apptainer,
+and run:
+
+```bash
+ovlab deploy execute /scratch/ovlab-prepared --sha256 BUNDLE_SHA256 \
+  --local-profile /scratch/my-machine.yaml \
+  --data-root /scratch/ovlab-data \
+  --runs-root /scratch/ovlab-data/runs \
+  --exports-root /scratch/ovlab-data/exports --json
+```
+
+The local profile supplies checkpoint/dataset/static resource locations; large
+weights are binds rather than Git or bundle contents. The same paths can be used
+without overrides when the build and execution hosts share storage. Execution
+verifies controls, catalog, SIF bytes and module labels before starting workloads.
+It neither calls Docker nor builds/pulls missing images; missing or changed
+artifacts require explicit preparation on the build host. Source registries,
+plugin checkouts and `external/` are unnecessary on the execution host.
+
+For individual worker preparation, repeat `--image IMAGE` instead of `--config`.
+The resulting `execution-artifacts.json` and returned SHA-256 can be selected
+with `OVLAB_EXECUTION_ARTIFACTS` and `OVLAB_EXECUTION_ARTIFACTS_SHA256`. This form
+keeps ordinary explicit host configuration/profile selection and defaults batch
+jobs to Apptainer. An explicit role binding still takes precedence. The
+experiment-aware portable command currently packages evaluation controls;
+training/workflow authoring profiles use the host configuration path with this
+same prepared artifact catalog.
+
+Runtime receipts under `exports/execution/` (or the training node's execution
+export directory) record owned jobs, exact artifacts, input/output mounts,
+GPU selection, networking and exit status. These derived receipts never modify
+canonical runs. Engine provenance contributes to the execution hash and is
+excluded from the scientific hash. TCP evaluation uses explicit host networking. Offline batch jobs request a
+private `--net --network none` namespace; the backend checks host support before
+launch and rejects unavailable isolation without falling back to host networking. CPU SIF roots are
+read-only; WSL GPU jobs require the private writable overlay described above.
+A local Apptainer request does not submit a cluster scheduler job.
+
+
+The `none` network is supported for unprivileged users according to the
+[Apptainer networking guide](https://apptainer.org/docs/user/1.5/networking.html).
+An actual local probe confirmed that only loopback is visible. Hosts which
+restrict unprivileged user/network namespaces will reject these batch requests.
+
+## Independent-job qualification — 2026-12-03
+
+The shared training/finalizer adapter completed another actual three-step QuIC
+GPU workflow: `execution-backend-gpu-smoke_2026-12-03_13-04-06_fc4be93254`,
+checkpoint `checkpoint-d3bd948380420ff78a3d6746e1395293`, and LIBERO evaluation
+`execution-backend-gpu-smoke-eval_2026-12-03_13-07-35_756b6deb`, including reports.
+This verifies the new Docker job lifecycle, separately from the earlier baseline.
+
+The portable evaluation packet completed as
+`cpu-plugin-example_2026-12-03_13-11-11_509d8c1b`: policy, composed metric benchmark
+and report workers all ran as SIFs, with Docker replaced by a failing/logging
+guard. The guard recorded no calls. Scientific hash remained
+`ecde63594d53b4bfac483287b0cf2bca1621e7bc90f0c7e30f178c689dc7584b`, identical
+to the independent Docker run `12-40-23_ef3d441d`. The packet contained frozen
+controls and source locks; the execution command selected its own root and
+registry rather than the development checkout. The report and metric code stayed
+bound to their exact composed image/module identities. Evidence lives under
+`/tmp/ovlab-execution-followup-20261203`.

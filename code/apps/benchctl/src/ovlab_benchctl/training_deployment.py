@@ -280,7 +280,7 @@ class TrainingDeployment:
                 "finalizer_image": {"reference": finalizer_image_reference, "digest": finalizer_digest},
                 "gpu_count": gpu_count,
                 "detected_vram_gib": vram_gib,
-                "network": "host" if self.environment.get("OVLAB_EXECUTION_ARTIFACTS") else "disabled",
+                "network": "disabled" if plan['execution'].get('network') == 'disabled' else 'host',
                 "execution_artifact_catalog_sha256": self.environment.get("OVLAB_EXECUTION_ARTIFACTS_SHA256"),
                 "profile_source": str(profile_path),
                 "fit_action_normalization_requested": fit_action_normalization,
@@ -323,7 +323,7 @@ class TrainingDeployment:
         gpu=selected_image.get('gpu',True)
         training_request=LaunchRequest(container_name,Artifact('oci',training_digest),
             ('python','-m','ovlab_benchctl.training_worker','train','--run-root',container_run_root),
-            RuntimeRequirements(gpu=gpu,temporary_exec=True,environment=worker_environment,
+            RuntimeRequirements(gpu=gpu,temporary_exec=True,network_isolation=execution.get('network')=='disabled',environment=worker_environment,
                 mounts=(RuntimeMount(str(base_path),'/checkpoints/base'),*worker_mounts,
                         RuntimeMount(str(context.root),container_run_root,False))),
             controls,groups=groups,scratch_memory_mb=4096,
@@ -347,7 +347,7 @@ class TrainingDeployment:
         finalizer_request=LaunchRequest('ovlab-finalizer-'+uuid.uuid4().hex[:12],Artifact('oci',finalizer_digest),
             ('python','-m','ovlab_benchctl.training_worker','finalize','--run-root',container_run_root,
              '--model-data-root','/var/lib/ovlab/model-data'),
-            RuntimeRequirements(read_only_root=True,mounts=(RuntimeMount(str(context.root),container_run_root,False),
+            RuntimeRequirements(read_only_root=True,network_isolation=True,mounts=(RuntimeMount(str(context.root),container_run_root,False),
                 RuntimeMount(str(checkpoints),'/var/lib/ovlab/model-data/checkpoints',False))),
             groups=tuple(sorted({os.getgid(),context.root.stat().st_gid,checkpoints.stat().st_gid})),scratch_memory_mb=256)
         engine,request,manager=bind_job(finalizer_request,environment=self.environment)

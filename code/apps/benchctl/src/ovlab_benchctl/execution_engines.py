@@ -84,6 +84,10 @@ class DockerEngine:
                             text=True, capture_output=True, check=False)
             if exists.returncode == 0:
                 raise ExecutionCompatibilityError('managed Docker container cleanup failed')
+            absent = runner(['docker', 'ps', '--all', '--filter', f'name=^/{request.name}$', '--format', '{{.ID}}'],
+                            env=environment, text=True, capture_output=True, check=False)
+            if absent.returncode or absent.stdout.strip():
+                raise ExecutionCompatibilityError('cannot confirm managed Docker container cleanup')
 
     def available(self):
         return shutil.which('docker') is not None
@@ -95,9 +99,9 @@ def wsl_gpu_runtime():
 
 
 class ApptainerEngine:
-    # Host networking is deliberate: --net needs additional privileges and must
-    # not be advertised as an available isolation guarantee on arbitrary HPCs.
-    capabilities = EngineCapabilities('apptainer', ('sif',), True, False, True)
+    # ``none`` uses a private network namespace, checked on the actual host.
+    # No bridge/CNI setup or privileged network fallback is permitted.
+    capabilities = EngineCapabilities('apptainer', ('sif',), True, True, True)
 
     def __init__(self, executable='apptainer'):
         if executable not in {'apptainer', 'singularity'} and not Path(executable).is_absolute():
@@ -114,16 +118,26 @@ class ApptainerEngine:
     def verify_runtime(self, request):
         if request.requirements.gpu and wsl_gpu_runtime() and shutil.which('nvidia-container-cli') is None:
             raise ExecutionCompatibilityError('WSL GPU execution requires nvidia-container-cli')
+        if request.network == 'none':
+            try:
+                result = subprocess.run(['unshare', '--user', '--map-root-user', '--net', 'true'],
+                                        capture_output=True, text=True, check=False)
+            except OSError as exc:
+                raise ExecutionCompatibilityError('Apptainer network isolation requires unprivileged user/network namespaces') from exc
+            if result.returncode:
+                raise ExecutionCompatibilityError('host does not permit the required Apptainer network namespace')
 
     def compile(self, request):
         negotiate(request.requirements, self.capabilities_for(request.requirements), artifact=request.artifact, endpoint=request.endpoint)
-        if request.network != 'host':
-            raise ExecutionCompatibilityError('Apptainer host networking must be selected explicitly')
+        if request.network not in {'host', 'none'}:
+            raise ExecutionCompatibilityError('Apptainer supports explicit host or isolated none networking')
         path = Path(request.artifact.reference)
         if not path.is_absolute() or not request.artifact.sha256:
             raise ExecutionCompatibilityError('Apptainer requires an absolute SIF path and its sha256')
         command = [self.executable, 'exec', '--cleanenv', '--containall', '--no-home', '--no-eval',
                    '--no-mount', 'hostfs,cwd,bind-paths', '--pwd', '/opt/ovlab']
+        if request.network == 'none':
+            command += ['--net', '--network', 'none']
         nvccli = request.requirements.gpu and wsl_gpu_runtime()
         if request.requirements.gpu:
             command.append('--nv')
