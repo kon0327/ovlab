@@ -397,6 +397,8 @@ def test_reporting_verification_uses_read_only_artifacts_without_chmod(
     fake_docker.write_text(
         "#!/bin/sh\n"
         'if [ "${1:-}" = image ]; then echo \'{"Id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Config": {"Labels": {"io.github.ovlab.deployment.contract": "canonical-readonly-reporting-v2"}}}\'; exit 0; fi\n'
+        'if [ "${1:-}" = inspect ]; then exit 1; fi\n'
+        'if [ "${1:-}" = ps ]; then exit 0; fi\n'
         "printf '%s\\n' \"$@\" > \"$OVLAB_FAKE_DOCKER_LOG\"\n",
         encoding="utf-8",
     )
@@ -1052,6 +1054,8 @@ def _recompute_launcher_fixture(tmp_path, *, contract="canonical-readonly-report
     docker = binaries / "docker"
     docker.write_text(f"#!{sys.executable}\nimport json,sys\nfrom pathlib import Path\n" +
         f"metadata={metadata!r}\n" +
+        "if sys.argv[1]=='inspect': sys.exit(1)\n" +
+        "if sys.argv[1]=='ps': sys.exit(0)\n" +
         "if sys.argv[1:3]==['image','inspect']:\n" +
         "    if '--format' in sys.argv:\n" +
         "        template=sys.argv[sys.argv.index('--format')+1]\n" +

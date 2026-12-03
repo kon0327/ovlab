@@ -84,6 +84,7 @@ class EngineEvaluation(ComposeDeployment):
         exports=self._bind_source(plan,'OVLAB_EXPORTS_ROOT') or runs.parent/'exports'
         scope=ExperimentScope.from_environment(self.environment)
         receipts={}
+        selected_gpu = self._environment_value(plan, 'OVLAB_GPU_DEVICE') or '0'
         with builder.materialize(bundle) as frozen:
             common={'OVLAB_ROOT':'/opt/ovlab','OVLAB_PLUGIN_REGISTRY':'/opt/ovlab/configs/plugins/registry.json',
                 'OVLAB_EXTENSION_REGISTRY':'/opt/ovlab/configs/extensions/registry.json',
@@ -116,8 +117,10 @@ class EngineEvaluation(ComposeDeployment):
             if metrics: benchmark_env.update(OVLAB_METRIC_EXECUTION=json.dumps(metrics),OVLAB_MODULE_ARTIFACT_ROOT='/opt/ovlab/module-artifact')
             benchmark_request=LaunchRequest('ovlab-benchmark',Artifact('oci',benchmark_image),
                 ('ovlab','_native-run',f'/opt/ovlab/configs/{bundle.experiment}','--output-root',str(output)),
-                benchmark_needs,benchmark_env,endpoint,'host',groups=(int(self.environment.get('OVLAB_HOST_ARTIFACT_GID',__import__('os').getgid())),))
+                benchmark_needs,benchmark_env,endpoint,'host',groups=(int(self.environment.get('OVLAB_HOST_ARTIFACT_GID',__import__('os').getgid())),),
+                gpu_device=selected_gpu if benchmark_needs.gpu else None)
             validation=replace(benchmark_request,name='ovlab-compatibility',
+                gpu_device=None,
                 command=('ovlab','config','validate',f'/opt/ovlab/configs/{bundle.experiment}','--mode','runtime','--json'),
                 requirements=replace(benchmark_needs,gpu=False,
                     mounts=(*benchmark_needs.mounts,RuntimeMount(str(checkpoint.host_path),checkpoint.container_path))))
@@ -136,7 +139,8 @@ class EngineEvaluation(ComposeDeployment):
                 policy_needs=replace(policy_needs,mounts=(*controls,RuntimeMount(str(checkpoint.host_path),checkpoint.container_path),*policy_needs.mounts))
                 policy_request=LaunchRequest('ovlab-policy',policy_artifact,
                     ('ovlab','deploy','serve','/opt/ovlab/configs/.ovlab-policy-service.yaml',
-                     '--host',endpoint.host,'--port',str(endpoint.port),'--persistent'),policy_needs,common,endpoint,'host')
+                     '--host',endpoint.host,'--port',str(endpoint.port),'--persistent'),policy_needs,common,endpoint,'host',
+                    gpu_device=selected_gpu if policy_needs.gpu else None)
                 engine,policy_request,manager=bind_job(policy_request,environment=self.environment,binding=policy_binding)
             checked=run_job(validation,environment=self.environment,binding=benchmark_binding,stdout=sys.stderr)
             receipts['compatibility']=checked.receipt
@@ -162,6 +166,8 @@ class EngineEvaluation(ComposeDeployment):
             new=sorted(self._run_directories(runs,scope)-before)
             if len(new)!=1: raise ComposeDeploymentError('completed benchmark must create exactly one canonical run')
             run=new[0]
+            from .wandb_tracking import track_run
+            tracking=track_run('eval',run,self.environment)
             # Reporting remains a separate immutable batch job; its engine is independently selected.
             from .report_launch import report_request
             report_env={**self.environment,'OVLAB_RUNS_ROOT':str(runs),'OVLAB_EXPORTS_ROOT':str(exports)}
@@ -182,5 +188,6 @@ class EngineEvaluation(ComposeDeployment):
                 'new_run_paths':[str(run)],'project_name':plan.project_name,'experiment':plan.experiment,
                 'profile':plan.profile,'renderer':plan.renderer,'quantization':plan.quantization,
                 'checkpoint':checkpoint.as_dict(),'metric_execution':metrics,'execution_jobs':receipts,
+                **({'tracking':tracking} if tracking is not None else {}),
                 'config_bundle':bundle.summary(),'side_effects_performed':True,
                 'postprocessing':{'status':'completed','canonical_run_modified':False,'run_id':run.name}}

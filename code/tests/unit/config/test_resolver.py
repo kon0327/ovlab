@@ -433,3 +433,19 @@ def test_portable_bundle_freezes_report_controls_without_importing_renderers(wor
     assert 'module:report:reports-standard/standard' in lock['providers']
     assert any(row['path'].startswith('modules/projects/reports-standard/') for row in bundle.files)
     assert any(row['path'] == 'modules/configs/reports-standard/report/default.yaml' for row in bundle.files)
+
+
+def test_independent_plan_needs_no_compose_environment(workspace):
+    from ovlab_benchctl.deployment import ComposeDeployment
+    experiment = scenario(workspace)
+    update(experiment, lambda document: document['deployment'].update(backend='engines'))
+    deployment = ComposeDeployment(workspace, environment={'OVLAB_RUNS_ROOT': str(workspace / 'runs')})
+    plan = deployment.plan(experiment)
+    assert plan.backend == 'engines'
+    assert not Path(plan.env_file).exists()
+    assert deployment._runtime_mounts(plan) == []
+    assert deployment._environment_value(plan, 'OVLAB_UNSET') is None
+    assert deployment._bind_source(plan, 'OVLAB_RUNS_ROOT') == workspace / 'runs'
+    update(experiment, lambda document: document['deployment'].update(backend='compose'))
+    with pytest.raises(ValueError, match='does not exist'):
+        deployment.plan(experiment)

@@ -209,7 +209,8 @@ class ComposeDeployment:
         from .policy_plugins import call_plugin
         values = dict(self.environment)
         # Environment-file paths follow Compose's path convention.
-        for line in Path(plan.env_file).read_text().splitlines():
+        env_path = Path(plan.env_file)
+        for line in env_path.read_text().splitlines() if env_path.is_file() else ():
             key, sep, value = line.partition("=")
             if sep and key.strip() not in values:
                 value = value.strip().strip("\"'")
@@ -388,6 +389,8 @@ class ComposeDeployment:
             )
         from .execution_bindings import execution_bindings
         bindings = execution_bindings(configured.get('execution', {}))
+        selected_backend = configured.get("backend") or ("engines" if bindings.get("benchmark", {}).get("engine") == "apptainer"
+            or self.environment.get("OVLAB_EXECUTION_ARTIFACTS") else "compose")
         selected_profile = profile or configured["profile"]
         selected_renderer = renderer or configured.get("renderer", "")
         selected_execution = execution_profile or configured.get("execution_profile")
@@ -442,7 +445,7 @@ class ComposeDeployment:
             or self.environment.get("OVLAB_COMPOSE_ENV_FILE")
             or self.repository_root / "deploy/compose/.env"
         )
-        env_path = self._inside_repository(selected_env, kind="Compose environment file")
+        env_path = self._inside_repository(selected_env, kind="execution environment file", must_exist=selected_backend == "compose")
         local_profile_path = None
         selected_local_profile = local_profile or self.environment.get("OVLAB_LOCAL_PROFILE")
         if selected_local_profile is not None:
@@ -470,8 +473,7 @@ class ComposeDeployment:
         return ComposeDeploymentPlan(
             experiment=experiment_reference,
             execution=bindings,
-            backend=configured.get("backend") or ("engines" if bindings.get("benchmark", {}).get("engine") == "apptainer"
-                or self.environment.get("OVLAB_EXECUTION_ARTIFACTS") else "compose"),
+            backend=selected_backend,
             plugin_type=policy_type,
             policy_provider=policy_doc.get("provider", ""),
             benchmark_provider=str(benchmark_owner.ref),
@@ -591,7 +593,7 @@ class ComposeDeployment:
 
     def _environment_value(self, plan: ComposeDeploymentPlan, key: str) -> str | None:
         value = self.environment.get(key)
-        if value is None:
+        if value is None and Path(plan.env_file).is_file():
             for raw_line in Path(plan.env_file).read_text(encoding="utf-8").splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith("#") or "=" not in line:

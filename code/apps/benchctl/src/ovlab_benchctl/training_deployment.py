@@ -267,6 +267,19 @@ class TrainingDeployment:
             image_identity=training_digest,
             allow_checkpoint_download=not bool(self.environment.get("OVLAB_EXECUTION_ARTIFACTS")),
         )
+        from .execution_artifacts import from_environment
+        artifacts = from_environment(self.environment)
+        requested_network = plan['execution'].get('network', 'disabled')
+        if requested_network not in {'disabled', 'none', 'host'}:
+            raise TrainingRuntimeError('training execution network must be disabled, none or host')
+        placement = {'engine': 'apptainer' if artifacts else 'docker', 'origin_image_id': training_digest,
+            'artifact_catalog_sha256': artifacts.sha256 if artifacts else None,
+            'network': 'host' if requested_network == 'host' else 'none',
+            'gpu_device': self.environment.get('OVLAB_GPU_DEVICE', '0') if selected_image.get('gpu', True) else None}
+        if artifacts:
+            artifact = artifacts.artifact(training_digest)
+            placement['artifact'] = {'kind': artifact.kind, 'reference': artifact.reference, 'sha256': artifact.sha256}
+        plan = {**plan, 'execution': {**plan['execution'], 'execution_backend': placement}}
         plan = self._prepare_base_checkpoint(plan)
         store = TrainingRunStore(self.model_data_root, runs_root=self.runs_root, scope=scope)
         context = store.create(
@@ -280,7 +293,7 @@ class TrainingDeployment:
                 "finalizer_image": {"reference": finalizer_image_reference, "digest": finalizer_digest},
                 "gpu_count": gpu_count,
                 "detected_vram_gib": vram_gib,
-                "network": "disabled" if plan['execution'].get('network') == 'disabled' else 'host',
+                "network": "disabled" if placement['network'] == 'none' else 'host',
                 "execution_artifact_catalog_sha256": self.environment.get("OVLAB_EXECUTION_ARTIFACTS_SHA256"),
                 "profile_source": str(profile_path),
                 "fit_action_normalization_requested": fit_action_normalization,
@@ -323,10 +336,10 @@ class TrainingDeployment:
         gpu=selected_image.get('gpu',True)
         training_request=LaunchRequest(container_name,Artifact('oci',training_digest),
             ('python','-m','ovlab_benchctl.training_worker','train','--run-root',container_run_root),
-            RuntimeRequirements(gpu=gpu,temporary_exec=True,network_isolation=execution.get('network')=='disabled',environment=worker_environment,
+            RuntimeRequirements(gpu=gpu,temporary_exec=True,network_isolation=placement['network']=='none',environment=worker_environment,
                 mounts=(RuntimeMount(str(base_path),'/checkpoints/base'),*worker_mounts,
                         RuntimeMount(str(context.root),container_run_root,False))),
-            controls,groups=groups,scratch_memory_mb=4096,
+            controls,network=placement['network'],groups=groups,scratch_memory_mb=4096,
             gpu_device=self.environment.get('OVLAB_GPU_DEVICE','0') if gpu else None,interactive=interactive_progress)
         receipts={}
         try:

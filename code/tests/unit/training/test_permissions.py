@@ -166,6 +166,9 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
     else:
         deployment.run(profile_path, interactive_progress=interactive_progress)
     run_root, = (tmp_path / "data/runs/train").iterdir()
+    recorded = json.loads((run_root / 'training-plan.json').read_text())
+    assert recorded['execution']['execution_backend']['engine'] == 'docker'
+    assert recorded['execution']['execution_backend']['network'] == 'none'
     trainer_command = next(command for command in commands if "train" in command and "--run-root" in command)
     assert ("--tty" in trainer_command) is interactive_progress
     for command in commands:

@@ -91,3 +91,12 @@ become a runtime requirement on an Apptainer-only host.
   Resolver/preparation checks: 44 passed; adapter/isolation checks: 49 passed.
   Batch network-none support was independently probed and now preserves required
   training/report isolation, with explicit rejection on incapable hosts.
+
+- Second review: independent planning no longer requires a Compose `.env` file;
+  configured GPU binding and optional W&B tracking are retained. The training
+  execution-plan identity includes engine, image/SIF, catalog, GPU and networking.
+  Public CLI/resolver review passed 216 checks; targeted placement/training
+  checks passed 40. A relocated packet ran from an archived core-only installation
+  with explicit replacement resource/output paths and no plugin checkout or
+  `external/`: `cpu-plugin-example_2026-12-03_13-17-32_ca02e097`. Docker remained
+  disabled. SIF metric replay agreed with every recorded result.
