@@ -72,3 +72,12 @@ become a runtime requirement on an Apptainer-only host.
   `6489885898dd317c107c3d689633153ce3db21607dc1954f9b975d4d3b172731`;
   execution hashes differ. The earlier preliminary SIF test used a different
   protocol requirement, so it is not the placement identity comparison.
+
+- Independent engine coordinator: real CPU run
+  `cpu-plugin-example_2026-12-03_12-40-23_ef3d441d` completed policy startup,
+  benchmark evaluation with frozen metric modules, shutdown and report/export
+  publication without Compose. The policy-only service configuration is included
+  in the verified config bundle. Source inputs stay read-only and operational
+  receipts live outside canonical runs. Report adapter regression: 34 checks;
+  focused service-bundle/engine regression: 23 checks. SIF qualification of this
+  full path is still in progress.

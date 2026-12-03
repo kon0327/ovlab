@@ -99,9 +99,10 @@ class RuntimeRequirements:
     environment: Mapping[str, str] = field(default_factory=dict)
     mounts: tuple[RuntimeMount, ...] = ()
     transports: tuple[str, ...] = ('unix', 'tcp')
+    temporary_exec: bool = False
 
     def __post_init__(self):
-        if any(type(getattr(self, name)) is not bool for name in ('gpu', 'network_isolation', 'read_only_root')):
+        if any(type(getattr(self, name)) is not bool for name in ('gpu', 'network_isolation', 'read_only_root', 'temporary_exec')):
             raise ValueError('runtime requirement flags must be booleans')
         mounts = tuple(self.mounts)
         if any(not isinstance(item, RuntimeMount) for item in mounts):
@@ -126,11 +127,12 @@ class EngineCapabilities:
     network_isolation: bool
     read_only_root: bool
     transports: tuple[str, ...] = ('unix', 'tcp')
+    temporary_exec: bool = True
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', self.name):
             raise ValueError('engine name must be a literal identifier')
-        if any(type(getattr(self, name)) is not bool for name in ('gpu', 'network_isolation', 'read_only_root')):
+        if any(type(getattr(self, name)) is not bool for name in ('gpu', 'network_isolation', 'read_only_root', 'temporary_exec')):
             raise ValueError('engine capability flags must be booleans')
         for name, supported in (('artifact_kinds', {'oci', 'sif', 'local'}), ('transports', {'unix', 'tcp'})):
             values = tuple(getattr(self, name))
@@ -141,7 +143,7 @@ class EngineCapabilities:
 
 def negotiate(requirements: RuntimeRequirements, capabilities: EngineCapabilities, *, artifact=None, endpoint=None):
     issues = []
-    for flag in ('gpu', 'network_isolation', 'read_only_root'):
+    for flag in ('gpu', 'network_isolation', 'read_only_root', 'temporary_exec'):
         if getattr(requirements, flag) and not getattr(capabilities, flag):
             issues.append(flag)
     if artifact is not None and artifact.kind not in capabilities.artifact_kinds:

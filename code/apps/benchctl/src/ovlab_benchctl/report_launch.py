@@ -119,6 +119,13 @@ def selected_launch_execution(repository_root, arguments, *, environment, runner
         kinds = ("html",)
     required = {"output_kinds": kinds,
                 "run_categories": () if kinds == ("overview",) else (("train",) if training else ("evaluate",))}
+    if values.get("OVLAB_REPORT_SELECTION") or values.get("OVLAB_REPORT_EXECUTION"):
+        from .report_runtime import selection_from_environment
+        from .report_execution import recorded_report_image
+        selected, execution = selection_from_environment(values)
+        validate_report_capabilities(selected, **required)
+        recorded_report_image(execution, runner=runner)
+        return selected, execution
     reference = _option(arguments, "--config") or values.get("OVLAB_REPORT_CONFIG")
     if not reference:
         recorded = _recorded_execution(repository_root, arguments, values, runner)
@@ -143,7 +150,7 @@ def selected_launch_execution(repository_root, arguments, *, environment, runner
     return selection, execution
 
 
-def report_command(repository_root, arguments, *, environment=None, runner=subprocess.run):
+def _report_request(repository_root, arguments, *, environment=None, runner=subprocess.run):
     """Prepare a Docker argv; source and verification mounts remain read-only."""
     repository_root = Path(repository_root).resolve()
     values = dict(os.environ if environment is None else environment)
@@ -187,13 +194,14 @@ def report_command(repository_root, arguments, *, environment=None, runner=subpr
             "OVLAB_REPORT_EXECUTION": json.dumps(execution, sort_keys=True, separators=(",", ":")),
             "OVLAB_MODULE_ARTIFACT_ROOT": "/opt/ovlab/module-artifact",
         }
+    from ovlab_execution_sdk import Artifact, LaunchRequest, RuntimeMount, RuntimeRequirements
     mounts, group_roots = [], []
     canonical_roots = [(runs, str(runs))]
     if training:
         canonical_roots.append((legacy, str(legacy)))
     for source, target in canonical_roots:
         if source.is_dir():
-            mounts.extend(("--mount", f"type=bind,source={source},target={target},readonly"))
+            mounts.append(RuntimeMount(str(source), target, True))
             group_roots.append(source)
     if not recompute:
         if verify:
@@ -203,7 +211,7 @@ def report_command(repository_root, arguments, *, environment=None, runner=subpr
             exports.mkdir(parents=True, exist_ok=True)
             if exports.stat().st_uid == os.getuid():
                 exports.chmod(0o2770)
-        mounts.extend(("--mount", f"type=bind,source={exports},target={exports}" + (",readonly" if verify else "")))
+        mounts.append(RuntimeMount(str(exports), str(exports), verify))
         group_roots.append(exports)
     # Keep source and output geometry unchanged across the worker boundary.
     translations = [(runs, runs), (exports, exports), (legacy, legacy)]
@@ -236,13 +244,23 @@ def report_command(repository_root, arguments, *, environment=None, runner=subpr
         "OVLAB_ARTIFACT_UMASK": "0007", "OVLAB_EXPERIMENT_ID": values.get("OVLAB_EXPERIMENT_ID", ""),
         "OVLAB_EXPERIMENT_NODE": values.get("OVLAB_EXPERIMENT_NODE", ""), **selected_environment,
     }
-    command = ["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "10001:10001",
-               "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-               *[item for group in sorted(groups) for item in ("--group-add", str(group))],
-               "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700",
-               *[item for key, value in container_environment.items() for item in ("--env", f"{key}={value}")],
-               *mounts, image, *translated]
-    return command
+    import uuid
+    return LaunchRequest('ovlab-report-'+uuid.uuid4().hex[:12],Artifact('oci',image),('ovlab',*translated),
+        RuntimeRequirements(read_only_root=True,mounts=tuple(mounts)),container_environment,
+        groups=tuple(sorted(groups)),scratch_memory_mb=256)
+
+
+def report_request(repository_root, arguments, *, environment=None, runner=subprocess.run):
+    from .execution_artifacts import artifact_scope
+    with artifact_scope(environment):
+        return _report_request(repository_root,arguments,environment=environment,runner=runner)
+
+
+def report_command(repository_root, arguments, *, environment=None, runner=subprocess.run):
+    """Compatibility projection for callers inspecting the default Docker argv."""
+    from .execution_engines import DockerEngine
+    return list(DockerEngine().compile(report_request(repository_root,arguments,environment=environment,runner=runner)).arguments)
+
 
 
 def main(argv=None):
@@ -252,9 +270,10 @@ def main(argv=None):
         # Reject unsupported flags before source acquisition, builds or mkdir.
         from .cli import _parser
         _parser().parse_args(arguments)
-        command = report_command(root, arguments)
+        request = report_request(root, arguments)
+        from .execution_jobs import run_job
         print("ovlab: reporting: starting isolated worker", file=sys.stderr)
-        return subprocess.run(command, check=False).returncode
+        return run_job(request,environment=dict(os.environ)).returncode
     except (OSError, ValueError, RuntimeError) as exc:
         from .cli import _classify, _json_output
         code, category = _classify(exc)

@@ -10,16 +10,18 @@ def execution_bindings(document):
         raise ConfigSchemaError('deployment.execution selects policy and benchmark roles only')
     output = {}
     for role, binding in document.items():
-        if not isinstance(binding, dict) or set(binding) - {'engine', 'endpoint', 'artifact', 'sha256', 'executable'}:
+        if not isinstance(binding, dict) or set(binding) - {'engine', 'endpoint', 'artifact', 'sha256', 'executable', 'network'}:
             raise ConfigSchemaError(f'invalid execution binding for {role}')
         engine = binding.get('engine', 'docker')
         if engine not in {'docker', 'external', 'apptainer'}:
             raise ConfigSchemaError(f'unknown execution engine {engine!r}')
-        if role == 'benchmark' and ('endpoint' in binding or engine != 'docker'):
-            raise ConfigCompatibilityError('this phase supports Docker benchmark execution; select an external/Apptainer policy independently')
+        if role == 'benchmark' and ('endpoint' in binding or engine == 'external'):
+            raise ConfigCompatibilityError('a benchmark is a managed batch job and cannot use an external service endpoint')
         selected = dict(binding, engine=engine)
+        if 'network' in binding and binding['network'] not in {'host','none'}:
+            raise ConfigSchemaError('execution network must be host or none')
         endpoint = binding.get('endpoint')
-        if engine != 'docker' and endpoint is None:
+        if role == 'policy' and engine == 'external' and endpoint is None:
             raise ConfigSchemaError(f'{engine} policy execution requires an explicit endpoint')
         if endpoint is not None:
             if not isinstance(endpoint, dict) or set(endpoint) - {'transport', 'host', 'port', 'path'}:
@@ -42,9 +44,11 @@ def execution_bindings(document):
                 except (TypeError, ValueError) as exc:
                     raise ConfigSchemaError(str(exc)) from exc
             import re
-            if not isinstance(binding.get('artifact'), str) or not Path(binding['artifact']).is_absolute():
+            if bool(binding.get('artifact')) != bool(binding.get('sha256')):
+                raise ConfigSchemaError('SIF artifact path and SHA must be selected together')
+            if 'artifact' in binding and (not isinstance(binding.get('artifact'), str) or not Path(binding['artifact']).is_absolute()):
                 raise ConfigSchemaError('Apptainer policy requires an absolute SIF artifact path')
-            if not isinstance(binding.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', binding['sha256']):
+            if 'sha256' in binding and (not isinstance(binding.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', binding['sha256'])):
                 raise ConfigSchemaError('Apptainer policy requires its pinned SIF sha256')
         elif set(binding) & {'artifact', 'sha256', 'executable'}:
             raise ConfigSchemaError(f'{engine} binding cannot contain SIF artifact options')
@@ -78,7 +82,7 @@ def benchmark_requirements(owner, document, *, execution_profile, local_executio
     from .benchmark_plugins import call_benchmark
     from .plugin_mounts import validate_runtime_environment, validate_runtime_mounts
     # The plugin describes needs without knowing OVLAB's selected engine.
-    deployment = {key: value for key, value in deployment.items() if key != 'execution'}
+    deployment = {key: value for key, value in deployment.items() if key not in {'execution','backend'}}
     custom = call_benchmark(owner, 'execution_requirements', document,
         execution_profile=execution_profile, local_execution=local_execution, devices=devices,
         environment=environment, deployment=deployment)

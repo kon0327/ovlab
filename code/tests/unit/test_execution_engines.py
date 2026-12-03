@@ -71,7 +71,8 @@ def test_placement_is_explicit_and_never_falls_back_to_docker():
     from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigSchemaError
     assert execution_bindings({}) == {}
     with pytest.raises(ConfigSchemaError): execution_bindings({'policy': {'engine': 'typo'}})
-    with pytest.raises(ConfigCompatibilityError): execution_bindings({'benchmark': {'engine': 'apptainer'}})
+    assert execution_bindings({'benchmark': {'engine': 'apptainer'}})['benchmark']['engine'] == 'apptainer'
+    with pytest.raises(ConfigCompatibilityError): execution_bindings({'benchmark': {'engine': 'external'}})
     value = execution_bindings({'policy': {'engine': 'external', 'endpoint': {'transport': 'tcp', 'host': '127.0.0.1', 'port': 8123}}})
     assert value['policy']['endpoint']['port'] == 8123
 

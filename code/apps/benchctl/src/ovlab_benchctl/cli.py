@@ -234,6 +234,13 @@ def _parser() -> argparse.ArgumentParser:
 
     deploy = commands.add_parser("deploy", help="run, connect to and verify model services")
     deploy_commands = deploy.add_subparsers(dest="deploy_command", required=True)
+    prepare = deploy_commands.add_parser("prepare", help="prepare pinned execution artifacts on the build host")
+    prepare.add_argument("--image", action="append", required=True, help="explicit local OCI image reference; repeat for each worker")
+    prepare.add_argument("--output", required=True, help="portable SIF cache directory")
+    prepare.add_argument("--executable", default="apptainer")
+    prepare.add_argument("--reuse-sif", action="append", default=[], metavar="IMAGE=PATH")
+    prepare.add_argument("--dry-run", action="store_true")
+    _output_options(prepare)
     serve = deploy_commands.add_parser("serve", help="serve a configured policy in the foreground")
     serve.add_argument("config", help="deployment/evaluation configuration path or plugin:// reference")
     transport = serve.add_mutually_exclusive_group()
@@ -1344,6 +1351,16 @@ def _dispatch(args):
             _restore_handlers(previous)
         return result, args.json, None
     if args.command == "deploy":
+        if args.deploy_command == "prepare":
+            from .prepare_execution import prepare_execution_images
+            reuse = {}
+            for item in args.reuse_sif:
+                reference, separator, path = item.partition("=")
+                if not separator or not reference or not path or reference in reuse:
+                    raise ValueError("--reuse-sif requires unique IMAGE=PATH bindings")
+                reuse[reference] = path
+            return prepare_execution_images(args.image, args.output, executable=args.executable,
+                reuse=reuse, dry_run=args.dry_run), args.json, None
         if args.deploy_command == "serve":
             _validate_port(args.port)
             previous = _install_interrupt_handlers()

@@ -91,10 +91,11 @@ class ComposeDeploymentPlan:
     execution_profile: str | None = None
     execution_profile_source: str = "benchmark"
     execution: dict = field(default_factory=dict)
+    backend: str = "compose"
 
     def document(self, *, side_effects_performed: bool) -> dict[str, object]:
         return {
-            "deployment": "docker-compose",
+            "deployment": "docker-compose" if self.backend == "compose" else "engines",
             "plugin_type": self.plugin_type,
             "policy_provider": self.policy_provider,
             "benchmark_provider": self.benchmark_provider,
@@ -469,6 +470,8 @@ class ComposeDeployment:
         return ComposeDeploymentPlan(
             experiment=experiment_reference,
             execution=bindings,
+            backend=configured.get("backend") or ("engines" if bindings.get("benchmark", {}).get("engine") == "apptainer"
+                or self.environment.get("OVLAB_EXECUTION_ARTIFACTS") else "compose"),
             plugin_type=policy_type,
             policy_provider=policy_doc.get("provider", ""),
             benchmark_provider=str(benchmark_owner.ref),
@@ -673,19 +676,26 @@ class ComposeDeployment:
         for variable, default, role in self._profile_images(plan):
             image = self._environment_value(plan, variable) or default
             expected_contract = self._image_contract(role)
-            completed = self.runner(
-                [
-                    "docker", "image", "inspect", "--format",
-                    '{"id":{{json .Id}},"labels":{{json .Config.Labels}}}',
-                    image,
-                ],
-                cwd=self.repository_root,
-                env=dict(self.environment),
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
+            from .execution_artifacts import from_environment
+            artifacts = from_environment(self.environment)
+            if artifacts is not None:
+                from types import SimpleNamespace
+                info = artifacts.inspect(image)
+                completed = SimpleNamespace(returncode=0, stdout=json.dumps(info))
+            else:
+                completed = self.runner(
+                    [
+                        "docker", "image", "inspect", "--format",
+                        '{"id":{{json .Id}},"labels":{{json .Config.Labels}}}',
+                        image,
+                    ],
+                    cwd=self.repository_root,
+                    env=dict(self.environment),
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
             if completed.returncode != 0:
                 raise ComposeDeploymentError(
                     f"required image is unavailable: {image}; build it with "
@@ -856,6 +866,9 @@ class ComposeDeployment:
 
     @with_registry
     def run(self, plan: ComposeDeploymentPlan, *, dry_run: bool = False) -> dict[str, object]:
+        if plan.backend == "engines":
+            from .evaluation_execution import EngineEvaluation
+            return EngineEvaluation(self.repository_root, environment=self.environment).run(plan, dry_run=dry_run)
         bundle_builder = ConfigBundleBuilder(self.repository_root)
         bundle = bundle_builder.build(
             plan.experiment,

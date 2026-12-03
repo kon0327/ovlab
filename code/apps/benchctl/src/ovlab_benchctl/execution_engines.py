@@ -40,7 +40,7 @@ class DockerEngine:
                    '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
                    '--network', request.network, '--user', '10001:10001',
                    '--label', f'io.github.ovlab.execution-owner={request.owner_token}',
-                   '--tmpfs', f'/tmp:rw,nosuid,nodev,size={request.scratch_memory_mb}m,uid=10001,gid=10001,mode=0700']
+                   '--tmpfs', f'/tmp:rw,{"" if request.requirements.temporary_exec else "noexec,"}nosuid,nodev,size={request.scratch_memory_mb}m,uid=10001,gid=10001,mode=0700']
         if request.requirements.gpu:
             command += ['--gpus', 'all' if request.gpu_device is None else f'device={request.gpu_device}']
         if request.interactive:
@@ -139,12 +139,13 @@ class ApptainerEngine:
         if request.gpu_device is not None:
             if 'CUDA_VISIBLE_DEVICES' in selected_environment:
                 raise ExecutionCompatibilityError('GPU binding overlaps CUDA_VISIBLE_DEVICES')
-            selected_environment['CUDA_VISIBLE_DEVICES'] = request.gpu_device
+            selected_environment['CUDA_VISIBLE_DEVICES'] = ('0' if nvccli and request.gpu_device.isdecimal() else request.gpu_device)
         environment = {f'{prefix}{key}': value for key, value in selected_environment.items()}
         if nvccli:
             visible = request.gpu_device or selected_environment.get('NVIDIA_VISIBLE_DEVICES', 'all')
             environment['NVIDIA_VISIBLE_DEVICES'] = visible
             environment[f'{prefix}NVIDIA_VISIBLE_DEVICES'] = visible
+            environment['NVIDIA_DRIVER_CAPABILITIES'] = selected_environment.get('NVIDIA_DRIVER_CAPABILITIES','compute,utility')
         return EngineCommand(tuple(command), MappingProxyType(environment),
                              {'kind': 'sif', 'path': str(path), 'sha256': request.artifact.sha256,
                               'root_mode': 'private-writable-overlay' if nvccli else 'read-only'})
@@ -173,8 +174,8 @@ class ApptainerEngine:
 
 class ExecutionEngines:
     """Explicit engine registry; injected implementations use the same contract."""
-    def __init__(self):
-        self._engines = {'docker': DockerEngine(), 'apptainer': ApptainerEngine()}
+    def __init__(self, *, apptainer_executable='apptainer'):
+        self._engines = {'docker': DockerEngine(), 'apptainer': ApptainerEngine(apptainer_executable)}
 
     def register(self, name, engine):
         if name in self._engines:

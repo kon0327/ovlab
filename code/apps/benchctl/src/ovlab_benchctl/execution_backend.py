@@ -105,6 +105,8 @@ def check_endpoint(endpoint):
 def preflight_policy(binding, *, expected_labels=None):
     if binding.get('engine', 'docker') == 'apptainer':
         from ovlab_execution_sdk import Artifact
+        if 'artifact' not in binding:
+            raise ExecutionCompatibilityError('select a pinned SIF or use a prepared artifact catalog with the engines backend')
         engine = ApptainerEngine(binding.get('executable', 'apptainer'))
         if not engine.available():
             raise ExecutionCompatibilityError('execution engine apptainer is unavailable; install it or select another engine')

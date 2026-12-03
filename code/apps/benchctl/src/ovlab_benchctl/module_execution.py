@@ -86,6 +86,11 @@ def module_store_root(repository_root, *, environment=None, runs_root=None):
 
 
 def _inspect_image(reference, runner, *, required=False):
+    from .execution_artifacts import from_environment
+    artifacts = from_environment()
+    if artifacts is not None:
+        # Missing/tampered prepared artifacts never fall back to Docker or a pull.
+        return artifacts.inspect(reference)
     result = runner(["docker", "image", "inspect", "--format", "{{json .}}", reference],
                     text=True, capture_output=True, check=False)
     if result.returncode:

@@ -45,7 +45,8 @@ def with_registry(method):
     @wraps(method)
     def scoped(self, *args, **kwargs):
         values = kwargs.get("environment", getattr(self, "environment", None))
-        with registry_scope(self.repository_root, values):
+        from .execution_artifacts import artifact_scope
+        with registry_scope(self.repository_root, values), artifact_scope(values):
             return method(self, *args, **kwargs)
     return scoped
 

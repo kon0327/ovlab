@@ -247,6 +247,12 @@ def _image_reference(value, label):
 
 
 def _inspect(base_image, runner):
+    from .execution_artifacts import from_environment
+    artifacts = from_environment()
+    if artifacts is not None:
+        info=artifacts.inspect(base_image)
+        _,row=artifacts.resolve(base_image)
+        return info['id'],row['runtime_user'],None
     result = runner(["docker", "image", "inspect", "--format", "{{json .}}", base_image],
                     text=True, capture_output=True, check=False)
     if result.returncode:
@@ -343,6 +349,9 @@ def build_module_image(artifact_path, *, base_image, image, offline=False, dry_r
               "command": command + ["--build-arg", "OVLAB_MODULE_BASE_IMAGE=<private-temporary-local-image-alias>", "<isolated-module-context>"]}
     if dry_run:
         return result
+    from .execution_artifacts import from_environment
+    if from_environment() is not None:
+        raise ConfigCompatibilityError("prepared execution cannot build a missing module image; prepare it on the build host")
     with tempfile.TemporaryDirectory(prefix="ovlab-module-build-") as temporary:
         context = Path(temporary)
         shutil.copytree(artifact.path, context / "artifact", symlinks=True)

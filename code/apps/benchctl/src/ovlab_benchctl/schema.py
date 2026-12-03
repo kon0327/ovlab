@@ -87,12 +87,13 @@ def validate_experiment(doc, path, *, partial=False):
                             required=() if partial else ("registry",), optional=("registry",) if partial else ())
         if "registry" in resources: non_empty_string(resources["registry"], f"{path}.resources.registry")
     if "deployment" in doc:
-        keys = ("profile", "renderer", "execution_profile", "offline", "execution")
+        keys = ("profile", "renderer", "execution_profile", "offline", "execution", "backend")
         deployment = mapping(doc["deployment"], f"{path}.deployment",
                              required=() if partial else ("profile",), optional=keys if partial else keys[1:])
         for key in ("profile", "renderer", "execution_profile"):
             if key in deployment: non_empty_string(deployment[key], f"{path}.deployment.{key}")
         if "offline" in deployment: exact_type(deployment["offline"], bool, f"{path}.deployment.offline")
+        if "backend" in deployment: enum(deployment["backend"], ("compose", "engines"), f"{path}.deployment.backend")
         if "execution" in deployment:
             from .execution_bindings import execution_bindings
             execution_bindings(deployment["execution"])
