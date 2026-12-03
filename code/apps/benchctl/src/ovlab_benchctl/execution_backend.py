@@ -16,7 +16,7 @@ _EXTERNAL = EngineCapabilities('external', (), True, False, False, ('tcp',))
 def negotiate_policy(binding, requirements):
     engine = binding.get('engine', 'docker')
     endpoint = Endpoint(**binding['endpoint']) if 'endpoint' in binding else Endpoint('unix', path='/run/ovlab/policy.sock')
-    capabilities = {'docker': DockerEngine.capabilities, 'apptainer': ApptainerEngine.capabilities,
+    capabilities = {'docker': DockerEngine.capabilities, 'apptainer': ApptainerEngine().capabilities_for(requirements),
                     'external': _EXTERNAL}[engine]
     negotiate(requirements, capabilities, endpoint=endpoint)
     if endpoint.transport == 'tcp' and requirements.network_isolation:
@@ -133,6 +133,8 @@ def policy_process(binding, request=None, *, timeout_s=900, popen=subprocess.Pop
     engine = ApptainerEngine(binding.get('executable', 'apptainer'))
     command = engine.compile(request)
     preflight_policy(binding)
+    if hasattr(engine, 'verify_runtime'):
+        engine.verify_runtime(request)
     # Never adopt an existing listener, even if it happens to be compatible.
     import socket
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -144,6 +146,10 @@ def policy_process(binding, request=None, *, timeout_s=900, popen=subprocess.Pop
     values = {key: value for key, value in os.environ.items()
               if not key.startswith(('APPTAINER_', 'APPTAINERENV_', 'SINGULARITY_', 'SINGULARITYENV_'))}
     values.update(command.environment)
+    if hasattr(engine, 'executable'):
+        from pathlib import Path
+        prefix = 'SINGULARITYENV_' if Path(engine.executable).name == 'singularity' else 'APPTAINERENV_'
+        values[prefix + 'OVLAB_EXECUTION_BACKEND'] = json.dumps({**binding, 'artifact_runtime': command.artifact_identity}, sort_keys=True)
     process = popen(command.arguments, env=values, start_new_session=True, stdout=sys.stderr, stderr=sys.stderr)
     try:
         deadline = time.monotonic() + timeout_s

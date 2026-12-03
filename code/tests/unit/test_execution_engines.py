@@ -91,3 +91,15 @@ def test_sif_metadata_is_parsed_without_running_the_container():
     artifact = Artifact('sif', '/model.sif', 'a' * 64)
     assert ApptainerEngine().inspect_labels(artifact, runner=runner) == {'plugin': 'pinned'}
     assert calls == [['apptainer', 'inspect', '--json', '/model.sif']]
+
+
+def test_wsl_gpu_uses_nvidia_toolkit_without_claiming_readonly_root(monkeypatch):
+    import ovlab_benchctl.execution_engines as engines
+    monkeypatch.setattr(engines, 'wsl_gpu_runtime', lambda: True)
+    spec=replace(request(),artifact=Artifact('sif','/model.sif','a'*64),network='host',
+                 requirements=RuntimeRequirements(gpu=True))
+    command=ApptainerEngine().compile(spec)
+    assert '--nvccli' in command.arguments and command.environment['NVIDIA_VISIBLE_DEVICES']=='all'
+    assert command.artifact_identity['root_mode']=='private-writable-overlay'
+    with pytest.raises(ExecutionCompatibilityError,match='read_only_root'):
+        ApptainerEngine().compile(replace(spec,requirements=RuntimeRequirements(gpu=True,read_only_root=True)))

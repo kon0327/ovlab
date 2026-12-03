@@ -58,3 +58,17 @@ become a runtime requirement on an Apptainer-only host.
   cleanup. Initial lifecycle/engine/endpoint regression: 25 checks passed.
 - Apptainer GPU qualification and the independent evaluation coordinator are in
   progress; their qualification is not implied by the Docker baseline.
+
+- GPU Apptainer policy evaluation completed with the same finalized adapter:
+  `execution-backend-gpu-smoke-eval_2026-12-03_12-13-41_90adce0b`. On WSL2,
+  the backend uses `--nv --nvccli` and explicit NVIDIA device binding. The
+  required private writable overlay is recorded; read-only-root requirements
+  are rejected instead of silently weakened. CUDA and actual QuIC/LIBERO
+  inference/report generation passed. Artifact/engine/installed-worker review:
+  31 checks passed. Benchmark execution without Compose remains the next gate.
+
+  A controlled comparison using the identical frozen protocol and checkpoint
+  file manifest completed as `12-20-11_8a40573a`: scientific hash remains
+  `6489885898dd317c107c3d689633153ce3db21607dc1954f9b975d4d3b172731`;
+  execution hashes differ. The earlier preliminary SIF test used a different
+  protocol requirement, so it is not the placement identity comparison.

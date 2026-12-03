@@ -207,3 +207,21 @@ be rebuilt to include the new execution SDK and TCP identity fields.
 For upstream engine semantics, see Apptainer's
 [environment and `--no-eval` documentation](https://apptainer.org/docs/user/1.5/environment_and_metadata.html)
 and [OCI conversion guide](https://apptainer.org/docs/user/1.5/docker_and_oci.html).
+
+## GPU qualification — 2026-12-03
+
+The production images were rebuilt and the three-step QuIC training → finalized
+adapter → LIBERO evaluation → reporting workflow passed on an RTX 4090. The same
+adapter was then evaluated with a policy in Apptainer and a benchmark in Docker.
+The controlled comparison (`12-20-11_8a40573a`) preserves scientific hash
+`6489885898dd317c107c3d689633153ce3db21607dc1954f9b975d4d3b172731`
+and changes the execution hash. Canonical verification and independent metric
+recomputation were also exercised for the GPU SIF run.
+
+WSL2 GPU execution needs `--nv --nvccli` and explicit `NVIDIA_VISIBLE_DEVICES`.
+The backend supplies these without model-specific instructions. This path
+requires a private writable root overlay; a plugin requiring a read-only root
+is rejected before launch. The SIF and input mounts remain immutable, and the
+actual root mode is included in execution provenance. Standard Linux `--nv`
+execution retains its existing read-only SIF behavior. See the upstream
+[WSL GPU requirements](https://apptainer.org/docs/admin/1.5/installation.html#windows).

@@ -41,6 +41,7 @@ class ManagedJob:
                 'owner_token': self.request.owner_token, 'exit_code': self.process.poll(),
                 'started_ns': self.started_ns, 'finished_ns': self.finished_ns,
                 'artifact': {'kind': artifact.kind, 'reference': artifact.reference, 'sha256': artifact.sha256},
+                'artifact_runtime': dict(self.command.artifact_identity),
                 'network': self.request.network, 'gpu': self.request.requirements.gpu,
                 'gpu_device': self.request.gpu_device,
                 'mounts': [{'source': m.source, 'target': m.target, 'read_only': m.read_only}
@@ -81,6 +82,8 @@ class ManagedJobs:
             raise ExecutionCompatibilityError(f'execution engine {engine_name} is unavailable')
         if hasattr(engine, 'verify_artifact'):
             engine.verify_artifact(request.artifact)
+        if hasattr(engine, 'verify_runtime'):
+            engine.verify_runtime(request)
         for mount in request.requirements.mounts:
             from pathlib import Path
             source = Path(mount.source)

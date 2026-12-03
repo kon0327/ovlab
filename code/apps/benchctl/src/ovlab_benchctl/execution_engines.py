@@ -89,6 +89,11 @@ class DockerEngine:
         return shutil.which('docker') is not None
 
 
+def wsl_gpu_runtime():
+    import platform
+    return 'microsoft' in platform.release().lower() and Path('/dev/dxg').exists()
+
+
 class ApptainerEngine:
     # Host networking is deliberate: --net needs additional privileges and must
     # not be advertised as an available isolation guarantee on arbitrary HPCs.
@@ -99,8 +104,19 @@ class ApptainerEngine:
             raise ValueError('Apptainer executable must be apptainer, singularity or an absolute path')
         self.executable = executable
 
+    def capabilities_for(self, requirements):
+        if requirements.gpu and wsl_gpu_runtime():
+            from dataclasses import replace
+            # nvidia-container-cli requires a private writable root overlay.
+            return replace(self.capabilities, read_only_root=False)
+        return self.capabilities
+
+    def verify_runtime(self, request):
+        if request.requirements.gpu and wsl_gpu_runtime() and shutil.which('nvidia-container-cli') is None:
+            raise ExecutionCompatibilityError('WSL GPU execution requires nvidia-container-cli')
+
     def compile(self, request):
-        negotiate(request.requirements, self.capabilities, artifact=request.artifact, endpoint=request.endpoint)
+        negotiate(request.requirements, self.capabilities_for(request.requirements), artifact=request.artifact, endpoint=request.endpoint)
         if request.network != 'host':
             raise ExecutionCompatibilityError('Apptainer host networking must be selected explicitly')
         path = Path(request.artifact.reference)
@@ -108,8 +124,11 @@ class ApptainerEngine:
             raise ExecutionCompatibilityError('Apptainer requires an absolute SIF path and its sha256')
         command = [self.executable, 'exec', '--cleanenv', '--containall', '--no-home', '--no-eval',
                    '--no-mount', 'hostfs,cwd,bind-paths', '--pwd', '/opt/ovlab']
+        nvccli = request.requirements.gpu and wsl_gpu_runtime()
         if request.requirements.gpu:
             command.append('--nv')
+            if nvccli:
+                command.append('--nvccli')
         for mount in request.requirements.mounts:
             if any(char in mount.source + mount.target for char in ',:'):
                 raise ExecutionCompatibilityError('Apptainer bind paths cannot contain comma or colon')
@@ -122,8 +141,13 @@ class ApptainerEngine:
                 raise ExecutionCompatibilityError('GPU binding overlaps CUDA_VISIBLE_DEVICES')
             selected_environment['CUDA_VISIBLE_DEVICES'] = request.gpu_device
         environment = {f'{prefix}{key}': value for key, value in selected_environment.items()}
+        if nvccli:
+            visible = request.gpu_device or selected_environment.get('NVIDIA_VISIBLE_DEVICES', 'all')
+            environment['NVIDIA_VISIBLE_DEVICES'] = visible
+            environment[f'{prefix}NVIDIA_VISIBLE_DEVICES'] = visible
         return EngineCommand(tuple(command), MappingProxyType(environment),
-                             {'kind': 'sif', 'path': str(path), 'sha256': request.artifact.sha256})
+                             {'kind': 'sif', 'path': str(path), 'sha256': request.artifact.sha256,
+                              'root_mode': 'private-writable-overlay' if nvccli else 'read-only'})
 
     def verify_artifact(self, artifact):
         path = Path(artifact.reference)
@@ -170,6 +194,8 @@ class ExecutionEngines:
             raise ExecutionCompatibilityError(f'execution engine {name} is unavailable')
         if hasattr(engine, 'verify_artifact'):
             engine.verify_artifact(request.artifact)
+        if hasattr(engine, 'verify_runtime'):
+            engine.verify_runtime(request)
         values = dict(os.environ if environment is None else environment)
         if name == 'apptainer':
             values = {key: value for key, value in values.items()
