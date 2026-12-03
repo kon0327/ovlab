@@ -133,11 +133,18 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
             return SimpleNamespace(returncode=trainer_status)
         return SimpleNamespace(returncode=0, stdout='{"result": {}}')
 
-    deployment = TrainingDeployment(tmp_path, runner=runner, environment={"OVLAB_MODEL_DATA_ROOT": str(tmp_path / "data"),
+    def execute_job(request, **kwargs):
+        from ovlab_benchctl.execution_engines import DockerEngine
+        return runner(list(DockerEngine().compile(request).arguments))
+    deployment = TrainingDeployment(tmp_path, runner=runner, job_runner=execute_job, environment={"OVLAB_MODEL_DATA_ROOT": str(tmp_path / "data"),
         "OVLAB_REPORT_CONFIG": "module://fixture/report.yaml"})
     monkeypatch.setattr(deployment, "_prepare_report_execution", lambda *args: (
         SimpleNamespace(document=lambda: {"provider": "module:report:fixture/report"}),
-        {"report": {"image_id": "sha256:report-fixture"}}))
+        {"report": {"image_id": "sha256:" + "b" * 64}}))
+    from ovlab_benchctl import report_launch
+    monkeypatch.setattr(report_launch, "selected_launch_execution", lambda *args, **kwargs:
+        (SimpleNamespace(document=lambda: {"provider":"module:report:fixture/report"}),
+         {"report":{"image_id":"sha256:"+"b"*64}}))
     from ovlab_benchctl import training_plugins
     monkeypatch.setattr(training_plugins, "training_image", lambda *args: {
         "role": "fixture-trainer", "image": "fixture-trainer:local", "image_env": "FIXTURE_TRAINER_IMAGE"})
@@ -147,7 +154,7 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
         container_resources=lambda *args: {"environment": {}, "mounts": []}))
     monkeypatch.setattr(deployment, "_profile", lambda _: (profile_path, profile))
     monkeypatch.setattr(deployment, "_gpu", lambda: (1, 24))
-    monkeypatch.setattr(deployment, "_docker_image", lambda variable, default, role, **kwargs: (default, "sha256:fixture"))
+    monkeypatch.setattr(deployment, "_docker_image", lambda variable, default, role, **kwargs: (default, "sha256:" + "a" * 64))
     monkeypatch.setattr(deployment, "_prepare_base_checkpoint", lambda value: value)
     monkeypatch.setattr(training_deployment.TrainingPlanner, "plan", lambda *args, **kwargs: plan)
     monkeypatch.setattr(training_deployment.DatasetStore, "inspect", lambda *args: {

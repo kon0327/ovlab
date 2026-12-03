@@ -28,6 +28,8 @@ def test_report_launcher_mounts_available_training_roots_and_honors_overrides(tm
 if sys.argv[1:3] == ['image', 'inspect']:
     print(json.dumps({'Id': 'sha256:'+'b'*64, 'Config': {'Labels': {'io.github.ovlab.deployment.contract': 'canonical-readonly-reporting-v2'}}}))
     sys.exit(0)
+if sys.argv[1] == 'inspect': sys.exit(1)
+if sys.argv[1] == 'ps': sys.exit(0)
 print(json.dumps(sys.argv[1:]))
 """)
     docker.chmod(0o755)

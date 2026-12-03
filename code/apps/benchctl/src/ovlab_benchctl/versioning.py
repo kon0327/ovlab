@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import re
+import subprocess
 
 CLI_VERSION = "0.2.0"
 
@@ -19,3 +20,13 @@ def repository_revision(repository_root: str | Path) -> str | None:
         return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
     except OSError:
         return None
+
+
+def repository_dirty(root):
+    """Optional checkout metadata; an installed/prepared runtime needs no Git."""
+    try:
+        result = subprocess.run(["git", "status", "--porcelain"], cwd=root,
+                                capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    return bool(result.stdout) if result.returncode == 0 else None

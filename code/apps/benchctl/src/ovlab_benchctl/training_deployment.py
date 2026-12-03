@@ -22,17 +22,18 @@ from .training_errors import DatasetUnavailableError, TrainingRuntimeError
 from .training_profiles import TrainingProfile, TrainingPlanner
 from .training_runs import TrainingRunStore
 from .training_identity import atomic_json, identity
-from .versioning import repository_revision
+from .versioning import repository_revision, repository_dirty
 from .wandb_tracking import track_run
 
 
 class TrainingDeployment:
     """The only production owner allowed to start a training container."""
 
-    def __init__(self, repository_root: Path, *, environment=None, runner=None):
+    def __init__(self, repository_root: Path, *, environment=None, runner=None, job_runner=None):
         self.repository_root = repository_root.resolve()
         self.environment = dict(os.environ if environment is None else environment)
         self.runner = runner or subprocess.run
+        self.job_runner = job_runner
         self.model_data_root = Path(
             self.environment.get(
                 "OVLAB_MODEL_DATA_ROOT",
@@ -65,14 +66,18 @@ class TrainingDeployment:
 
     def _docker_image(self, variable: str, default: str, expected_contract: str, *, plugin_role=None) -> tuple[str, str]:
         image = self.environment.get(variable, default)
-        completed = self.runner(
-            ["docker", "image", "inspect", image, "--format", "{{json .Config.Labels}}|{{.Id}}"],
-            capture_output=True, text=True, check=False,
-        )
-        if completed.returncode != 0:
-            raise TrainingRuntimeError(f"required image is unavailable: {image}")
-        labels_payload, digest = completed.stdout.strip().split("|", 1)
-        labels = json.loads(labels_payload)
+        from .execution_artifacts import from_environment
+        artifacts=from_environment(self.environment)
+        if artifacts is not None:
+            info=artifacts.inspect(image);labels,digest=info['labels'],info['id']
+        else:
+            completed = self.runner(
+                ["docker", "image", "inspect", image, "--format", "{{json .Config.Labels}}|{{.Id}}"],
+                capture_output=True, text=True, check=False)
+            if completed.returncode != 0:
+                raise TrainingRuntimeError(f"required image is unavailable: {image}")
+            labels_payload, digest = completed.stdout.strip().split("|", 1)
+            labels = json.loads(labels_payload)
         if labels.get(IMAGE_CONTRACT_LABEL) != expected_contract:
             raise TrainingRuntimeError(
                 f"image {image} has deployment contract {labels.get(IMAGE_CONTRACT_LABEL)!r}, "
@@ -85,6 +90,12 @@ class TrainingDeployment:
             except ValueError as exc:
                 raise TrainingRuntimeError(f"image {image} differs from registered training plugin; rebuild {plugin_role}: {exc}") from exc
         return image, digest
+
+    def _execute_job(self, request, **kwargs):
+        if self.job_runner is not None:
+            return self.job_runner(request, environment=self.environment, **kwargs)
+        from .execution_jobs import run_job
+        return run_job(request, environment=self.environment, **kwargs)
 
     @staticmethod
     def _container_groups(*directories: Path) -> list[str]:
@@ -240,6 +251,9 @@ class TrainingDeployment:
                     raise DatasetUnavailableError(
                         f"dataset {reference!r} is missing; fetch it explicitly or repeat train run with --allow-dataset-download"
                     )
+                from .execution_artifacts import from_environment
+                if from_environment(self.environment) is not None:
+                    raise DatasetUnavailableError("prepared execution requires a locally prepared dataset; acquire it on the build host")
                 from .datasets import dataset_image
                 acquisition = dataset_image(provider, self.repository_root)
                 _, dataset_digest = self._docker_image(acquisition["image_env"], acquisition["image"],
@@ -251,7 +265,7 @@ class TrainingDeployment:
             available_gpu_count=gpu_count,
             available_vram_gib=vram_gib,
             image_identity=training_digest,
-            allow_checkpoint_download=True,
+            allow_checkpoint_download=not bool(self.environment.get("OVLAB_EXECUTION_ARTIFACTS")),
         )
         plan = self._prepare_base_checkpoint(plan)
         store = TrainingRunStore(self.model_data_root, runs_root=self.runs_root, scope=scope)
@@ -261,12 +275,13 @@ class TrainingDeployment:
             plan,
             {
                 "repository_revision": repository_revision(self.repository_root) or "unavailable",
-                "source_dirty": bool(subprocess.run(["git", "status", "--porcelain"], cwd=self.repository_root, capture_output=True, text=True).stdout),
+                "source_dirty": repository_dirty(self.repository_root),
                 "training_image": {"reference": training_image, "digest": training_digest},
                 "finalizer_image": {"reference": finalizer_image_reference, "digest": finalizer_digest},
                 "gpu_count": gpu_count,
                 "detected_vram_gib": vram_gib,
-                "network": "disabled",
+                "network": "host" if self.environment.get("OVLAB_EXECUTION_ARTIFACTS") else "disabled",
+                "execution_artifact_catalog_sha256": self.environment.get("OVLAB_EXECUTION_ARTIFACTS_SHA256"),
                 "profile_source": str(profile_path),
                 "fit_action_normalization_requested": fit_action_normalization,
             },
@@ -295,51 +310,51 @@ class TrainingDeployment:
         container_name = f"ovlab-training-{uuid.uuid4().hex[:12]}"
         # Workers derive the canonical run ID from the mounted root's basename.
         container_run_root = f"/var/lib/ovlab/training-run/{context.run_id}"
-        command = [
-            "docker", "run", *(["--tty"] if interactive_progress else []),
-            "--name", container_name, "--rm", "--network", "none", "--read-only",
-            *(["--gpus", f"device={self.environment.get('OVLAB_GPU_DEVICE', '0')}"] if selected_image.get("gpu", True) else []),
-            "--user", "10001:10001", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-            *self._container_groups(context.root),
-            "--tmpfs", "/tmp:rw,nosuid,nodev,size=4g,uid=10001,gid=10001,mode=0700",
-            "--env", "OVLAB_TRAINING_RUNTIME=isolated-container", "--env", "HF_HUB_OFFLINE=1",
-            "--env", "TRANSFORMERS_OFFLINE=1", "--env", "WANDB_MODE=offline",
-            "--env", f"OVLAB_PROGRESS={self.environment.get('OVLAB_PROGRESS', 'auto')}",
-            *(["--env", f"OVLAB_TERMINAL_COLUMNS={shutil.get_terminal_size((80, 24)).columns or 80}"] if interactive_progress else []),
-            "--env", "OVLAB_TRAINING_BASE_CHECKPOINT=/checkpoints/base",
-            *[argument for key, value in worker_environment.items() for argument in ("--env", f"{key}={value}")],
-            "--mount", f"type=bind,source={base_path},target=/checkpoints/base,readonly",
-            *[argument for mount in worker_mounts for argument in ("--mount", docker_bind(mount["source"], mount["target"]))],
-            "--mount", f"type=bind,source={context.root},target={container_run_root}",
-            "--entrypoint", "python", training_digest,
-            "-m", "ovlab_benchctl.training_worker", "train", "--run-root", container_run_root,
-        ]
-        atomic_json(context.root / "container-commands.json", {"training": command}, mode=0o644)
+        from ovlab_execution_sdk import Artifact, LaunchRequest, RuntimeMount, RuntimeRequirements
+        from .execution_jobs import bind_job
+        from .plugin_mounts import validate_runtime_environment
+        validate_runtime_environment(worker_environment)
+        worker_mounts=tuple(RuntimeMount(row['source'],row['target'],required_files=tuple(row.get('required_files',()))) for row in worker_mounts)
+        groups=tuple(sorted({os.getgid(),context.root.stat().st_gid}))
+        controls={"OVLAB_TRAINING_RUNTIME":"isolated-container","HF_HUB_OFFLINE":"1", "TRANSFORMERS_OFFLINE":"1",
+            "WANDB_MODE":"offline","OVLAB_PROGRESS":self.environment.get('OVLAB_PROGRESS','auto'),
+            "OVLAB_TRAINING_BASE_CHECKPOINT":"/checkpoints/base"}
+        if interactive_progress: controls['OVLAB_TERMINAL_COLUMNS']=str(shutil.get_terminal_size((80,24)).columns or 80)
+        gpu=selected_image.get('gpu',True)
+        training_request=LaunchRequest(container_name,Artifact('oci',training_digest),
+            ('python','-m','ovlab_benchctl.training_worker','train','--run-root',container_run_root),
+            RuntimeRequirements(gpu=gpu,temporary_exec=True,environment=worker_environment,
+                mounts=(RuntimeMount(str(base_path),'/checkpoints/base'),*worker_mounts,
+                        RuntimeMount(str(context.root),container_run_root,False))),
+            controls,groups=groups,scratch_memory_mb=4096,
+            gpu_device=self.environment.get('OVLAB_GPU_DEVICE','0') if gpu else None,interactive=interactive_progress)
+        receipts={}
         try:
-            completed = self.runner(command, check=False, stdout=sys.stderr)
-        except KeyboardInterrupt as exc:
-            self.runner(["docker", "stop", "--time", "20", container_name], check=False)
-            self.runner(["docker", "rm", "--force", container_name], check=False)
-            store.fail(context, exc, interrupted=True)
+            engine,request,manager=bind_job(training_request,environment=self.environment)
+            command=list(manager.engines.get(engine).compile(request).arguments)
+            atomic_json(context.root / 'container-commands.json',{'training':command,'record_type':'planned'},mode=0o644)
+            completed=self._execute_job(training_request,stdout=sys.stderr)
+            receipts['training']=getattr(completed,'receipt',{})
+        except BaseException as exc:
+            if not (context.root/'result.json').is_file(): store.fail(context,exc,interrupted=isinstance(exc,KeyboardInterrupt))
             raise
         if completed.returncode != 0:
             error = TrainingRuntimeError(f"isolated trainer failed with exit code {completed.returncode}; evidence: {context.root}")
             if not (context.root / "result.json").is_file():
                 store.fail(context, error)
             raise error
-        finalizer = [
-            "docker", "run", "--rm", "--network", "none", "--read-only", "--user", "10001:10001",
-            "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-            *self._container_groups(context.root, self.model_data_root / "checkpoints"),
-            "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700",
-            "--mount", f"type=bind,source={context.root},target={container_run_root}",
-            "--mount", f"type=bind,source={self.model_data_root / 'checkpoints'},target=/var/lib/ovlab/model-data/checkpoints",
-            "--entrypoint", "python", finalizer_digest,
-            "-m", "ovlab_benchctl.training_worker", "finalize", "--run-root", container_run_root,
-            "--model-data-root", "/var/lib/ovlab/model-data",
-        ]
-        atomic_json(context.root / "container-commands.json", {"training": command, "finalizer": finalizer}, exclusive=False, mode=0o644)
-        finalized = self.runner(finalizer, check=False, stdout=sys.stderr)
+        checkpoints=self.model_data_root/'checkpoints'
+        finalizer_request=LaunchRequest('ovlab-finalizer-'+uuid.uuid4().hex[:12],Artifact('oci',finalizer_digest),
+            ('python','-m','ovlab_benchctl.training_worker','finalize','--run-root',container_run_root,
+             '--model-data-root','/var/lib/ovlab/model-data'),
+            RuntimeRequirements(read_only_root=True,mounts=(RuntimeMount(str(context.root),container_run_root,False),
+                RuntimeMount(str(checkpoints),'/var/lib/ovlab/model-data/checkpoints',False))),
+            groups=tuple(sorted({os.getgid(),context.root.stat().st_gid,checkpoints.stat().st_gid})),scratch_memory_mb=256)
+        engine,request,manager=bind_job(finalizer_request,environment=self.environment)
+        finalizer=list(manager.engines.get(engine).compile(request).arguments)
+        atomic_json(context.root/'container-commands.json',{'training':command,'finalizer':finalizer,'record_type':'planned'},exclusive=False,mode=0o644)
+        finalized=self._execute_job(finalizer_request,stdout=sys.stderr)
+        receipts['finalizer']=getattr(finalized,'receipt',{})
         if finalized.returncode != 0:
             raise TrainingRuntimeError(f"checkpoint finalizer failed; staged training evidence remains at {context.root}")
         tracking = track_run("train", context.root, self.environment)
@@ -358,35 +373,19 @@ class TrainingDeployment:
         interactive_root.mkdir(exist_ok=True)
         if interactive_root.stat().st_uid == os.getuid():
             interactive_root.chmod(0o2770)
-        scope_environment = (["--env", f"OVLAB_EXPERIMENT_ID={scope.experiment_id}",
-                              "--env", f"OVLAB_EXPERIMENT_NODE={scope.node_path}"]
-                             if scope is not None else [])
-        reporting = [
-            "docker", "run", "--rm", "--network", "none", "--read-only",
-            "--user", "10001:10001", *self._container_groups(self.runs_root, context.root, exports_root, interactive_root),
-            "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700",
-            "--env", f"OVLAB_MODEL_DATA_ROOT={self.model_data_root}",
-            "--env", f"OVLAB_RUNS_ROOT={self.runs_root}",
-            "--env", f"OVLAB_EXPORTS_ROOT={exports_root}",
-            "--env", f"OVLAB_EXPORTS_DISPLAY_ROOT={exports_root}",
-            "--env", "OVLAB_ARTIFACT_UMASK=0007",
-            "--env", "OVLAB_MODULE_ARTIFACT_ROOT=/opt/ovlab/module-artifact",
-            "--env", "OVLAB_REPORT_SELECTION=" + json.dumps(selected_report.document(), sort_keys=True, separators=(",", ":")),
-            "--env", "OVLAB_REPORT_EXECUTION=" + json.dumps(report_execution, sort_keys=True, separators=(",", ":")),
-            *scope_environment,
-            "--mount", f"type=bind,source={self.runs_root},target={self.runs_root},readonly",
-            "--mount", f"type=bind,source={exports_root},target={exports_root}",
-            report_execution["report"]["image_id"], "train", "report", "--run", context.run_id, "--json",
-        ]
-        legacy_training_runs = self.model_data_root / "training-runs"
-        if legacy_training_runs.is_dir():
-            image_position = reporting.index(report_execution["report"]["image_id"])
-            reporting[image_position:image_position] = [
-                "--mount",
-                f"type=bind,source={legacy_training_runs},target={legacy_training_runs},readonly",
-            ]
-        published = self.runner(reporting, capture_output=True, text=True, check=False)
+        from .report_launch import report_request
+        from .execution_jobs import run_job
+        report_environment={**self.environment,'OVLAB_RUNS_ROOT':str(self.runs_root),'OVLAB_EXPORTS_ROOT':str(exports_root),
+            'OVLAB_MODEL_DATA_ROOT':str(self.model_data_root),'OVLAB_REPORT_SELECTION':json.dumps(selected_report.document()),
+            'OVLAB_REPORT_EXECUTION':json.dumps(report_execution),'OVLAB_REPORTING_IMAGE':reporting_digest,
+            'OVLAB_REPORT_CONFIG':str(report_reference)}
+        request=report_request(self.repository_root,['train','report','--run',context.run_id,'--json'],
+                               environment=report_environment,runner=self.runner)
+        published=(self.job_runner(request,environment=report_environment,capture_output=True) if self.job_runner
+                   else run_job(request,environment=report_environment,capture_output=True))
+        receipts['report']=getattr(published,'receipt',{})
+        receipt_root=export_node_root/'execution';receipt_root.mkdir(exist_ok=True)
+        atomic_json(receipt_root/(str(context.run_id)+'.json'),receipts,mode=0o644)
         if published.returncode != 0:
             raise TrainingRuntimeError(
                 "canonical training run and checkpoint completed, but isolated performance reporting "
