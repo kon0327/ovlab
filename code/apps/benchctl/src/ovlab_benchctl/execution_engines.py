@@ -39,9 +39,14 @@ class DockerEngine:
         command = ['docker', 'run', '--rm', '--pull=never', '--name', request.name,
                    '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
                    '--network', request.network, '--user', '10001:10001',
-                   '--tmpfs', '/tmp:rw,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700']
+                   '--label', f'io.github.ovlab.execution-owner={request.owner_token}',
+                   '--tmpfs', f'/tmp:rw,nosuid,nodev,size={request.scratch_memory_mb}m,uid=10001,gid=10001,mode=0700']
         if request.requirements.gpu:
-            command += ['--gpus', 'all']
+            command += ['--gpus', 'all' if request.gpu_device is None else f'device={request.gpu_device}']
+        if request.interactive:
+            command.append('--tty')
+        for group in request.groups:
+            command += ['--group-add', str(group)]
         for mount in request.requirements.mounts:
             from .plugin_mounts import docker_bind
             binding = docker_bind(mount.source, mount.target)
@@ -53,6 +58,32 @@ class DockerEngine:
         command += ['--entrypoint', request.command[0], request.artifact.reference, *request.command[1:]]
         return EngineCommand(tuple(command), MappingProxyType({}),
                              {'kind': 'oci', 'reference': request.artifact.reference})
+
+    def cleanup(self, request, *, environment, runner=subprocess.run):
+        result = runner(['docker', 'inspect', '--format', '{{json .Config.Labels}}', request.name],
+                        env=environment, text=True, capture_output=True, check=False)
+        if result.returncode:
+            listed = runner(['docker', 'ps', '--all', '--filter', f'name=^/{request.name}$', '--format', '{{.ID}}'],
+                            env=environment, text=True, capture_output=True, check=False)
+            if listed.returncode or listed.stdout.strip():
+                raise ExecutionCompatibilityError('cannot confirm managed Docker container cleanup')
+            return
+        try:
+            labels = json.loads(result.stdout)
+        except (ValueError, TypeError) as exc:
+            raise ExecutionCompatibilityError('cannot verify managed container ownership during cleanup') from exc
+        if not isinstance(labels, dict) or labels.get('io.github.ovlab.execution-owner') != request.owner_token:
+            raise ExecutionCompatibilityError('refusing to clean up a container owned by another execution')
+        stopped = runner(['docker', 'stop', '--time', '10', request.name], env=environment,
+                         text=True, capture_output=True, check=False)
+        removed = runner(['docker', 'rm', '--force', request.name], env=environment,
+                         text=True, capture_output=True, check=False)
+        if removed.returncode:
+            # --rm may have removed it between stop and rm. Inspect its actual state.
+            exists = runner(['docker', 'inspect', request.name], env=environment,
+                            text=True, capture_output=True, check=False)
+            if exists.returncode == 0:
+                raise ExecutionCompatibilityError('managed Docker container cleanup failed')
 
     def available(self):
         return shutil.which('docker') is not None
@@ -85,8 +116,12 @@ class ApptainerEngine:
             command += ['--bind', f'{mount.source}:{mount.target}:{"ro" if mount.read_only else "rw"}']
         command += [str(path), *request.command]
         prefix = 'SINGULARITYENV_' if Path(self.executable).name == 'singularity' else 'APPTAINERENV_'
-        environment = {f'{prefix}{key}': value for key, value in
-                       {**request.requirements.environment, **request.environment}.items()}
+        selected_environment = {**request.requirements.environment, **request.environment}
+        if request.gpu_device is not None:
+            if 'CUDA_VISIBLE_DEVICES' in selected_environment:
+                raise ExecutionCompatibilityError('GPU binding overlaps CUDA_VISIBLE_DEVICES')
+            selected_environment['CUDA_VISIBLE_DEVICES'] = request.gpu_device
+        environment = {f'{prefix}{key}': value for key, value in selected_environment.items()}
         return EngineCommand(tuple(command), MappingProxyType(environment),
                              {'kind': 'sif', 'path': str(path), 'sha256': request.artifact.sha256})
 

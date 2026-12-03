@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 import re
+import uuid
 from types import MappingProxyType
 
 
@@ -161,6 +162,11 @@ class LaunchRequest:
     environment: Mapping[str, str] = field(default_factory=dict)
     endpoint: Endpoint | None = None
     network: str = 'none'
+    groups: tuple[int, ...] = ()
+    scratch_memory_mb: int = 512
+    gpu_device: str | None = None
+    interactive: bool = False
+    owner_token: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', self.name):
@@ -178,6 +184,17 @@ class LaunchRequest:
             raise ValueError('network must be none or host')
         if self.requirements.network_isolation and self.network != 'none':
             raise ExecutionCompatibilityError('network-isolated service cannot use host networking')
+        groups = tuple(self.groups)
+        if any(type(group) is not int or group < 0 for group in groups) or len(set(groups)) != len(groups):
+            raise ValueError('supplementary groups must be unique non-negative integers')
+        if type(self.scratch_memory_mb) is not int or not 1 <= self.scratch_memory_mb <= 1048576:
+            raise ValueError('scratch memory must be a positive bounded MiB count')
+        if type(self.interactive) is not bool or not re.fullmatch(r'[0-9a-f]{32}', self.owner_token):
+            raise ValueError('interactive must be boolean and owner token must be a UUID hex value')
+        if self.gpu_device is not None and (not self.requirements.gpu or not isinstance(self.gpu_device, str)
+                or not re.fullmatch(r'(?:[0-9]+|GPU-[a-fA-F0-9-]+)', self.gpu_device)):
+            raise ValueError('GPU device requires a GPU request and an index or GPU UUID')
+        object.__setattr__(self, 'groups', groups)
         overlap = set(self.environment) & set(self.requirements.environment)
         if overlap:
             raise ValueError('engine and plugin environment overlap: ' + ', '.join(sorted(overlap)))
