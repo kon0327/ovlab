@@ -29,7 +29,7 @@ def _files(root):
 
 
 def prepare_evaluation_bundle(repository_root, config, output, *, environment=None,
-                              executable='apptainer', reuse=None, dry_run=False):
+                              executable='apptainer', reuse=None, dry_run=False, compression='gzip'):
     """Prepare exact native/module images and the selected control-source closure."""
     environment = dict(os.environ if environment is None else environment)
     root = Path(output).expanduser().absolute()
@@ -46,6 +46,8 @@ def prepare_evaluation_bundle(repository_root, config, output, *, environment=No
             binding = plan.execution.get(role, {})
             if binding.get('engine', 'apptainer') not in {'apptainer', 'external'}:
                 raise ConfigCompatibilityError('portable preparation requires Apptainer or an external endpoint')
+            if 'artifact' in binding:
+                raise ConfigCompatibilityError('portable preparation requires catalog-managed SIFs; remove absolute artifact/sha256 bindings or use the ordinary host evaluation command')
         if plan.execution.get('benchmark', {}).get('engine') == 'external':
             raise ConfigCompatibilityError('benchmark must be an owned batch job')
         deployment.run(plan, dry_run=True)
@@ -62,7 +64,7 @@ def prepare_evaluation_bundle(repository_root, config, output, *, environment=No
         references = list(images.values())
         references.extend(metrics[purpose]['image_id'] for purpose in ('evaluation', 'recompute'))
         references.append(report['report']['image_id'])
-        prepared = prepare_execution_images(references, root, executable=executable, reuse=reuse)
+        prepared = prepare_execution_images(references, root, executable=executable, reuse=reuse, compression=compression)
         # The catalog and controls have independent pins. Publish the top-level
         # receipt only after every file is materialized and verified.
         with tempfile.TemporaryDirectory(prefix='.runtime-', dir=root) as temporary:

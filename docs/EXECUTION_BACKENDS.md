@@ -329,3 +329,26 @@ controls and source locks; the execution command selected its own root and
 registry rather than the development checkout. The report and metric code stayed
 bound to their exact composed image/module identities. Evidence lives under
 `/tmp/ovlab-execution-followup-20261203`.
+
+`--compression gzip` is the portable default for new SIFs. Use
+`--compression zstd` for faster preparation when the target Apptainer/SquashFS
+installation supports it. A verified cached SIF keeps its original bytes and
+hash even when a different compression preference is requested later.
+Portable `--config` preparation requires catalog-managed SIFs: omit absolute
+`artifact`/`sha256` bindings from the role config. Ordinary host evaluation still
+supports those explicit bindings; they are outside a relocatable packet.
+
+## SIF training qualification — 2026-12-03
+
+The real CUDA training run
+`execution-backend-gpu-smoke-train_2026-12-03_14-38-19_b0a89949` completed three
+optimizer steps, finalization to `checkpoint-87e4697543073810041eb0e28cd8027a`
+and its HTML performance report. All three job receipts record Apptainer, exit
+code 0 and network `none`. The Docker invocation guard recorded zero calls.
+Canonical training verification checked 27 files; checkpoint verification checked
+10. Source OCI references had been superseded by production rebuilds; the prepared
+SIF catalog remained sufficient for execution.
+
+An additional native LIBERO SIF probe created an actual EGL context. On this
+WSL host its renderer is Mesa/llvmpipe; CUDA training/inference uses the RTX 4090.
+This qualification does not claim accelerated NVIDIA OpenGL rendering on WSL.

@@ -240,6 +240,7 @@ def _parser() -> argparse.ArgumentParser:
     preparation.add_argument("--config", help="prepare a portable evaluation configuration and its exact worker images")
     prepare.add_argument("--output", required=True, help="portable SIF cache directory")
     prepare.add_argument("--executable", default="apptainer")
+    prepare.add_argument("--compression", choices=("gzip", "zstd"), default="gzip", help="compression for new SIFs; verified cached SIFs are reused")
     prepare.add_argument("--reuse-sif", action="append", default=[], metavar="IMAGE=PATH")
     prepare.add_argument("--dry-run", action="store_true")
     _output_options(prepare)
@@ -1373,9 +1374,9 @@ def _dispatch(args):
             if args.config:
                 from .execution_bundle import prepare_evaluation_bundle
                 return prepare_evaluation_bundle(_repository_root(), args.config, args.output, executable=args.executable,
-                    reuse=reuse, dry_run=args.dry_run), args.json, None
+                    reuse=reuse, dry_run=args.dry_run, compression=args.compression), args.json, None
             return prepare_execution_images(args.image, args.output, executable=args.executable,
-                reuse=reuse, dry_run=args.dry_run), args.json, None
+                reuse=reuse, dry_run=args.dry_run, compression=args.compression), args.json, None
         if args.deploy_command == "execute":
             from .execution_bundle import execute_evaluation_bundle
             previous = _install_interrupt_handlers()

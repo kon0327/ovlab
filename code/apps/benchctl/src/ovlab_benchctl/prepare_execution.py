@@ -57,7 +57,9 @@ def _verify_labels(engine, artifact, labels):
 
 
 def prepare_execution_images(references, output_root, *, executable='apptainer', reuse=None,
-                             runner=subprocess.run, dry_run=False):
+                             runner=subprocess.run, dry_run=False, compression='gzip'):
+    if compression not in {'gzip', 'zstd'}:
+        raise ConfigReferenceError('execution compression must be gzip or zstd')
     if isinstance(references,(str,bytes)):
         raise ConfigReferenceError('execution images must be a sequence of explicit image references')
     references=tuple(references)
@@ -70,7 +72,7 @@ def prepare_execution_images(references, output_root, *, executable='apptainer',
     if root.is_symlink(): raise ConfigReferenceError('execution cache cannot be a symlink')
     if dry_run:
         return {'engine':'apptainer','images':list(references),'output':str(root),
-                'network':'host','side_effects_performed':False}
+                'network':'host','compression_for_new_images':compression,'side_effects_performed':False}
     engine=ApptainerEngine(executable)
     if not engine.available(): raise ConfigReferenceError('Apptainer is unavailable for explicit SIF preparation')
     root.mkdir(parents=True,exist_ok=True)
@@ -112,7 +114,9 @@ def prepare_execution_images(references, output_root, *, executable='apptainer',
                         archive=temporary/'image.tar'
                         exported=runner(['docker','save','--output',str(archive),identifier],check=False)
                         if exported.returncode: raise ConfigCompatibilityError('immutable OCI export failed')
-                        converted=runner([engine.executable,'build','--disable-cache','--mksquashfs-args','-processors 4',
+                        squashfs_args='-processors 4 -comp '+compression
+                        if compression=='zstd': squashfs_args+=' -Xcompression-level 3'
+                        converted=runner([engine.executable,'build','--disable-cache','--mksquashfs-args',squashfs_args,
                                           str(sif),'docker-archive:'+str(archive)],check=False,stdout=sys.stderr)
                         if converted.returncode: raise ConfigCompatibilityError('OCI-to-SIF conversion failed')
                     digest=_digest(sif)

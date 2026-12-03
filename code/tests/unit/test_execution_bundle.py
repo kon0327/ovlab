@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from ovlab_benchctl.execution_bundle import _load_bundle
@@ -51,3 +52,12 @@ def test_bundle_requires_explicit_independent_pin(tmp_path):
     bundle(tmp_path)
     with pytest.raises(ConfigCompatibilityError, match='bundle differs'):
         _load_bundle(tmp_path, 'a' * 64)
+
+
+def test_portable_preparation_rejects_host_absolute_sif_bindings(tmp_path, monkeypatch):
+    from ovlab_benchctl.execution_bundle import prepare_evaluation_bundle, EngineEvaluation
+    monkeypatch.setattr(EngineEvaluation, 'plan', lambda *args, **kwargs: SimpleNamespace(
+        backend='engines', execution={'policy': {'engine': 'apptainer', 'artifact': '/host-only/policy.sif'}}))
+    with pytest.raises(ConfigCompatibilityError, match='catalog-managed SIFs'):
+        prepare_evaluation_bundle(tmp_path, 'eval.yaml', tmp_path / 'packet', environment={}, dry_run=True)
+    assert not (tmp_path / 'packet').exists()

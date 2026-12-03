@@ -100,3 +100,13 @@ become a runtime requirement on an Apptainer-only host.
   with explicit replacement resource/output paths and no plugin checkout or
   `external/`: `cpu-plugin-example_2026-12-03_13-17-32_ca02e097`. Docker remained
   disabled. SIF metric replay agreed with every recorded result.
+
+- Production rebuild on worker revision `774bc40` completed all ten registered
+  roles. The final wider regression passed 323 checks. Actual SIF training,
+  finalization and reporting completed with Docker blocked:
+  `execution-backend-gpu-smoke-train_2026-12-03_14-38-19_b0a89949`, checkpoint
+  `checkpoint-87e4697543073810041eb0e28cd8027a`. All three jobs exited 0 in network
+  namespaces (`none`); canonical/checkpoint integrity verification passed.
+  Final preparation/portability regression passed 26 checks. The remaining
+  runtime gate is LIBERO evaluation of that checkpoint with the benchmark also
+  in Apptainer. WSL's EGL probe uses Mesa/llvmpipe rather than NVIDIA OpenGL.

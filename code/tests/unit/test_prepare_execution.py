@@ -35,18 +35,23 @@ def preparation(monkeypatch):
     return runner, calls, identifier
 
 
-def test_prepare_exports_immutable_id_and_reuses_verified_sif(tmp_path, monkeypatch):
+@pytest.mark.parametrize('compression', ['gzip', 'zstd'])
+def test_prepare_exports_immutable_id_and_reuses_verified_sif(tmp_path, monkeypatch, compression):
     runner, calls, identifier = preparation(monkeypatch)
-    result = prepare_execution_images(['fixture:local'], tmp_path, runner=runner)
+    result = prepare_execution_images(['fixture:local'], tmp_path, runner=runner, compression=compression)
     assert next(cmd for cmd in calls if cmd[:2] == ['docker', 'save'])[-1] == identifier
+    conversion=next(cmd for cmd in calls if cmd[1]=='build')
+    assert '-comp '+compression in conversion[conversion.index('--mksquashfs-args')+1]
     artifacts = ExecutionArtifacts(result['catalog'], result['sha256'])
     assert artifacts.inspect('fixture:other')['id'] == identifier
     assert artifacts.artifact(identifier).sha256 == hashlib.sha256(b'pinned SIF').hexdigest()
     calls.clear()
-    repeated = prepare_execution_images([identifier], tmp_path, runner=runner)
+    repeated = prepare_execution_images([identifier], tmp_path, runner=runner,
+                                         compression='gzip' if compression=='zstd' else 'zstd')
     assert repeated['sha256'] != result['sha256']  # explicit ID is an additional alias
     assert all(cmd[:3] == ['docker', 'image', 'inspect'] for cmd in calls)
     assert ExecutionArtifacts(repeated['catalog'], repeated['sha256']).resolve('fixture:local')[0] == identifier
+    assert ExecutionArtifacts(repeated['catalog'], repeated['sha256']).artifact(identifier).sha256 == artifacts.artifact(identifier).sha256
 
 
 def test_preparation_does_not_replace_a_corrupt_cached_sif(tmp_path, monkeypatch):
