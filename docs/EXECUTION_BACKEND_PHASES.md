@@ -42,71 +42,57 @@ become a runtime requirement on an Apptainer-only host.
 - GPU checks use currently available capacity and never terminate unrelated jobs.
   CPU examples verify integration separately from real model qualification.
 
-## Progress
+## Qualified local outcome — 2026-12-04
 
-- Production baseline: all registered images rebuilt successfully. GPU workflow
-  `execution-backend-gpu-smoke_2026-12-03_11-55-10_fc4be962cb` completed:
-  three optimizer steps, four changed adapter tensors, finalized checkpoint
-  `checkpoint-e1147039ec0c242fdd806c8fdb32f0cb`, LIBERO evaluation
-  `execution-backend-gpu-smoke-eval_2026-12-03_11-59-29_10c67a63`, and reports.
-  Workflow and checkpoint integrity verification passed. Evidence is retained in
-  `/tmp/ovlab-execution-followup-20261203`.
-- Shared lifecycle foundation: neutral requests carry scratch memory, groups,
-  selected GPU, interactive output and execution ownership. Managed jobs drain
-  captured output, reap their process groups, and verify Docker ownership before
-  stopping/removing containers. A missing daemon cannot masquerade as successful
-  cleanup. Initial lifecycle/engine/endpoint regression: 25 checks passed.
-- Apptainer GPU qualification and the independent evaluation coordinator are in
-  progress; their qualification is not implied by the Docker baseline.
+| Phase | Result and evidence |
+| --- | --- |
+| GPU baseline | Production training → checkpoint → LIBERO evaluation/report passed; controlled Docker versus SIF policy comparison retained scientific hash `6489885898dd317c107c3d689633153ce3db21607dc1954f9b975d4d3b172731`. |
+| Independent evaluation | Docker jobs and prepared SIF policy/metric-benchmark/report jobs passed without Compose. A relocated CPU packet ran from an archived core-only installation, without plugin checkouts or `external/`. |
+| Shared batch execution | Actual CUDA training, finalization and reporting ran as SIF jobs in network `none`, with Docker blocked. The finalized checkpoint then completed LIBERO evaluation and reporting with all workers in Apptainer. |
+| Explicit preparation | OCI/module labels, independent SIF/catalog/control pins, cache reuse, required resource binds and pre-start rejection of missing/tampered artifacts were checked. No implicit Docker/build fallback occurred. |
 
-- GPU Apptainer policy evaluation completed with the same finalized adapter:
-  `execution-backend-gpu-smoke-eval_2026-12-03_12-13-41_90adce0b`. On WSL2,
-  the backend uses `--nv --nvccli` and explicit NVIDIA device binding. The
-  required private writable overlay is recorded; read-only-root requirements
-  are rejected instead of silently weakened. CUDA and actual QuIC/LIBERO
-  inference/report generation passed. Artifact/engine/installed-worker review:
-  31 checks passed. Benchmark execution without Compose remains the next gate.
+Final SIF chain:
 
-  A controlled comparison using the identical frozen protocol and checkpoint
-  file manifest completed as `12-20-11_8a40573a`: scientific hash remains
-  `6489885898dd317c107c3d689633153ce3db21607dc1954f9b975d4d3b172731`;
-  execution hashes differ. The earlier preliminary SIF test used a different
-  protocol requirement, so it is not the placement identity comparison.
+- Training: `execution-backend-gpu-smoke-train_2026-12-03_14-38-19_b0a89949`.
+- Checkpoint: `checkpoint-87e4697543073810041eb0e28cd8027a`.
+- Evaluation: `execution-backend-gpu-smoke-eval_2026-12-04_10-22-35_42abab0a`.
+- Compatibility, policy, benchmark and report job receipts all record Apptainer
+  and exit code 0. Canonical verification, report verification and independent
+  metric recomputation passed (`all_results_agree: true`). Docker guard: zero calls.
 
-- Independent engine coordinator: real CPU run
-  `cpu-plugin-example_2026-12-03_12-40-23_ef3d441d` completed policy startup,
-  benchmark evaluation with frozen metric modules, shutdown and report/export
-  publication without Compose. The policy-only service configuration is included
-  in the verified config bundle. Source inputs stay read-only and operational
-  receipts live outside canonical runs. Report adapter regression: 34 checks;
-  focused service-bundle/engine regression: 23 checks. SIF qualification of this
-  full path is still in progress.
+The final real smoke exposed a peer-context bug: an isolated policy service used
+its default camera shape instead of the selected benchmark shape. The coordinator
+now freezes the complete declarative peer context and removes host placement
+fields. It starts no benchmark in the policy service. A regression with 192×320
+images verifies shape, method claims and unchanged scientific identity.
 
-- Shared Docker training/finalizer/report jobs passed a second real GPU workflow
-  (`13-04-06_fc4be93254`), finalized checkpoint and LIBERO evaluation/report.
-  Prepared CPU SIF policy → metric benchmark → report completed as
-  `13-11-11_509d8c1b` with Docker disabled by an invocation guard (zero calls),
-  preserving the independent Docker run's scientific hash. Portable controls,
-  native/composed images and module artifacts have separate integrity pins.
-  Resolver/preparation checks: 44 passed; adapter/isolation checks: 49 passed.
-  Batch network-none support was independently probed and now preserves required
-  training/report isolation, with explicit rejection on incapable hosts.
+Validation includes the 323-check CLI/module regression, 41 final resolver/peer
+checks, preparation/integrity checks and actual CPU/GPU pipelines. All ten
+production roles were rebuilt with worker revision `774bc40`. Later fixes concern
+host coordination/preparation; the final host was exercised against these workers
+and the earlier compatible policy/training SIFs. Runtime provenance preserves each
+artifact's own identity rather than pretending the framework revisions are equal.
 
-- Second review: independent planning no longer requires a Compose `.env` file;
-  configured GPU binding and optional W&B tracking are retained. The training
-  execution-plan identity includes engine, image/SIF, catalog, GPU and networking.
-  Public CLI/resolver review passed 216 checks; targeted placement/training
-  checks passed 40. A relocated packet ran from an archived core-only installation
-  with explicit replacement resource/output paths and no plugin checkout or
-  `external/`: `cpu-plugin-example_2026-12-03_13-17-32_ca02e097`. Docker remained
-  disabled. SIF metric replay agreed with every recorded result.
+The one short LIBERO episode ended at the configured time limit. This qualifies
+execution and checkpoint handoff; it is not an accuracy study. On this WSL host,
+CUDA uses RTX 4090 while EGL uses Mesa/llvmpipe.
 
-- Production rebuild on worker revision `774bc40` completed all ten registered
-  roles. The final wider regression passed 323 checks. Actual SIF training,
-  finalization and reporting completed with Docker blocked:
-  `execution-backend-gpu-smoke-train_2026-12-03_14-38-19_b0a89949`, checkpoint
-  `checkpoint-87e4697543073810041eb0e28cd8027a`. All three jobs exited 0 in network
-  namespaces (`none`); canonical/checkpoint integrity verification passed.
-  Final preparation/portability regression passed 26 checks. The remaining
-  runtime gate is LIBERO evaluation of that checkpoint with the benchmark also
-  in Apptainer. WSL's EGL probe uses Mesa/llvmpipe rather than NVIDIA OpenGL.
+## Retained evidence and cleanup
+
+`/tmp/ovlab-execution-followup-20261203/QUALIFICATION.json` indexes the final
+qualification. Canonical runs, trained checkpoints, reports, module artifacts,
+logs and frozen config/catalog receipts remain. Temporary SIFs, runtime tools,
+core-only checkout, copied input datasets/weights and ignored test configs were
+removed (about 73 GB of scratch reduced to 53 MB of evidence). Post-cleanup
+training, evaluation and checkpoint integrity checks passed. Production images,
+replay module images, available immutable module bases and the original two
+stopped containers/volume remain. Original user datasets/weights were not modified.
+
+## Scope of the next phase
+
+Portable `--config` packets currently freeze evaluation controls. Training and
+workflow authoring use the same prepared SIF catalog with their host configuration
+closure. Slurm submission, site-specific GPU visibility/runtime negotiation,
+multi-node services and cluster qualification remain separate work; see
+[Karolina/Leonardo deployment notes](HPC_EXECUTION.md). No cluster-ready preset or
+Singularity PRO qualification is implied by these local Apptainer tests.

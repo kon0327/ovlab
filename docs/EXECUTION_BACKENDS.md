@@ -352,3 +352,26 @@ SIF catalog remained sufficient for execution.
 An additional native LIBERO SIF probe created an actual EGL context. On this
 WSL host its renderer is Mesa/llvmpipe; CUDA training/inference uses the RTX 4090.
 This qualification does not claim accelerated NVIDIA OpenGL rendering on WSL.
+
+
+## Full SIF chain qualification — 2026-12-04
+
+Checkpoint `checkpoint-87e4697543073810041eb0e28cd8027a` from the SIF training
+above completed evaluation as
+`execution-backend-gpu-smoke-eval_2026-12-04_10-22-35_42abab0a`. Policy, LIBERO
+with the selected metric artifact, and reporting all ran in Apptainer. Every
+owned eval job exited 0; canonical/report verification and independent metric
+recomputation passed, with zero Docker guard calls. The short episode reached
+its configured time limit.
+
+The policy service retains the benchmark's observation interface and method
+claims while stripping host placement fields. A regression verifies a 192×320
+camera configuration across host and frozen service resolution. This prevents
+model defaults from replacing the peer's actual interface.
+
+Large qualification scratch was removed after verification; canonical evidence,
+reports, trained checkpoints and frozen receipts remain under
+`/tmp/ovlab-execution-followup-20261203`. See the
+[phase outcome](EXECUTION_BACKEND_PHASES.md) and
+[Karolina/Leonardo notes](HPC_EXECUTION.md) for deployment boundaries and the
+next scheduler qualification gates.

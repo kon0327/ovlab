@@ -228,3 +228,6 @@ Shared training variants use the [ablation workflow](docs/ABLATIONS.md).
 
 Execution engines are selected independently of model plugins; see the
 [execution backend guide](docs/EXECUTION_BACKENDS.md) for role support and configuration.
+
+Cluster deployment needs a separate scheduler/site profile; see the
+[Karolina and Leonardo notes](docs/HPC_EXECUTION.md) for the next qualification gates.
