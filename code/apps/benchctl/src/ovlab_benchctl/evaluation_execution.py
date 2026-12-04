@@ -19,14 +19,19 @@ from .strict_yaml import dumps
 
 
 def _with_policy_service(bundle, document):
-    """Freeze a policy-only service config, independent of benchmark placement."""
+    """Preserve peer capabilities while removing host-only placement choices.
+
+    Policy resolution needs benchmark observations and method claims, even though
+    serving a policy never instantiates the benchmark or its execution engine.
+    """
     reference='.ovlab-policy-service.yaml'
     if any(row['path']==reference for row in bundle.files):
         raise ExecutionCompatibilityError('reserved policy service configuration is already in the bundle')
-    text=dumps({'schema_version':'ovlab.deployment/v1','kind':'deployment','id':'evaluation-policy',
-        'components':{'policy':document['components']['policy']},'resources':document['resources'],
-        'build':False,'runtime':{'gpu':None},
-        'service':{'host':'127.0.0.1','port':8123,'readiness_timeout_s':900}})
+    service=deepcopy(document)
+    service.pop('extends',None)
+    for key in ('backend','execution','offline'):
+        service.get('deployment',{}).pop(key,None)
+    text=dumps(service)
     files=tuple(sorted((*bundle.files,{'path':reference,'size':len(text.encode()),
                                     'sha256':hashlib.sha256(text.encode()).hexdigest()}),key=lambda row:row['path']))
     identity={key:value for key,value in bundle.document().items() if key!='bundle_sha256'}

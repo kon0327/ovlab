@@ -449,3 +449,28 @@ def test_independent_plan_needs_no_compose_environment(workspace):
     update(experiment, lambda document: document['deployment'].update(backend='compose'))
     with pytest.raises(ValueError, match='does not exist'):
         deployment.plan(experiment)
+
+
+def test_independent_service_retains_benchmark_camera_context(workspace, tmp_path):
+    from ovlab_benchctl.config_bundle import ConfigBundleBuilder
+    from ovlab_benchctl.evaluation_execution import _with_policy_service
+    experiment = scenario(workspace)
+    update(workspace / 'configs/benchmark/local.yaml', lambda d:
+        d['settings'].setdefault('observation', {}).update(height=192, width=320))
+    update(experiment, lambda d: d['deployment'].update(backend='engines',
+        execution={'benchmark': {'engine': 'apptainer'}}, offline=True))
+    host = resolve(workspace, experiment, tmp_path)
+    assert host.policy_settings.input_image_shape == (192, 320, 3)
+    builder = ConfigBundleBuilder(workspace)
+    document = builder.load_component('experiments/local.yaml', 'experiment')
+    bundled = _with_policy_service(builder.build('experiments/local.yaml',
+        'plugin://libero/execution/egl.yaml'), document)
+    with builder.materialize(bundled) as frozen:
+        worker = tmp_path / 'service-worker'
+        shutil.copytree(frozen, worker / 'configs')
+        service = ConfigResolver(worker / 'configs', repository_root=worker).resolve(
+            worker / 'configs/.ovlab-policy-service.yaml',
+            local_profile=profile(tmp_path, suffix='service'), environment={})
+        assert service.policy_settings.input_image_shape == host.policy_settings.input_image_shape
+        assert service.benchmark_context.method_claims == host.benchmark_context.method_claims
+        assert service.scientific_config_hash == host.scientific_config_hash
