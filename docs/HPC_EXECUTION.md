@@ -66,3 +66,68 @@ native CPU code and CUDA kernels support both targets. A site-specific rebuild
 may still be required by a dependency or runtime constraint. This is a deployment
 compatibility decision, not a reason to fork the model plugin or its scientific
 configuration.
+
+## Leonardo qualification — 2026-12-04 and 2026-12-07
+
+Using OVLAB revision `bfc969ee15e74a8acbce0f42d18ed5c63e94fc91`,
+SingularityPRO 4.3.1 and Python 3.11.7, the following independent Slurm debug
+jobs ran inside `/leonardo_work/AIFAC_P02_1601/jkonecny/tests/ovlab-execution-20261204-z5nJgXFI`:
+
+| Job | Result |
+| --- | --- |
+| `66178349` | OVLAB managed engine launched a pinned SIF with `--nv`, preserved the allocated GPU visibility and saw one NVIDIA A100 64 GB. `COMPLETED`, `0:0`. |
+| `66178418` | OVLAB managed engine launched a pinned SIF with network `none`; only loopback was visible. `COMPLETED`, `0:0`. |
+| `66178883` | PyTorch CUDA calculation and NVIDIA A100 EGL context succeeded in two pinned existing pilot SIFs, launched independently through the OVLAB execution API. The NVIDIA GLVND vendor JSON was bound read-only. `COMPLETED`, `0:0`. |
+| `66180874` | A prepared, pinned CPU example policy → benchmark → metric modules → HTML/isolated report ran using Singularity jobs through `ovlab deploy execute`; three episodes completed. `COMPLETED`, `0:0`. |
+| `66181038` | The canonical run passed `ovlab eval verify`; `ovlab report recompute` agreed with all recorded metric results. `COMPLETED`, `0:0`. |
+| `66584937` | The current LIBERO benchmark SIF created an NVIDIA EGL context on an A100 using a site-specific read-only GLVND vendor bind. `COMPLETED`, `0:0`. |
+| `66586583` | OpenVLA QuIC with a trained adapter evaluated one LIBERO-10 episode and published HTML and isolated reports via the prepared Singularity bundle. `COMPLETED`, `0:0`. |
+| `66586614` | The GPU evaluation passed `ovlab eval verify`; `ovlab report recompute` agreed with all recorded metric results. `COMPLETED`, `0:0`. |
+
+The packet run was `cpu-plugin-example_2026-12-04_13-30-59_7ff89510`;
+scientific hash `ecde63594d53b4bfac483287b0cf2bca1621e7bc90f0c7e30f178c689dc7584b`
+matches the local reference. Policy, benchmark, compatibility and reporting
+receipts recorded exit code 0; a guard in the test job recorded no Docker calls.
+The canonical run was downloaded and verified again locally. The copied evidence
+and job logs live under `/tmp/ovlab-leonardo-qual-20261204/evidence`, while the
+remote packet and outputs remain in the dedicated test directory above.
+
+The first packet attempt (`66180549`) correctly exposed an additional host-side
+requirement: the site Python module has no NumPy, which OVLAB's policy health
+client imports. A hash-verified `numpy==1.26.4` wheel was installed **only** into
+that test directory and supplied via `PYTHONPATH` for the successful retry.
+Before general use, OVLAB needs a documented, pinned host control environment or
+an equivalent self-contained launcher. The transfer-time SIF pin verification
+and `--dry-run` also caught a missing lock file before any workload; the copy
+filter was corrected and the packet repinned/verified.
+
+The December 7 real-model run was
+`execution-backend-gpu-smoke-eval_2026-12-07_11-51-39_c3e98f28`, with
+scientific hash `77df87e9195ffe950625099eb84df7fb9cb33b112cfa11b9dafb0f01ddb10c5d`.
+It completed one short LIBERO task with
+`compatible: true` and episode status `time_limit`; this verifies execution, not
+task success. The test job explicitly refused allocations unless
+`CUDA_VISIBLE_DEVICES=0` and supplied a test-specific site wrapper. The adapter
+was previously trained elsewhere and was staged under a fixed compute-node
+`/tmp` path because the prepared configuration contained that path. These tests do not establish training on
+Leonardo, distributed execution, generic Slurm-aware GPU mapping, or scheduler
+integration. The other running and pending experiments were not changed.
+
+The December 7 benchmark image probe used a test-only `singularity` wrapper to
+bind the host's NVIDIA GLVND vendor JSON and set
+`__EGL_VENDOR_LIBRARY_FILENAMES`. This injected bind and environment are not
+represented in the OVLAB execution receipt. A production integration needs an
+explicit site configuration whose effective mounts and environment are recorded.
+
+The first QuIC evaluation attempt (`66585681`) failed closed on adapter host
+identity. The original Leonardo checkpoint directory contains an additional
+`dataset_statistics.json`; QuIC hashes all JSON, model and safetensors files in
+the checkpoint directory, so its aggregate identity differed from the 13-file
+checkpoint used to train the adapter. The registered six required files alone
+were insufficient to establish the adapter's full checkpoint identity. A retry
+used a separate test directory containing hardlinks to the matching 13 files,
+mounted read-only; the existing checkpoint and adapter were not modified. The
+retry (`66586137`) still used the first attempt's managed snapshot because the
+cache comparison checks only the six registered files. The test-specific cached
+snapshot was then set aside before a further retry. Cache reuse must account for
+the complete identity required by the plugin before this workflow is reliable.
