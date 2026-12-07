@@ -58,11 +58,11 @@ def registry_checkpoints(registry, *, environment, model_data_root, online=False
                 revision = remote_sha
         files = entry.get("files") or entry.get("artifact", {}).get("files", {})
         candidates = []
-        if revision:
-            candidates.append(("global-huggingface-cache", repo_dir / "snapshots" / revision))
         override = local_checkpoint_override(profile, resource_id)
         if override is not None and (selector not in ("local/main", "remote/main") or (revision and override.name == revision)):
             candidates.append(("local-profile", override))
+        if revision:
+            candidates.append(("global-huggingface-cache", repo_dir / "snapshots" / revision))
         if revision:
             candidates.append(("ovlab-managed-cache", managed / resource_id / revision))
         local_status, local_source, local_path = "not_found", None, None
@@ -70,6 +70,9 @@ def registry_checkpoints(registry, *, environment, model_data_root, online=False
             local_status = "revision_unknown"
         for source, path in candidates:
             if not path.is_dir():
+                if source == 'local-profile':
+                    local_source, local_path = source, str(path)
+                    break
                 continue
             try:
                 complete = all((path / name).is_file() and (path / name).stat().st_size == info["size"] for name, info in files.items())

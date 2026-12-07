@@ -51,6 +51,38 @@ def _snapshot(path: Path, payload: bytes = b"immutable checkpoint") -> Path:
     return path
 
 
+def test_local_checkpoint_does_not_reuse_cache_with_extra_files(tmp_path):
+    original = _snapshot(tmp_path / 'original')
+    (original / 'statistics.json').write_text('{}')
+    matching = _snapshot(tmp_path / 'matching')
+    resolver = CheckpointResolver(global_cache=tmp_path / 'missing', managed_cache=tmp_path / 'managed')
+    first = resolver.resolve(_spec(), local_path=original, offline=True)
+    second = resolver.resolve(_spec(), local_path=matching, offline=True)
+    assert (first.host_path / 'statistics.json').is_file()
+    assert not (second.host_path / 'statistics.json').exists()
+    assert first.host_path != second.host_path
+    assert resolver.resolve(_spec(), local_path=matching, offline=True).host_path == second.host_path
+    third_source = _snapshot(tmp_path / 'third')
+    (third_source / 'statistics.json').write_text('{"changed":true}')
+    third = resolver.resolve(_spec(), local_path=third_source, offline=True)
+    assert (third.host_path / 'statistics.json').read_text() == '{"changed":true}'
+    assert third.host_path not in {first.host_path, second.host_path}
+
+
+def test_explicit_local_checkpoint_takes_precedence_over_global_cache(tmp_path):
+    spec = _spec()
+    global_snapshot = _snapshot(tmp_path / 'global/hub/models--owner--test-model/snapshots' / spec.revision)
+    (global_snapshot / 'statistics.json').write_text('{}')
+    local = _snapshot(tmp_path / 'local')
+    resolved = CheckpointResolver(global_cache=tmp_path / 'global', managed_cache=tmp_path / 'managed').resolve(
+        spec, local_path=local, offline=True)
+    assert resolved.source_kind == 'local-profile'
+    assert not (resolved.host_path / 'statistics.json').exists()
+    with pytest.raises(CheckpointResolutionError, match='explicit local checkpoint directory is missing'):
+        CheckpointResolver(global_cache=tmp_path / 'global', managed_cache=tmp_path / 'managed').resolve(
+            spec, local_path=tmp_path / 'missing', offline=True)
+
+
 def test_portable_experiment_resolves_pinned_registry_identity():
     spec = checkpoint_spec(REPOSITORY, EXPERIMENT)
 
@@ -166,7 +198,7 @@ def test_checkpoint_identity_resolution_needs_only_system_python():
     completed = subprocess.run(
         [
             "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=/tmp",
-            f"PYTHONPATH={source}:{REPOSITORY / 'code/packages/ovlab-policy-sdk/src'}:{REPOSITORY / 'code/packages/ovlab-core/src'}:{REPOSITORY / 'code/packages/ovlab-benchmarks/src'}", "python3", "-c",
+                f"PYTHONPATH={source}:{REPOSITORY / 'code/packages/ovlab-policy-sdk/src'}:{REPOSITORY / 'code/packages/ovlab-core/src'}:{REPOSITORY / 'code/packages/ovlab-benchmarks/src'}:{REPOSITORY / 'code/packages/ovlab-execution-sdk/src'}", "python3", "-c",
             "from pathlib import Path; from ovlab_benchctl.checkpointing import checkpoint_spec; "
             f"s=checkpoint_spec(Path({str(REPOSITORY)!r}), {EXPERIMENT!r}); print(s.resource_id)",
         ],
@@ -181,19 +213,18 @@ def test_checkpoint_identity_resolution_needs_only_system_python():
     assert completed.stdout.strip() == "openvla-oft-7b-finetuned-libero-10"
 
 
-def test_global_hf_snapshot_has_first_precedence_and_is_hardlinked_without_copy(tmp_path):
+def test_global_hf_snapshot_is_hardlinked_without_copy(tmp_path):
     spec = _spec()
     global_snapshot = _snapshot(
         tmp_path / "global/hub/models--owner--test-model/snapshots" / spec.revision
     )
-    local = _snapshot(tmp_path / "local")
     resolver = CheckpointResolver(
         global_cache=tmp_path / "global", managed_cache=tmp_path / "managed",
         progress=(progress := []).append,
     )
 
-    resolved = resolver.resolve(spec, local_path=local, offline=True)
-    resolved_again = resolver.resolve(spec, local_path=local, offline=True)
+    resolved = resolver.resolve(spec, offline=True)
+    resolved_again = resolver.resolve(spec, offline=True)
 
     assert resolved.source_kind == "global-huggingface-cache"
     assert resolved.container_path == "/checkpoints/resolved/test-model"
@@ -344,14 +375,14 @@ def test_offline_missing_checkpoint_fails_without_downloader(tmp_path):
     assert calls == []
 
 
-def test_corrupt_higher_precedence_snapshot_is_rejected_not_silently_replaced(tmp_path):
+def test_corrupt_explicit_local_snapshot_is_rejected_not_silently_replaced(tmp_path):
     spec = _spec()
     global_snapshot = _snapshot(
         tmp_path / "global/hub/models--owner--test-model/snapshots" / spec.revision,
-        b"corrupt",
+        b"immutable checkpoint",
     )
     assert global_snapshot.is_dir()
-    local = _snapshot(tmp_path / "local")
+    local = _snapshot(tmp_path / "local", b"corrupt")
 
     with pytest.raises(CheckpointResolutionError, match="size mismatch"):
         CheckpointResolver(

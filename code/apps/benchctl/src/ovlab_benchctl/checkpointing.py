@@ -414,12 +414,12 @@ def _has_external_symlinks(snapshot: Path) -> bool:
     return False
 
 
-def _same_manifest_files(spec: CheckpointSpec, first: Path, second: Path) -> bool:
+def _same_snapshot_files(first: Path, second: Path) -> bool:
+    """Only reuse a snapshot when every file, including optional files, is shared."""
     try:
-        return all(
-            os.path.samefile(first / relative, second / relative)
-            for relative, _size, _digest in spec.files
-        )
+        left = {p.relative_to(first) for p in first.rglob('*') if p.is_file()}
+        right = {p.relative_to(second) for p in second.rglob('*') if p.is_file()}
+        return left == right and all(os.path.samefile(first / p, second / p) for p in left)
     except (FileNotFoundError, OSError):
         return False
 
@@ -601,10 +601,12 @@ class CheckpointResolver:
             self.progress,
             f"Resolving checkpoint {spec.resource_id!r} ({spec.repo_id}@{spec.revision}).",
         )
+        if local_path is not None and not local_path.is_dir():
+            raise CheckpointResolutionError(f"explicit local checkpoint directory is missing: {local_path}")
         managed_snapshot = self.managed_cache / spec.resource_id / spec.revision
         candidates = (
-            ("global-huggingface-cache", _hf_snapshot(self.global_cache, spec)),
             ("local-profile", local_path),
+            ("global-huggingface-cache", _hf_snapshot(self.global_cache, spec)),
             ("ovlab-managed-cache", managed_snapshot),
         )
         for source_kind, candidate in candidates:
@@ -616,7 +618,7 @@ class CheckpointResolver:
             managed_is_same = (
                 needs_materialization
                 and managed_snapshot.is_dir()
-                and _same_manifest_files(spec, candidate, managed_snapshot)
+                and _same_snapshot_files(candidate, managed_snapshot)
             )
             verification_source = managed_snapshot if managed_is_same else candidate
             _notify(
@@ -638,8 +640,20 @@ class CheckpointResolver:
                     if not managed_snapshot.exists():
                         managed_snapshot.parent.mkdir(parents=True, exist_ok=True)
                         _link_snapshot(candidate, managed_snapshot)
-                    elif not managed_is_same:
-                        verify_checkpoint(spec, managed_snapshot, progress=self.progress)
+                    elif not _same_snapshot_files(candidate, managed_snapshot):
+                        # The registry can pin a subset while plugins consume more
+                        # files. Never silently substitute a different snapshot.
+                        full = checkpoint_spec_from_snapshot(spec.resource_id, spec.repo_id, spec.revision, candidate)
+                        cached = checkpoint_spec_from_snapshot(spec.resource_id, spec.repo_id, spec.revision, managed_snapshot)
+                        if full.files != cached.files:
+                            variant = managed_snapshot.parent / (spec.revision + '.variants') / full.expected_sha256
+                            variant.parent.mkdir(parents=True, exist_ok=True)
+                            if not variant.exists():
+                                _link_snapshot(candidate, variant)
+                            actual = checkpoint_spec_from_snapshot(spec.resource_id, spec.repo_id, spec.revision, variant)
+                            if actual.files != full.files:
+                                raise CheckpointResolutionError('managed checkpoint variant differs from its complete content identity')
+                            managed_snapshot = variant
                 selected = managed_snapshot.resolve()
                 materialized = True
             _prepare_mount_snapshot(selected)

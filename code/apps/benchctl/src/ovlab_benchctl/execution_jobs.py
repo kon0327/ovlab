@@ -32,12 +32,16 @@ def bind_job(request, *, environment, binding=None):
             else artifacts.document['network'] if artifacts else request.network)
     else:
         artifact=request.artifact;executable='apptainer';network=request.network
+    from .site_execution import bind_site, bind_slurm_gpu
+    request, site = bind_site(request, engine, environment)
+    request, allocation = bind_slurm_gpu(request, engine, environment)
     controls=dict(request.environment)
     if 'OVLAB_EXECUTION_BACKEND' in request.requirements.environment:
         raise ExecutionCompatibilityError('plugin environment cannot replace execution provenance')
     controls['OVLAB_EXECUTION_BACKEND']=json.dumps({'engine':engine,'ownership':'ovlab',
         'origin_image_id':origin,'artifact':{'kind':artifact.kind,'reference':artifact.reference,'sha256':artifact.sha256},
-        'network':network, 'artifact_catalog_sha256':artifacts.sha256 if artifacts else None},sort_keys=True,separators=(',',':'))
+        'network':network, 'artifact_catalog_sha256':artifacts.sha256 if artifacts else None,
+        'site':site, 'scheduler_gpu':allocation},sort_keys=True,separators=(',',':'))
     bound=replace(request,artifact=artifact,environment=controls,network=network)
     engines=ExecutionEngines(apptainer_executable=executable)
     # Compile before any process or model is started.

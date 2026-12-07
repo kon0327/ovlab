@@ -89,6 +89,9 @@ class EngineEvaluation(ComposeDeployment):
         exports=self._bind_source(plan,'OVLAB_EXPORTS_ROOT') or runs.parent/'exports'
         scope=ExperimentScope.from_environment(self.environment)
         receipts={}
+        job_environment = dict(self.environment)
+        if plan.local_profile:
+            job_environment['OVLAB_LOCAL_PROFILE'] = plan.local_profile
         selected_gpu = self._environment_value(plan, 'OVLAB_GPU_DEVICE') or '0'
         with builder.materialize(bundle) as frozen:
             common={'OVLAB_ROOT':'/opt/ovlab','OVLAB_PLUGIN_REGISTRY':'/opt/ovlab/configs/plugins/registry.json',
@@ -130,7 +133,7 @@ class EngineEvaluation(ComposeDeployment):
                 requirements=replace(benchmark_needs,gpu=False,
                     mounts=(*benchmark_needs.mounts,RuntimeMount(str(checkpoint.host_path),checkpoint.container_path))))
             # Compile both roles before starting validation or loading a model.
-            bind_job(benchmark_request,environment=self.environment,binding=benchmark_binding)
+            bind_job(benchmark_request,environment=job_environment,binding=benchmark_binding)
             policy_request=None
             if policy_binding['engine']!='external':
                 if policy_binding['engine']=='apptainer' and 'artifact' in policy_binding:
@@ -146,8 +149,8 @@ class EngineEvaluation(ComposeDeployment):
                     ('ovlab','deploy','serve','/opt/ovlab/configs/.ovlab-policy-service.yaml',
                      '--host',endpoint.host,'--port',str(endpoint.port),'--persistent'),policy_needs,common,endpoint,'host',
                     gpu_device=selected_gpu if policy_needs.gpu else None)
-                engine,policy_request,manager=bind_job(policy_request,environment=self.environment,binding=policy_binding)
-            checked=run_job(validation,environment=self.environment,binding=benchmark_binding,stdout=sys.stderr)
+                engine,policy_request,manager=bind_job(policy_request,environment=job_environment,binding=policy_binding)
+            checked=run_job(validation,environment=job_environment,binding=benchmark_binding,stdout=sys.stderr)
             receipts['compatibility']=checked.receipt
             if checked.returncode: raise ComposeDeploymentError('engine worker compatibility validation failed')
             before=self._run_directories(runs,scope)
@@ -162,7 +165,7 @@ class EngineEvaluation(ComposeDeployment):
                 else:
                     from .execution_backend import check_endpoint
                     check_endpoint(endpoint)
-                evaluated=run_job(benchmark_request,environment=self.environment,binding=benchmark_binding,stdout=sys.stderr,stderr=sys.stderr)
+                evaluated=run_job(benchmark_request,environment=job_environment,binding=benchmark_binding,stdout=sys.stderr,stderr=sys.stderr)
                 receipts['benchmark']=evaluated.receipt
                 if policy_request is not None and service.process.poll() is not None:
                     raise ExecutionCompatibilityError('managed policy exited before benchmark completion')

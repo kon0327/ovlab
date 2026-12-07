@@ -67,6 +67,53 @@ may still be required by a dependency or runtime constraint. This is a deploymen
 compatibility decision, not a reason to fork the model plugin or its scientific
 configuration.
 
+## Site configuration and Slurm GPU allocation
+
+GPU jobs launched with Apptainer inside a Slurm allocation interpret
+`OVLAB_GPU_DEVICE` as an index into Slurm's `CUDA_VISIBLE_DEVICES` list. OVLAB
+passes the selected allocation entry to the container and records both the
+allocation and selection in the execution receipt. A missing, malformed or
+out-of-range allocation fails before launch. Managed Docker GPU execution in a
+Slurm allocation is rejected because the daemon is not bound to the job's device
+allocation. Outside Slurm the existing engine selection applies.
+
+Site-specific GPU files can be declared in the local profile, for example:
+
+```yaml
+execution:
+  ovlab:
+    apptainer:
+      mounts:
+        - source: /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+          target: /site/nvidia-egl.json
+          sha256: "<sha256 of the host file>"
+      environment:
+        __EGL_VENDOR_LIBRARY_FILENAMES: /site/nvidia-egl.json
+```
+
+Supply the site's actual hash from `sha256sum`. These read-only file mounts and
+variables are applied to GPU jobs using Apptainer, checked before and after the
+job, and recorded in its receipt and execution provenance. They cannot override
+OVLAB controls, GPU visibility, or other job mounts and variables. The file must
+be present on each compute node. This configuration does not submit Slurm jobs;
+launch OVLAB within an allocation using the site's normal scheduler procedure.
+
+The host-side coordinator also needs its Python dependencies, including NumPy
+for policy RPC health checks; the image dependencies do not provide them to the
+host. Provision the Python environment before entering the compute allocation.
+For an offline site, stage verified wheels and use, for example,
+`python -m pip install --no-index --find-links /path/to/verified-wheels numpy==1.26.4`.
+Select that interpreter with `OVLAB_PYTHON`. Use a wheel compatible with the
+site Python and architecture, and keep it in the site's dependency lock.
+
+Checkpoint cache reuse compares the complete snapshot, including files beyond
+the required registry manifest. Different contents at the same pinned revision
+receive separately content-addressed managed snapshots. This prevents a local
+checkpoint with matching required files from silently being replaced by a cached
+snapshot with different additional files. An explicitly configured local
+checkpoint takes precedence over the global Hugging Face cache; plugin-specific
+identity checks still apply.
+
 ## Leonardo qualification — 2026-12-04 and 2026-12-07
 
 Using OVLAB revision `bfc969ee15e74a8acbce0f42d18ed5c63e94fc91`,
@@ -96,8 +143,8 @@ The first packet attempt (`66180549`) correctly exposed an additional host-side
 requirement: the site Python module has no NumPy, which OVLAB's policy health
 client imports. A hash-verified `numpy==1.26.4` wheel was installed **only** into
 that test directory and supplied via `PYTHONPATH` for the successful retry.
-Before general use, OVLAB needs a documented, pinned host control environment or
-an equivalent self-contained launcher. The transfer-time SIF pin verification
+Use the host environment instructions above for subsequent runs; a fully
+self-contained coordinator remains future work. The transfer-time SIF pin verification
 and `--dry-run` also caught a missing lock file before any workload; the copy
 filter was corrected and the packet repinned/verified.
 
@@ -129,5 +176,16 @@ used a separate test directory containing hardlinks to the matching 13 files,
 mounted read-only; the existing checkpoint and adapter were not modified. The
 retry (`66586137`) still used the first attempt's managed snapshot because the
 cache comparison checks only the six registered files. The test-specific cached
-snapshot was then set aside before a further retry. Cache reuse must account for
-the complete identity required by the plugin before this workflow is reliable.
+snapshot was then set aside before a further retry. This demonstrated why cache
+reuse must account for the complete identity required by the plugin.
+
+After the fixes described above, Leonardo job `66593667` exercised the current
+LIBERO SIF using a pinned site profile and the normal Singularity executable,
+without the test wrapper. It produced an NVIDIA A100 EGL context and recorded
+the mount, environment and Slurm GPU allocation. Job `66593881` then ran QuIC,
+LIBERO, metrics and reports with the original 14-file snapshot in the managed
+cache and an explicit matching 13-file local snapshot. OVLAB selected a separate
+full-content-addressed variant; the short episode ended at its time limit and
+the job completed `0:0`. Job `66594298` verified the resulting run and replayed
+the metrics with full agreement (`COMPLETED`, `0:0`). The host coordinator was
+updated for this test; the previously prepared SIF images were reused.

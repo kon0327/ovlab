@@ -117,3 +117,50 @@ def test_apptainer_compiles_required_network_namespace_and_rejects_host_failure(
                         lambda *args,**kwargs: SimpleNamespace(returncode=1))
     with pytest.raises(ExecutionCompatibilityError,match='host does not permit'):
         engine.verify_runtime(spec)
+
+
+def test_slurm_allocation_maps_logical_index_and_rejects_escape():
+    from ovlab_benchctl.site_execution import bind_slurm_gpu
+    spec = replace(request(), requirements=RuntimeRequirements(gpu=True), gpu_device='1')
+    mapped, allocation = bind_slurm_gpu(spec, 'apptainer', {'SLURM_JOB_ID': '123', 'CUDA_VISIBLE_DEVICES': '2,5'})
+    assert mapped.gpu_device == '5'
+    assert allocation == {'visible_devices': ['2', '5'], 'requested': '1', 'selected': '5'}
+    with pytest.raises(ExecutionCompatibilityError, match='outside'):
+        bind_slurm_gpu(replace(spec, gpu_device='2'), 'apptainer', {'SLURM_JOB_ID': '123', 'CUDA_VISIBLE_DEVICES': '2,5'})
+    with pytest.raises(ExecutionCompatibilityError, match='requires'):
+        bind_slurm_gpu(spec, 'apptainer', {'SLURM_JOB_ID': '123'})
+    with pytest.raises(ExecutionCompatibilityError, match='Apptainer'):
+        bind_slurm_gpu(spec, 'docker', {'SLURM_JOB_ID': '123', 'CUDA_VISIBLE_DEVICES': '2,5'})
+
+
+def test_site_gpu_vendor_file_is_pinned_bound_and_recorded(tmp_path, monkeypatch):
+    import json
+    from ovlab_benchctl.execution_jobs import bind_job
+    monkeypatch.setattr('ovlab_benchctl.execution_engines.wsl_gpu_runtime', lambda: False)
+    vendor = tmp_path / '10_nvidia.json'; vendor.write_text('{"file_format_version":"1.0.0"}')
+    digest = hashlib.sha256(vendor.read_bytes()).hexdigest()
+    profile = tmp_path / 'local.yaml'
+    profile.write_text(f'''execution:
+  ovlab:
+    apptainer:
+      mounts:
+        - source: {vendor}
+          target: /site/nvidia.json
+          sha256: {digest}
+      environment:
+        __EGL_VENDOR_LIBRARY_FILENAMES: /site/nvidia.json
+''')
+    spec = replace(request(), requirements=RuntimeRequirements(gpu=True), gpu_device='0', network='host')
+    binding = {'engine': 'apptainer', 'artifact': '/test.sif', 'sha256': 'a' * 64}
+    engine, bound, manager = bind_job(spec, environment={'OVLAB_LOCAL_PROFILE': str(profile),
+        'SLURM_JOB_ID': '123', 'CUDA_VISIBLE_DEVICES': '3'}, binding=binding)
+    command = manager.engines.get(engine).compile(bound)
+    assert f'{vendor}:/site/nvidia.json:ro' in command.arguments
+    assert command.environment['APPTAINERENV___EGL_VENDOR_LIBRARY_FILENAMES'] == '/site/nvidia.json'
+    assert command.environment['APPTAINERENV_CUDA_VISIBLE_DEVICES'] == '3'
+    provenance = json.loads(bound.environment['OVLAB_EXECUTION_BACKEND'])
+    assert provenance['site']['mounts'][0]['sha256'] == digest
+    assert provenance['scheduler_gpu']['selected'] == '3'
+    vendor.write_text('changed')
+    with pytest.raises(ExecutionCompatibilityError, match='SHA256'):
+        bind_job(spec, environment={'OVLAB_LOCAL_PROFILE': str(profile)}, binding=binding)

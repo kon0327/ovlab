@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import os
+import json
 import signal
 import subprocess
 import time
@@ -42,6 +43,8 @@ class ManagedJob:
                 'started_ns': self.started_ns, 'finished_ns': self.finished_ns,
                 'artifact': {'kind': artifact.kind, 'reference': artifact.reference, 'sha256': artifact.sha256},
                 'artifact_runtime': dict(self.command.artifact_identity),
+                'placement': json.loads(self.request.environment['OVLAB_EXECUTION_BACKEND'])
+                    if 'OVLAB_EXECUTION_BACKEND' in self.request.environment else None,
                 'network': self.request.network, 'gpu': self.request.requirements.gpu,
                 'gpu_device': self.request.gpu_device,
                 'mounts': [{'source': m.source, 'target': m.target, 'read_only': m.read_only}
@@ -84,6 +87,9 @@ class ManagedJobs:
             engine.verify_artifact(request.artifact)
         if hasattr(engine, 'verify_runtime'):
             engine.verify_runtime(request)
+        from .site_execution import verify_site_mounts
+        provenance = json.loads(request.environment.get('OVLAB_EXECUTION_BACKEND', '{}'))
+        verify_site_mounts(provenance.get('site'))
         for mount in request.requirements.mounts:
             from pathlib import Path
             source = Path(mount.source)
@@ -104,6 +110,7 @@ class ManagedJobs:
                 job.finished_ns = time.time_ns()
                 if hasattr(engine, 'verify_artifact'):
                     engine.verify_artifact(request.artifact)
+                verify_site_mounts(provenance.get('site'))
 
     def run(self, engine_name, request, *, stdout=None, stderr=None, timeout=None):
         captured = {}
