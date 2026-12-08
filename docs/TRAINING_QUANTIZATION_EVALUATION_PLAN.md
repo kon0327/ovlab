@@ -87,3 +87,8 @@ K dalšímu průchodu patří PTQ jako producent `checkpoint_from`, indexovateln
 
 - OVLAB na jednom uzlu Leonardo spustil připnutý Singularity obraz se dvěma A100 a ověřil DDP/NCCL s malým testovacím trainerem. Job `66714147` dokončil osm kroků reference a uložil přerušený stav po kroku 4. Job `66714149` převzal checkpoint, obnovil pozici dat a stavy obou ranků a dokončil běh s bitově stejnými váhami i metrikami. Prošel warmup, kosinový LR pro dvě skupiny, normy a ořez po skupinách.
 - Hranice OpenVLA integrace nadále zahrnuje DDP přímo v traineru, vazbu na obnovitelná indexovatelná data, odeslání signálu Slurmu do produkčního traineru a úplný workflow s finalizací. [Evidence, kontrolní součty a postup opakování](HPC_EXECUTION.md#leonardo-two-gpu-training-smoke--2026-12-08).
+
+### Navazující implementace
+
+- OpenVLA reference i OpenVLA‑QuIC mají opt-in diskový index RLDS snímků a obnovují optimizer, RNG a kurzor na hranici kroku. GPU kontrola na skutečných datech potvrdila dokončení a finalizaci po restartu. Dva čerstvé běhy s výchozí FlashAttention vykázaly rozdíl gradientu už v kroku 1. Profil může explicitně zvolit `training.attention_backend: eager`.
+- RTN/GPTQ produkují odvozený checkpoint ve stávající fázi `train`. `checkpoint_from` váže ověřený obsah overlaye i původní checkpoint a procesor. RTN používá prázdný datový vstup. GPTQ používá trénovací epizody z vybrané RLDS partition.

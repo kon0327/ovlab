@@ -68,6 +68,8 @@ class TrainingPlugin(ABC):
 
     def container_resources(self, plan: Mapping, dataset: Mapping) -> dict:
         """Declare read-only dataset layout and plugin-specific worker variables."""
+        if not dataset:
+            return {}
         return {"environment": {"OVLAB_TRAINING_DATA_ROOT": "/datasets/resolved"},
                 "mounts": [{"source": str(Path(dataset["host_path"]) / "prepared"),
                             "target": "/datasets/resolved"}]}

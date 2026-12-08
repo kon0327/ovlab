@@ -87,3 +87,9 @@ def verify_saved_binding(repository_root, environment, configured, proof, nodes,
     inspection = store.inspect(proof['checkpoint_id'])
     if sha256_file(Path(inspection['host_path']) / 'manifest.json') != proof.get('checkpoint_manifest_sha256'):
         raise CheckpointResolutionError('source checkpoint manifest identity changed')
+    artifact_files = proof.get('artifact_files')
+    if artifact_files is not None:
+        published = {entry['path']: entry['sha256'] for entry in inspection['manifest']['files']}
+        if (not isinstance(artifact_files, dict) or not artifact_files
+                or any(published.get(name) != digest for name, digest in artifact_files.items())):
+            raise CheckpointResolutionError('bound artifact files differ from the finalized checkpoint')

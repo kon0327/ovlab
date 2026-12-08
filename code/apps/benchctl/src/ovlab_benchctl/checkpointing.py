@@ -768,7 +768,7 @@ def resolve_finalized_training_checkpoint(
     if not isinstance(checkpoint, dict):
         raise CheckpointResolutionError("trained checkpoint document is missing")
     kind = str(checkpoint.get("kind"))
-    if kind not in {"peft_adapter", "full_checkpoint"}:
+    if kind not in {"peft_adapter", "full_checkpoint", "derived_checkpoint"}:
         raise CheckpointResolutionError(f"unsupported trained checkpoint kind: {kind!r}")
     if kind == "peft_adapter" and checkpoint.get("merge_status") != "unmerged":
         raise CheckpointResolutionError("Gate I PEFT deployment requires an unmerged adapter bundle")

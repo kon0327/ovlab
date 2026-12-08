@@ -275,6 +275,9 @@ class CheckpointBundleStore:
         if not weights.is_dir():
             raise CheckpointBundleError("staged checkpoint lacks weights-or-adapter")
         kind = str(output.get("output_kind"))
+        checkpoint_kind = {"adapter": "peft_adapter", "full": "full_checkpoint", "derived": "derived_checkpoint"}.get(kind)
+        if checkpoint_kind is None:
+            raise CheckpointBundleError(f"unknown checkpoint output kind: {kind}")
         from .training_plugins import backend_for_plan
         backend = backend_for_plan(plan)
         adapter_config, tensors = backend.validate_staging(context)
@@ -294,7 +297,7 @@ class CheckpointBundleStore:
         }
         semantics = {
             "schema_version": CHECKPOINT_SCHEMA,
-            "kind": "peft_adapter" if kind == "adapter" else "full_checkpoint",
+            "kind": checkpoint_kind,
             "output_format": backend.checkpoint_format(scientific),
             "base_checkpoint": base,
             "adapter": adapter_config,

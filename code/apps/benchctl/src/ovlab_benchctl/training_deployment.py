@@ -251,10 +251,10 @@ class TrainingDeployment:
         )
         selected_report, report_execution = self._prepare_report_execution(report_reference, reporting_digest)
         datasets = DatasetStore(self.model_data_root)
-        dataset_profile = profile.document["dataset"]
+        dataset_profile = profile.document.get("dataset", {})
         assert isinstance(dataset_profile, dict)
-        reference = str(dataset_profile["ref"])
-        if not reference.startswith("dataset-"):
+        reference = dataset_profile.get("ref")
+        if reference is not None and not reference.startswith("dataset-"):
             provider, name = reference.split("/", 1)
             resolution = datasets.resolve(DatasetRequest(source=provider, name=name))
             if datasets.find_resolution(resolution.resolution_id) is None:
@@ -328,9 +328,9 @@ class TrainingDeployment:
         scientific = plan["scientific"]
         execution = plan["execution"]
         assert isinstance(scientific, dict) and isinstance(execution, dict)
-        dataset_identity = scientific["dataset"]
+        dataset_identity = scientific.get("dataset", {})
         assert isinstance(dataset_identity, dict)
-        dataset_manifest = datasets.inspect(str(dataset_identity["dataset_id"]))
+        dataset_manifest = datasets.inspect(str(dataset_identity["dataset_id"])) if dataset_identity else {}
         from .training_plugins import backend_for_profile
         from .plugin_mounts import validate_runtime_mounts, docker_bind
         resources = backend_for_profile(profile.document, self.repository_root).container_resources(plan, dataset_manifest)
