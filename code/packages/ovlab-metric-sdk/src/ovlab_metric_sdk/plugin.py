@@ -173,7 +173,7 @@ class MetricModule(ABC):
 
     ``describe`` and ``normalize_config`` may not acquire resources, initialize
     native/model runtimes, or import them. The orchestrator hashes the normalized
-    finite JSON config. Only ``create_runtime`` may import runtime dependencies.
+    finite JSON config. Explicit runtime hooks may import runtime dependencies.
     The API version is independent of the metric's scientific method version.
     """
 
@@ -187,3 +187,17 @@ class MetricModule(ABC):
 
     @abstractmethod
     def create_runtime(self, config: Mapping) -> MetricRuntime: ...
+
+
+class PairedSuccessModule(MetricModule):
+    """Optional cross-run capability with a caller-verified benchmark plan.
+
+    Each input has ``run_id``, ``benchmark_plan_id`` and ``outcomes``. Every
+    outcome has ``task_id``, ``rollout_index``, ``episode_seed``,
+    ``initial_state_id`` and authoritative boolean ``success``. The caller
+    supplies the intended pair roster independently of the observed outcomes.
+    """
+
+    @abstractmethod
+    def compare_paired_success(self, reference: Mapping, variant: Mapping, *, expected_pairs,
+                               settings: Mapping) -> Mapping: ...

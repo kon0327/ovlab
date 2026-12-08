@@ -106,3 +106,9 @@ class RemotePolicyAdapter(PolicyAdapter):
                 "transport": dict(self._transport_metadata),
             }
         }
+
+    def rollout_identity(self) -> dict[str, object]:
+        """Use the negotiated identity without endpoint or process details."""
+        if self.client.handshake is None:
+            raise RuntimeError("rollout identity requires an initialized remote policy")
+        return {key: value for key, value in self.client.handshake.items() if key != "capabilities"}

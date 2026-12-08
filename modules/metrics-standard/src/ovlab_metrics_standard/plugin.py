@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import math
 
 from ovlab_metric_sdk.plugin import (
-    MetricDefinition, MetricDependency, MetricModule, MetricModuleValidationError,
+    MetricDefinition, MetricDependency, MetricModule, MetricModuleValidationError, PairedSuccessModule,
     SignalRequirement, TraceFieldRequirement,
 )
 
@@ -185,5 +185,20 @@ class StandardMetricModule(MetricModule):
         return runtime
 
 
+class StandardTaskSuccessModule(StandardMetricModule, PairedSuccessModule):
+    def compare_paired_success(self, reference, variant, *, expected_pairs, settings):
+        from .paired_success import EpisodeOutcome, compare_paired_success
+
+        return compare_paired_success(
+            (EpisodeOutcome(**outcome) for outcome in reference["outcomes"]),
+            (EpisodeOutcome(**outcome) for outcome in variant["outcomes"]),
+            reference_run_id=reference["run_id"], variant_run_id=variant["run_id"],
+            reference_benchmark_plan_id=reference["benchmark_plan_id"],
+            variant_benchmark_plan_id=variant["benchmark_plan_id"],
+            expected_pairs=expected_pairs, **settings,
+        )
+
+
 for _provider_id in _SPECIFICATIONS:
-    globals()[_provider_id.replace("-", "_")] = StandardMetricModule(_provider_id)
+    _module = StandardTaskSuccessModule if _provider_id == "task-success" else StandardMetricModule
+    globals()[_provider_id.replace("-", "_")] = _module(_provider_id)

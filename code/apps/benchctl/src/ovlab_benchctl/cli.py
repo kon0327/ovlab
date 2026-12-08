@@ -207,7 +207,7 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--dry-run", action="store_true", help="resolve and validate without writing or starting workloads")
         _output_options(command)
 
-    evaluation = commands.add_parser("eval", help="run, inspect, and verify evaluation experiments")
+    evaluation = commands.add_parser("eval", help="compare and inspect canonical evaluation runs")
     eval_commands = evaluation.add_subparsers(dest="eval_command", required=True)
     eval_run = eval_commands.add_parser("run", help="run one experiment through Docker Compose")
     eval_run.add_argument("target", metavar="TARGET", help="evaluation configuration path or plugin:// reference")
@@ -231,6 +231,15 @@ def _parser() -> argparse.ArgumentParser:
         command = eval_commands.add_parser(operation, help=f"{operation} a canonical evaluation run")
         command.add_argument("target", help="evaluation run path, ID, or hash")
         _output_options(command)
+
+    eval_compare = eval_commands.add_parser("compare", help="compare paired successes from two completed evaluations")
+    eval_compare.add_argument("reference", help="reference evaluation path, ID, or hash")
+    eval_compare.add_argument("variant", help="candidate evaluation path, ID, or hash")
+    eval_compare.add_argument("--provider", required=True, help="metric provider with paired success support")
+    eval_compare.add_argument("--bootstrap-replicates", type=int, default=10_000)
+    eval_compare.add_argument("--bootstrap-seed", type=int, default=0)
+    eval_compare.add_argument("--confidence-level", type=float, default=0.95)
+    _output_options(eval_compare)
 
     deploy = commands.add_parser("deploy", help="run, connect to and verify model services")
     deploy_commands = deploy.add_subparsers(dest="deploy_command", required=True)
@@ -465,6 +474,7 @@ def _parser() -> argparse.ArgumentParser:
     train_run.add_argument("--allow-dataset-download", action="store_true")
     train_run.add_argument("--report-config", help="independent report module configuration")
     train_run.add_argument("--dry-run", action="store_true", help="resolve the training plan without starting a trainer")
+    train_run.add_argument("--resume-run", metavar="RUN", help="continue an existing run with periodic checkpoints")
     for command in (train_validate, train_plan, train_run):
         command.add_argument("--fit-action-normalization", action="store_true", help="fit frozen action q01/q99 from training episodes only (requires dataset.partition)")
     _output_options(train_run)
@@ -523,10 +533,10 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--plan", action="store_true", help="resolve and display the complete plan without starting workloads")
     mode.add_argument("--verify", action="store_true", help="validate a configuration, or verify the canonical artifacts of an existing run or experiment")
     _output_options(unified)
-    # Phase-specific parsers remain private worker interfaces. Public execution
-    # always uses the experiment owner, including one-phase configurations.
+    # Phase-specific launchers stay compatible with workers. The evaluation
+    # group is public for read-only inspection and comparison.
     commands._choices_actions = [action for action in commands._choices_actions
-                                 if action.dest not in {"eval", "train", "experiment", "export", "_native-run", "_worker"}]
+                                 if action.dest not in {"train", "experiment", "export", "_native-run", "_worker"}]
     return parser
 
 
@@ -736,6 +746,10 @@ _SUMMARY_FIELDS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "deploy stop": (("deployment", ("deployment_id",)), ("status", ("status",))),
     "eval inspect": (("run", ("run_id",)), ("status", ("status",))),
     "eval verify": (("integrity", ("integrity",)), ("run", ("run_id",))),
+    "eval compare": (("reference", ("reference_run_id",)), ("variant", ("variant_run_id",)),
+                     ("pairs", ("pair_count",)), ("success rate delta", ("delta_success_rate",)),
+                     ("bootstrap interval", ("bootstrap.delta_success_rate_interval",)),
+                     ("McNemar p-value", ("mcnemar_exact_p_value",))),
     "eval run": (
         ("status", ("status",)), ("deployment", ("deployment",)),
         ("experiment", ("experiment",)), ("profile", ("profile",)),
@@ -1068,6 +1082,10 @@ def _classify(exc: BaseException) -> tuple[int, str]:
     module = type(exc).__module__
     if name == "KeyboardInterrupt":
         return ExitCode.INTERRUPTED, "interrupted"
+    if name == "TrainingPaused":
+        from ovlab_policy_sdk.training_resume import PAUSED_EXIT_CODE
+
+        return PAUSED_EXIT_CODE, "training_paused"
     if name == "CliUsageError":
         return ExitCode.USAGE, "usage_error"
     if name == "WorkflowEditorError":
@@ -1346,6 +1364,12 @@ def _dispatch(args):
             app = _application()
             result = app.inspect(args.target) if args.eval_command == "inspect" else app.verify(args.target)
             return result, args.json, None
+        if args.eval_command == "compare":
+            from .paired_comparison import compare_evaluation_runs
+            settings = {"bootstrap_replicates": args.bootstrap_replicates, "bootstrap_seed": args.bootstrap_seed,
+                        "confidence_level": args.confidence_level}
+            return compare_evaluation_runs(_application(), args.reference, args.variant,
+                                           provider=args.provider, settings=settings), args.json, None
         from .deployment import ComposeDeployment
         deployment = ComposeDeployment(_repository_root())
         plan = deployment.plan(
@@ -1560,13 +1584,15 @@ def _dispatch(args):
             return app.train_plan(args.profile, fit_action_normalization=args.fit_action_normalization), args.json, None
         if args.train_command == "run":
             if args.dry_run:
+                if args.resume_run is not None:
+                    raise CliUsageError("--dry-run cannot be combined with --resume-run")
                 plan = app.train_plan(args.target, fit_action_normalization=args.fit_action_normalization)
                 return {**plan, "side_effects_performed": False}, args.json, None
             from .training_deployment import TrainingDeployment
             return TrainingDeployment(_repository_root()).run(
                 args.target, allow_dataset_download=args.allow_dataset_download,
                 fit_action_normalization=args.fit_action_normalization,
-                interactive_progress=sys.stderr.isatty(), report_config=args.report_config,
+                interactive_progress=sys.stderr.isatty(), report_config=args.report_config, resume_run=args.resume_run,
             ), args.json, None
         if args.train_command in {"status", "inspect", "verify"}:
             if args.target is not None and args.run_id is not None:

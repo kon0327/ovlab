@@ -42,7 +42,9 @@ class DockerEngine:
                    '--label', f'io.github.ovlab.execution-owner={request.owner_token}',
                    '--tmpfs', f'/tmp:rw,{"" if request.requirements.temporary_exec else "noexec,"}nosuid,nodev,size={request.scratch_memory_mb}m,uid=10001,gid=10001,mode=0700']
         if request.requirements.gpu:
-            command += ['--gpus', 'all' if request.gpu_device is None else f'device={request.gpu_device}']
+            devices = f'device={request.gpu_device}' if request.gpu_device is not None else 'all'
+            # Docker parses this argument as CSV. Keep a multi-GPU list in one field.
+            command += ['--gpus', f'"{devices}"' if ',' in devices else devices]
         if request.interactive:
             command.append('--tty')
         for group in request.groups:
@@ -153,7 +155,10 @@ class ApptainerEngine:
         if request.gpu_device is not None:
             if 'CUDA_VISIBLE_DEVICES' in selected_environment:
                 raise ExecutionCompatibilityError('GPU binding overlaps CUDA_VISIBLE_DEVICES')
-            selected_environment['CUDA_VISIBLE_DEVICES'] = ('0' if nvccli and request.gpu_device.isdecimal() else request.gpu_device)
+            devices = request.gpu_device.split(',')
+            selected_environment['CUDA_VISIBLE_DEVICES'] = ','.join(
+                str(index) if nvccli and device.isdecimal() else device for index, device in enumerate(devices)
+            )
         environment = {f'{prefix}{key}': value for key, value in selected_environment.items()}
         if nvccli:
             visible = request.gpu_device or selected_environment.get('NVIDIA_VISIBLE_DEVICES', 'all')

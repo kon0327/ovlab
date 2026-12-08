@@ -139,6 +139,31 @@ Useful SDK utilities include:
 `inspect_safetensors(path)` validates finite values and byte ranges using bounded
 reads without loading a tensor runtime. Plugins can use it in finalization images.
 
+### Periodic training recovery
+
+For `checkpointing.save_strategy: periodic`, the scientific plan's `output`
+declares `every_steps`, `every_minutes` or both, and optional `keep` (default 2).
+The worker requires a `ResumableTrainerAdapter`. Its `recovery_identity(plan)`
+must identify the state format and runtime semantics that affect continuation.
+It restores the opaque file through `restore_training_state(context, path, step)`
+after initialization. The scientific plan and pinned training image are also
+recorded in the recovery contract.
+
+After completing an optimizer step and writing its metrics, the trainer calls
+`context.recovery.checkpoint(step, write_state)`. The callback writes a single
+file at the supplied path, including any optimizer, sampler and RNG state that
+the trainer will need. At a requested stop this method commits the state and
+raises `TrainingPaused`. The worker restores its signal handlers, closes the
+trainer and returns 75. Uncommitted metrics after the saved byte offset are
+discarded before replay. A paused run has no published checkpoint ID.
+
+Use the original profile and execution resources to resume through
+`ovlab train run PROFILE --resume-run RUN_ID`. The host checks both the
+scientific and execution plan and reuses the run directory. The finalizer
+publishes once the last segment has completed. Plugin finalization must be
+safe to repeat after process failure. Periodic recovery is independent of
+Slurm submission and signaller configuration.
+
 ## Evaluation handoff and offline preparation
 
 Inference from a trained artifact is optional. `TrainingPlugin` defaults reject
@@ -166,6 +191,27 @@ The preparation hook must preserve the source checkpoint and base model. Bind
 converter version, source checkpoint identity, base identity, output file hashes
 and converter image identity to any reusable prepared artifact. Verify these
 identities before reusing conversion output.
+
+## Reproducible batches and optimizer steps
+
+`ovlab_policy_sdk.training_data.TrainingBatchPlan` accepts a SHA-256 digest of
+the prepared dataset manifest, the sample count, batch size and seed. The
+manifest identifies the ordered index-to-sample mapping supplied by the plugin.
+The plan records shuffle and drop-last choices and binds them to the cursor.
+Use `batches(cursor)` to give the data loader the rest of the current epoch.
+Advance the cursor only after the optimizer consumes the corresponding batches,
+including all accumulated microbatches. Save `cursor.document()` with the
+trainer state and call `plan.restore(document)` when reopening it. Prefetch
+leaves the cursor untouched, and resuming reconstructs the epoch's index order
+without reading data samples. Pin the Python runtime for reproducibility.
+
+`ovlab_policy_sdk.training_optimization.LearningRateSchedule` calculates a
+factor from the one-based optimizer step. Record its document in the scientific
+plan and multiply each group's base learning rate by the same factor. Restoring
+the optimizer step restores the learning-rate schedule. The module also exposes
+`clip_training_gradients` for PyTorch trainers. Give it named parameter groups
+in optimizer order after gradient accumulation and any AMP unscaling. It returns
+the total and per-group L2 norms before clipping and the groups that were scaled.
 
 ## Testing a new implementation
 

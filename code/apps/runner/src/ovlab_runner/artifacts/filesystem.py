@@ -1,9 +1,11 @@
 """Atomic local filesystem artifact store."""
 
+from contextlib import contextmanager
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
 
 from ovlab_core.contracts import EpisodeId, RunId, TaskId
 from ovlab_metrics import MetricResult, MetricScope, MetricStatus
@@ -24,6 +26,25 @@ class FilesystemRunArtifactStore(RunArtifactStore):
     def _run_path(self, run_id): return self.root / run_key(str(run_id))
     def _task_path(self, run_id, task_id): return self._run_path(run_id) / "tasks" / safe_key(str(task_id))
     def _episode_path(self, run_id, task_id, episode_id): return self._task_path(run_id, task_id) / "episodes" / safe_key(str(episode_id))
+
+    @contextmanager
+    def stage_completed_run(self, run_id):
+        target = self._run_path(run_id)
+        if target.exists() or target.is_symlink():
+            raise ArtifactError("run artifact already exists")
+        self.root.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=".rollout-assembly-", dir=self.root) as temporary:
+            stage = FilesystemRunArtifactStore(temporary)
+            yield stage
+            assembled = stage._run_path(run_id)
+            if not (assembled / "manifest.completed.json").is_file():
+                raise ArtifactError("rollout assembly did not complete")
+            try:
+                assembled.rename(target)
+            except OSError as exc:
+                if target.exists() or target.is_symlink():
+                    raise ArtifactError("run artifact already exists") from exc
+                raise
 
     def create_run(self, run_id, started_manifest):
         path = self._run_path(run_id)
@@ -76,7 +97,8 @@ class FilesystemRunArtifactStore(RunArtifactStore):
         reset = dict(trace.metadata.get("benchmark_reset", {}))
         plan_metadata = dict(plan.get("metadata", {}))
         deployment = dict(started.get("metadata", {}).get("deployment", {}))
-        method = _method_descriptor(started)
+        runtime = _episode_runtime(started, context)
+        method = _method_descriptor({"runtime": runtime})
         policy_configuration = dict(plan_metadata.get("policy_configuration", {}))
         success = trace.terminal_status.value == "success"
         objects = environment.get("objects", environment.get("object_names"))
@@ -158,9 +180,7 @@ class FilesystemRunArtifactStore(RunArtifactStore):
             "execution": {
                 "action_execution_mode": plan.get("action_execution_policy", {}).get("mode"),
                 "maximum_episode_steps": trace.metadata.get("task_maximum_steps"),
-                "renderer": (
-                    renderer_metadata(started.get("runtime", {}).get("benchmark", {}))
-                ),
+                "renderer": renderer_metadata(runtime.get("benchmark", {})),
             },
             "datetime": {
                 "run_created_utc": _iso_utc(run_created_ns),
@@ -275,6 +295,17 @@ def _read_json(path):
     if not isinstance(value, dict):
         raise ArtifactError(f"episode metadata source must be an object: {path.name}")
     return value
+
+
+def _episode_runtime(started, context):
+    staged = started.get("rollout_units")
+    if staged is None:
+        return started.get("runtime", {})
+    for unit in staged["units"]:
+        if (unit["task_id"] == str(context.task_id)
+                and unit["start_index"] <= context.rollout_index < unit["stop_index"]):
+            return staged["runtimes"][unit["runtime_sha256"]]
+    raise ArtifactError("assembled episode is missing its rollout worker provenance")
 
 
 def _method_descriptor(started):

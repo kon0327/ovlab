@@ -156,6 +156,77 @@ def test_worker_and_finalizer_use_registered_trainer_and_artifact_hooks(tmp_path
         assert store.verify(result["checkpoint_id"])["status"] == "verified"
 
 
+@pytest.mark.parametrize("signal_name", ["SIGUSR1", "SIGTERM"])
+def test_registered_trainer_recovers_after_signal_and_republishes_once(tmp_path, signal_name):
+    from ovlab_benchctl.training_worker import finalize, train
+    from ovlab_policy_sdk.training_errors import TrainingRuntimeError
+
+    root, profile, module = registered_trainer(tmp_path)
+    source = root / "plugins/fixture/src" / f"{module}.py"
+    with source.open("a") as stream:
+        stream.write(textwrap.dedent('''
+            import signal
+            from ovlab_policy_sdk.training_data import TrainingBatchPlan
+            from ovlab_policy_sdk.training_optimization import LearningRateSchedule
+            from ovlab_policy_sdk.training_support import ResumableTrainerAdapter, append_jsonl
+
+            class Resumable(Trainer, ResumableTrainerAdapter):
+                def recovery_identity(self, plan):
+                    return {"fixture": 1}
+                def initialize(self, plan, context):
+                    super().initialize(plan, context)
+                    self.samples = TrainingBatchPlan("a" * 64, 5, 2, 13)
+                    self.cursor = self.samples.start()
+                    self.step = 0
+                def restore_training_state(self, context, path, step):
+                    self.step = step
+                    self.cursor = self.samples.restore(json.loads(path.read_text()))
+                def train(self, plan, context):
+                    schedule = LearningRateSchedule(6, "cosine", 2, 0.1)
+                    for step in range(self.step + 1, 7):
+                        batch = next(self.samples.batches(self.cursor))
+                        self.cursor = self.samples.advance(self.cursor, 1)
+                        append_jsonl(context.root / "metrics.jsonl", {
+                            "optimizer_step": step, "batch": batch, "lr_factor": schedule.factor(step),
+                        })
+                        if step == 3 and context.run_id.startswith("split-") and not self.step:
+                            signal.raise_signal(getattr(signal, context.run_id.removeprefix("split-")))
+                        context.recovery.checkpoint(step, lambda path: path.write_text(json.dumps(self.cursor.document())))
+                    return super().train(plan, context)
+
+            training.create_trainer = Resumable
+        '''))
+    data = tmp_path / "data"
+    plan = {"scientific_training_id": "training-plan-fixture", "execution_plan_id": "execution-fixture",
+            "scientific": {"profile": profile, "training": {}, "base_checkpoint": {"resource_id": "base"},
+                           "output": {"output_kind": "full", "save_strategy": "periodic", "every_steps": 2}}}
+
+    def initialize(name):
+        run = tmp_path / "runs/train" / name
+        run.mkdir(parents=True)
+        (run / "training-plan.json").write_text(json.dumps(plan))
+        for filename in ("events.jsonl", "metrics.jsonl"):
+            (run / filename).touch()
+        return run
+
+    continuous, split = initialize("continuous"), initialize(f"split-{signal_name}")
+    with registry_scope(root, {}):
+        assert train(continuous) == 0
+        assert train(split) == 75
+        assert json.loads((split / "result.json").read_text())["status"] == "paused"
+        with pytest.raises(TrainingRuntimeError, match="before the last segment"):
+            finalize(split, data)
+        with (split / "metrics.jsonl").open("a") as metrics:
+            metrics.write("partial metrics from a failed segment")
+        assert train(split) == 0
+        assert (split / "metrics.jsonl").read_bytes() == (continuous / "metrics.jsonl").read_bytes()
+        assert finalize(split, data) == 0
+        result = json.loads((split / "result.json").read_text())
+        assert result["status"] == "completed"
+        assert train(split) == finalize(split, data) == 0
+        assert CheckpointBundleStore(data).verify(result["checkpoint_id"])["status"] == "verified"
+
+
 def test_checkpoint_preparation_is_optional_and_loader_selected(tmp_path):
     root, _, _ = registered_trainer(tmp_path)
     with registry_scope(root, {}):

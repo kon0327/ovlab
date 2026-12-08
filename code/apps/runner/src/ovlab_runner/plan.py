@@ -137,8 +137,12 @@ class ExperimentPlan:
         return _hash(self.canonical())
 
     def episode_seed(self, task_id: TaskId, task_order_index: int, rollout_index: int) -> int:
-        payload = f"{self.base_episode_seed}\0{task_order_index}\0{task_id}\0{rollout_index}".encode()
-        return int.from_bytes(hashlib.sha256(payload).digest()[:4], "big")
+        return planned_episode_seed(self.base_episode_seed, task_id, task_order_index, rollout_index)
+
+
+def planned_episode_seed(base_episode_seed: int, task_id: TaskId | str, task_order_index: int, rollout_index: int) -> int:
+    payload = f"{base_episode_seed}\0{task_order_index}\0{task_id}\0{rollout_index}".encode()
+    return int.from_bytes(hashlib.sha256(payload).digest()[:4], "big")
 
 
 def _plain(value):

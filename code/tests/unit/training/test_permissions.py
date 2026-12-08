@@ -113,11 +113,12 @@ def test_training_materializes_hf_blob_links_without_changing_scientific_identit
     assert plan["execution"]["model_host_path"] == str(snapshot)
 
 
-@pytest.mark.parametrize("trainer_status", [0, 1])
+@pytest.mark.parametrize("trainer_status", [0, 1, 75])
 @pytest.mark.parametrize("interactive_progress", [False, True])
 def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path, monkeypatch, trainer_status, interactive_progress):
     from ovlab_benchctl import training_deployment
     from ovlab_benchctl.training_errors import TrainingRuntimeError
+    from ovlab_policy_sdk.training_resume import TrainingPaused
 
     profile_path = tmp_path / "profile.yaml"
     profile_path.write_text("id: fixture\n")
@@ -126,11 +127,19 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
             "scientific": {"dataset": {"dataset_id": "dataset-fixture"}},
             "execution": {"model_host_path": str(tmp_path / "base")}}
     commands = []
+    worker_status = trainer_status
+    if trainer_status == 75:
+        plan["scientific"]["output"] = {"save_strategy": "periodic", "every_steps": 2}
 
     def runner(command, **kwargs):
         commands.append(command)
         if "train" in command and "--run-root" in command:
-            return SimpleNamespace(returncode=trainer_status)
+            if worker_status == 75:
+                host_mount = next(item for item in command if item.startswith("type=bind,source=")
+                                  and ",target=/var/lib/ovlab/training-run/" in item)
+                root = Path(host_mount.split(",")[1].removeprefix("source="))
+                (root / "result.json").write_text(json.dumps({"status": "paused", "optimizer_steps": 2}))
+            return SimpleNamespace(returncode=worker_status)
         return SimpleNamespace(returncode=0, stdout='{"result": {}}')
 
     def execute_job(request, **kwargs):
@@ -160,7 +169,20 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
     monkeypatch.setattr(training_deployment.DatasetStore, "inspect", lambda *args: {
         "host_path": str(tmp_path / "dataset"), "source_metadata": {"tfds_name": "fixture"},
     })
-    if trainer_status:
+    if trainer_status == 75:
+        with pytest.raises(TrainingPaused, match="at step 2"):
+            deployment.run(profile_path, interactive_progress=interactive_progress)
+        assert not any("finalize" in command for command in commands)
+        initial_root, = (tmp_path / "data/runs/train").iterdir()
+        worker_status = 1
+        with pytest.raises(TrainingRuntimeError, match="trainer failed"):
+            deployment.run(profile_path, interactive_progress=interactive_progress, resume_run=initial_root.name)
+        assert json.loads((initial_root / "result.json").read_text())["status"] == "failed"
+        worker_status = 0
+        retry = deployment.run(profile_path, interactive_progress=interactive_progress, resume_run=initial_root.name)
+        assert retry["run_id"] == initial_root.name
+        assert any("finalize" in command for command in commands)
+    elif trainer_status:
         with pytest.raises(TrainingRuntimeError, match="trainer failed"):
             deployment.run(profile_path, interactive_progress=interactive_progress)
     else:
@@ -176,7 +198,7 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
             mount_root = Path(command[command.index("--run-root") + 1])
             assert mount_root.name == run_root.name
             assert f"type=bind,source={run_root},target={mount_root}" in command
-    if trainer_status:
+    if trainer_status == 1:
         result = json.loads((run_root / "result.json").read_text())
         assert result["status"] == "failed"
         assert result["run_id"] == run_root.name

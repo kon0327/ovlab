@@ -14,13 +14,17 @@ from .plan import ActionExecutionMode
 from .recorder import EpisodeRecorder
 
 
+def episode_identifiers(plan, task_id, task_order_index, rollout_index):
+    digest = hashlib.sha256(f"{plan.run_context.run_id}\0{task_id}\0{rollout_index}".encode()).hexdigest()[:16]
+    return EpisodeId(f"episode-{task_order_index:04d}-{rollout_index:04d}-{digest}"), InstructionId(f"instruction-{digest}")
+
+
 def make_episode_context(plan, task, task_order_index, rollout_index, clock):
     seed = plan.episode_seed(task.task_id, task_order_index, rollout_index)
-    digest = hashlib.sha256(f"{plan.run_context.run_id}\0{task.task_id}\0{rollout_index}".encode()).hexdigest()[:16]
-    episode_id = EpisodeId(f"episode-{task_order_index:04d}-{rollout_index:04d}-{digest}")
+    episode_id, instruction_id = episode_identifiers(plan, task.task_id, task_order_index, rollout_index)
     timestamp = clock.monotonic_ns()
     instruction = Instruction(
-        InstructionId(f"instruction-{digest}"), task.natural_language_instruction, timestamp, InstructionSource.BENCHMARK
+        instruction_id, task.natural_language_instruction, timestamp, InstructionSource.BENCHMARK,
     )
     return EpisodeContext(
         plan.run_context.run_id,

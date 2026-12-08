@@ -3,8 +3,8 @@
 `ovlab-runner` is the synchronous, single-process orchestration layer connecting
 one `BenchmarkAdapter`, one `PolicyAdapter`, immutable traces, offline metric
 plug-ins, and an injected artifact store. It contains no concrete LIBERO or
-OpenVLA dependency and does not implement RPC, CLI composition, Docker,
-parallel execution or resume/retry. It also owns generic canonical readers and
+OpenVLA dependency. External coordinators handle RPC, CLI composition, Docker,
+parallel placement and retry. The runner also owns generic canonical readers and
 report publication; concrete presentation belongs to independent report modules.
 
 ## Lifecycle and connection
@@ -22,6 +22,32 @@ required metrics, typed metric configurations, unavailable/error policies,
 recording policy, artifact settings, and metadata. Its canonical JSON form and
 SHA-256 hash are persisted. Episode seeds hash the base seed, stable task
 identity/order, and rollout index without global random state.
+
+## Rollout work units
+
+`plan_rollout_units(plan, block_size=...)` partitions the full plan into ordered
+task and rollout ranges. Each unit contains the original plan hash and task
+position. `ExperimentRunner.run_unit(unit)` starts a fresh worker, validates the
+unit against the full plan, performs the normal capability checks and executes
+the selected episodes with the same IDs and seeds as `run()`. The method returns
+the complete raw trace tuple and closes both adapters. A worker failure rejects
+the whole unit. Coordinators can stage unit results independently of canonical
+run publication. Call `run_unit()` directly from `CREATED` and create a fresh
+runner for each unit.
+
+For durable staging, give every worker a `FilesystemRolloutUnitStore` using the
+same plan and `execution_sha256`. The caller derives this digest from verified
+immutable execution inputs such as checkpoint, policy and benchmark versions.
+Units also record the worker's observed identity and runtime. An adapter may
+expose `rollout_identity()` with the stable scientific portion of that identity
+when its runtime metadata contains worker-specific values. The default compares
+the runtime metadata recorded immediately after connection.
+
+`run_from_units(store, block_size=...)` requires the full set of verified units
+from one runtime identity. It assembles their traces in plan order and runs the
+usual metric and canonical publication stages. The filesystem store stages this
+assembly so an interrupted attempt can be repeated against the same units.
+Per-unit evidence preserves the worker provenance independently of the assembler.
 
 ## Action chunks
 

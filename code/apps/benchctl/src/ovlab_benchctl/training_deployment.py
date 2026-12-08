@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
+
 import json
 import os
 import re
@@ -12,6 +14,8 @@ import sys
 import uuid
 
 from ovlab_core.experiment_scope import ExperimentScope
+from ovlab_policy_sdk.training_resume import PAUSED_EXIT_CODE, TrainingPaused, periodic_recovery_options, recovery_lock
+from ovlab_policy_sdk.training_support import TrainingRunContext, append_jsonl, utc_now
 
 from .policy_plugins import with_registry
 from .application import OvlabApplication
@@ -21,7 +25,7 @@ from .strict_yaml import load
 from .training_errors import DatasetUnavailableError, TrainingRuntimeError
 from .training_profiles import TrainingProfile, TrainingPlanner
 from .training_runs import TrainingRunStore
-from .training_identity import atomic_json, identity
+from .training_identity import atomic_json, canonical_json, identity
 from .versioning import repository_revision, repository_dirty
 from .wandb_tracking import track_run
 
@@ -196,7 +200,14 @@ class TrainingDeployment:
     @with_registry
     def run(self, profile_reference: str | Path, *, allow_dataset_download: bool = False,
             fit_action_normalization: bool = False, interactive_progress: bool = False,
-            report_config: str | None = None) -> dict[str, object]:
+            report_config: str | None = None, resume_run: str | None = None) -> dict[str, object]:
+        with ExitStack() as stack:
+            return self._run(stack, profile_reference, allow_dataset_download=allow_dataset_download,
+                             fit_action_normalization=fit_action_normalization, interactive_progress=interactive_progress,
+                             report_config=report_config, resume_run=resume_run)
+
+    def _run(self, stack, profile_reference, *, allow_dataset_download, fit_action_normalization,
+             interactive_progress, report_config, resume_run):
         report_reference = report_config or self.environment.get("OVLAB_REPORT_CONFIG")
         if not report_reference:
             raise TrainingRuntimeError("training requires --report-config or OVLAB_REPORT_CONFIG for its separate report module")
@@ -282,11 +293,9 @@ class TrainingDeployment:
         plan = {**plan, 'execution': {**plan['execution'], 'execution_backend': placement}}
         plan = self._prepare_base_checkpoint(plan)
         store = TrainingRunStore(self.model_data_root, runs_root=self.runs_root, scope=scope)
-        context = store.create(
-            load(profile_path),
-            profile.document,
-            plan,
-            {
+        recovery_options = periodic_recovery_options(plan)
+        if resume_run is None:
+            context = store.create(load(profile_path), profile.document, plan, {
                 "repository_revision": repository_revision(self.repository_root) or "unavailable",
                 "source_dirty": repository_dirty(self.repository_root),
                 "training_image": {"reference": training_image, "digest": training_digest},
@@ -297,8 +306,25 @@ class TrainingDeployment:
                 "execution_artifact_catalog_sha256": self.environment.get("OVLAB_EXECUTION_ARTIFACTS_SHA256"),
                 "profile_source": str(profile_path),
                 "fit_action_normalization_requested": fit_action_normalization,
-            },
-        )
+            })
+            if recovery_options is not None:
+                stack.enter_context(recovery_lock(context.root, deployment=True))
+        else:
+            if recovery_options is None:
+                raise TrainingRuntimeError("resuming a run requires a periodic checkpoint strategy")
+            root = Path(store.inspect(resume_run)["host_path"])
+            stack.enter_context(recovery_lock(root, deployment=True))
+            saved = store.inspect(resume_run)
+            if canonical_json(saved["plan"]) != canonical_json(plan):
+                raise TrainingRuntimeError("cannot resume training with a different execution or scientific plan")
+            provenance = json.loads((root / "provenance.json").read_text(encoding="utf-8"))
+            if provenance.get("finalizer_image", {}).get("digest") != finalizer_digest:
+                raise TrainingRuntimeError("cannot resume training with a different finalizer image")
+            context = TrainingRunContext(root.name, root, saved["plan"])
+            if (root / "manifest.json").is_file():
+                store.verify(root.name)
+                return self._publish_report(context, store, scope, selected_report, report_execution,
+                                            reporting_digest, report_reference)
         scientific = plan["scientific"]
         execution = plan["execution"]
         assert isinstance(scientific, dict) and isinstance(execution, dict)
@@ -342,18 +368,39 @@ class TrainingDeployment:
             controls,network=placement['network'],groups=groups,scratch_memory_mb=4096,
             gpu_device=self.environment.get('OVLAB_GPU_DEVICE','0') if gpu else None,interactive=interactive_progress)
         receipts={}
+        result_path = context.root / "result.json"
+        previous_inode = result_path.stat().st_ino if result_path.is_file() else None
+
+        def have_current_result():
+            return result_path.is_file() and result_path.stat().st_ino != previous_inode
+
+        started = utc_now() if recovery_options is not None else None
         try:
             engine,request,manager=bind_job(training_request,environment=self.environment)
             command=list(manager.engines.get(engine).compile(request).arguments)
-            atomic_json(context.root / 'container-commands.json',{'training':command,'record_type':'planned'},mode=0o644)
+            atomic_json(context.root / 'container-commands.json',{'training':command,'record_type':'planned'},
+                        exclusive=resume_run is None,mode=0o644)
             completed=self._execute_job(training_request,stdout=sys.stderr)
             receipts['training']=getattr(completed,'receipt',{})
+            if started is not None:
+                append_jsonl(context.root / "recovery" / "segments.jsonl", {
+                    "started_at": started, "finished_at": utc_now(), "exit_code": completed.returncode,
+                    "slurm_job_id": self.environment.get("SLURM_JOB_ID"), "receipt": receipts["training"],
+                })
         except BaseException as exc:
-            if not (context.root/'result.json').is_file(): store.fail(context,exc,interrupted=isinstance(exc,KeyboardInterrupt))
+            if not have_current_result():
+                store.fail(context, exc, interrupted=isinstance(exc, KeyboardInterrupt))
             raise
+        if completed.returncode == PAUSED_EXIT_CODE and recovery_options is not None:
+            paused = store.inspect(context.run_id)["result"]
+            if not have_current_result() or paused.get("status") != "paused":
+                error = TrainingRuntimeError("trainer requested continuation without recorded recovery evidence")
+                store.fail(context, error)
+                raise error
+            raise TrainingPaused(f"saved training run {context.run_id} at step {paused['optimizer_steps']}")
         if completed.returncode != 0:
             error = TrainingRuntimeError(f"isolated trainer failed with exit code {completed.returncode}; evidence: {context.root}")
-            if not (context.root / "result.json").is_file():
+            if not have_current_result():
                 store.fail(context, error)
             raise error
         checkpoints=self.model_data_root/'checkpoints'
@@ -370,7 +417,12 @@ class TrainingDeployment:
         receipts['finalizer']=getattr(finalized,'receipt',{})
         if finalized.returncode != 0:
             raise TrainingRuntimeError(f"checkpoint finalizer failed; staged training evidence remains at {context.root}")
-        tracking = track_run("train", context.root, self.environment)
+        return self._publish_report(context, store, scope, selected_report, report_execution,
+                                    reporting_digest, report_reference, receipts=receipts)
+
+    def _publish_report(self, context, store, scope, selected_report, report_execution,
+                        reporting_digest, report_reference, *, receipts=None):
+        tracking = track_run("train", context.root, self.environment) if receipts is not None else None
         exports_root = Path(
             self.environment.get("OVLAB_EXPORTS_ROOT", self.model_data_root / "exports")
         ).expanduser().resolve()
@@ -396,9 +448,12 @@ class TrainingDeployment:
                                environment=report_environment,runner=self.runner)
         published=(self.job_runner(request,environment=report_environment,capture_output=True) if self.job_runner
                    else run_job(request,environment=report_environment,capture_output=True))
-        receipts['report']=getattr(published,'receipt',{})
         receipt_root=export_node_root/'execution';receipt_root.mkdir(exist_ok=True)
-        atomic_json(receipt_root/(str(context.run_id)+'.json'),receipts,mode=0o644)
+        receipt_path = receipt_root / f"{context.run_id}.json"
+        if receipts is None:
+            receipts = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else {}
+        receipts['report']=getattr(published,'receipt',{})
+        atomic_json(receipt_path, receipts, exclusive=False, mode=0o644)
         if published.returncode != 0:
             raise TrainingRuntimeError(
                 "canonical training run and checkpoint completed, but isolated performance reporting "

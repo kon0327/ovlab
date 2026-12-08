@@ -7,6 +7,7 @@ _EXPORTS = {
     "MetricModule": "plugin",
     "MetricModuleCompatibilityError": "plugin",
     "MetricModuleValidationError": "plugin",
+    "PairedSuccessModule": "plugin",
     "SignalRequirement": "plugin",
     "TraceFieldRequirement": "plugin",
     "MetricRuntime": "runtime",

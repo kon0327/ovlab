@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from ovlab_execution_sdk import ExecutionCompatibilityError, RuntimeMount
-from .strict_yaml import load
+from ovlab_execution_sdk.contracts import gpu_device_list
 
 
 def verify_site_mounts(site):
@@ -19,6 +19,7 @@ def bind_site(request, engine, environment):
     site = {}
     profile = environment.get('OVLAB_LOCAL_PROFILE')
     if profile:
+        from .strict_yaml import load
         document = load(profile)
         site = document.get('execution', {}).get('ovlab', {})
         if not isinstance(site, dict) or set(site) - {'apptainer'}:
@@ -62,18 +63,23 @@ def bind_slurm_gpu(request, engine, environment):
         return request, None
     if engine != 'apptainer':
         raise ExecutionCompatibilityError('GPU execution inside Slurm requires the Apptainer engine')
-    visible = environment.get('CUDA_VISIBLE_DEVICES', '')
-    devices = visible.split(',') if visible else []
-    if not devices or any(not re.fullmatch(r'(?:[0-9]+|GPU-[a-fA-F0-9-]+)', d) for d in devices) or len(set(devices)) != len(devices):
-        raise ExecutionCompatibilityError('Slurm GPU allocation requires a valid CUDA_VISIBLE_DEVICES list')
+    try:
+        devices = gpu_device_list(environment.get('CUDA_VISIBLE_DEVICES', ''))
+    except ValueError as exc:
+        raise ExecutionCompatibilityError('Slurm GPU allocation requires a valid CUDA_VISIBLE_DEVICES list') from exc
     requested = request.gpu_device or '0'
-    if requested.isdecimal():
-        index = int(requested)
-        if index >= len(devices):
-            raise ExecutionCompatibilityError('requested GPU index is outside the Slurm allocation')
-        selected = devices[index]
-    elif requested in devices:
-        selected = requested
-    else:
-        raise ExecutionCompatibilityError('requested GPU UUID is outside the Slurm allocation')
-    return replace(request, gpu_device=selected), {'visible_devices': devices, 'requested': requested, 'selected': selected}
+    selected_devices = []
+    for device in gpu_device_list(requested):
+        if device.isdecimal():
+            index = int(device)
+            if index >= len(devices):
+                raise ExecutionCompatibilityError('requested GPU index is outside the Slurm allocation')
+            selected_devices.append(devices[index])
+        elif device in devices:
+            selected_devices.append(device)
+        else:
+            raise ExecutionCompatibilityError('requested GPU UUID is outside the Slurm allocation')
+    if len(set(selected_devices)) != len(selected_devices):
+        raise ExecutionCompatibilityError('GPU selectors resolve to the same Slurm device')
+    selected = ','.join(selected_devices)
+    return replace(request, gpu_device=selected), {'visible_devices': list(devices), 'requested': requested, 'selected': selected}

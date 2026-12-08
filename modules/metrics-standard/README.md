@@ -32,6 +32,12 @@ control/runtime descriptor now includes its existing task macro-summary output
 scope; this corrects capability metadata without changing success calculations.
 Historical canonical artifacts are not rewritten.
 
+For a comparison of two verified runs, import `EpisodeOutcome` and
+`compare_paired_success` from `ovlab_metrics_standard.paired_success`. The
+function returns a JSON-compatible result with counts, rates, the exact
+McNemar p-value, and a stratified bootstrap interval. See the input contract
+and statistical definitions in [METHODS.md](METHODS.md#paired-rollout-success).
+
 `locks/runtime.requirements.txt` pins the numerical dependency for qualified
 Python 3.10 Linux workers. The common build layer composes this selected package
 and lock over the execution-role base, rejects dependency conflicts and freezes

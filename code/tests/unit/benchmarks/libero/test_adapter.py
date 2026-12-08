@@ -1,5 +1,7 @@
 """Concrete LIBERO adapter lifecycle tests over the fake native boundary."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -40,9 +42,32 @@ def test_reset_metadata_state_and_instruction_mapping() -> None:
     assert reset.metadata["initial_state_index"] == 2
     assert reset.metadata["settling_steps"] == 0
     assert reset.initial_observation.instruction.text == "perform native task 0"
-    assert backend.environments[0].selected_state == "state-0-2"
+    np.testing.assert_array_equal(backend.environments[0].selected_state, [2])
+    assert reset.metadata["initial_state_id"].startswith("libero-reset-sha256:")
     observation_names = {image.name for image in reset.initial_observation.images}
     assert not observation_names & {value.name for value in reset.evaluation_signals}
+
+
+def test_reset_identity_binds_state_catalog_and_reset_settings() -> None:
+    class ModifiedCatalog(FakeLiberoBackend):
+        def discover_suite(self, suite_name):
+            first, *others = super().discover_suite(suite_name)
+            return (replace(first, initial_states=(*first.initial_states[:-1], np.array([42.0]))), *others)
+
+    def reset_id(*, rollout_index=0, **options):
+        benchmark = adapter(**options)
+        benchmark.initialize(make_run_context())
+        try:
+            return benchmark.reset_episode(fake_libero_episode(rollout_index=rollout_index)).metadata["initial_state_id"]
+        finally:
+            benchmark.close()
+
+    baseline = reset_id()
+    assert baseline == reset_id()
+    assert baseline != reset_id(rollout_index=1)
+    assert baseline != reset_id(initialization_settling_steps=1)
+    assert baseline != reset_id(base_seed=1)
+    assert baseline != reset_id(backend=ModifiedCatalog())
 
 
 def test_reset_rejects_non_authoritative_instruction() -> None:

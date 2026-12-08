@@ -91,7 +91,7 @@ class FakeLiberoBackend:
                 f"perform native task {index}",
                 native_suite,
                 f"native_task_{index}.bddl",
-                tuple(f"state-{index}-{state}" for state in range(self.state_count)),
+                tuple(np.array([index * self.state_count + state], dtype=np.float64) for state in range(self.state_count)),
                 SimpleNamespace(name=f"native_task_{index}"),
             )
             for index in range(self.task_count)

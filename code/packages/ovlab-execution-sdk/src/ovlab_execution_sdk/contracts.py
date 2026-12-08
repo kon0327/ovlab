@@ -7,6 +7,15 @@ import uuid
 from types import MappingProxyType
 
 
+def gpu_device_list(value: str) -> tuple[str, ...]:
+    """Parse an ordered set of explicit GPU indices or UUIDs."""
+    devices = tuple(value.split(',')) if isinstance(value, str) else ()
+    if (not devices or any(not re.fullmatch(r'(?:[0-9]+|GPU-[a-fA-F0-9-]+)', device) for device in devices)
+            or len({int(device) if device.isdecimal() else device.lower() for device in devices}) != len(devices)):
+        raise ValueError('GPU devices must be a comma-separated list of unique indices or GPU UUIDs')
+    return devices
+
+
 class ExecutionCompatibilityError(ValueError):
     """The selected engine cannot satisfy a declared requirement."""
 
@@ -193,9 +202,10 @@ class LaunchRequest:
             raise ValueError('scratch memory must be a positive bounded MiB count')
         if type(self.interactive) is not bool or not re.fullmatch(r'[0-9a-f]{32}', self.owner_token):
             raise ValueError('interactive must be boolean and owner token must be a UUID hex value')
-        if self.gpu_device is not None and (not self.requirements.gpu or not isinstance(self.gpu_device, str)
-                or not re.fullmatch(r'(?:[0-9]+|GPU-[a-fA-F0-9-]+)', self.gpu_device)):
-            raise ValueError('GPU device requires a GPU request and an index or GPU UUID')
+        if self.gpu_device is not None:
+            if not self.requirements.gpu:
+                raise ValueError('GPU device requires a GPU request')
+            gpu_device_list(self.gpu_device)
         object.__setattr__(self, 'groups', groups)
         overlap = set(self.environment) & set(self.requirements.environment)
         if overlap:

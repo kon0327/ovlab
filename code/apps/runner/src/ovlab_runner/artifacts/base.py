@@ -1,11 +1,17 @@
 """Artifact store interface and in-memory implementation."""
 
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 
 from ..errors import ArtifactError
 
 
 class RunArtifactStore(ABC):
+    @contextmanager
+    def stage_completed_run(self, run_id):
+        """Optionally isolate assembled runs until successful publication."""
+        yield self
+
     @abstractmethod
     def create_run(self, run_id, started_manifest): ...
     def write_configuration(self, run_id, snapshot):

@@ -18,6 +18,19 @@ from ovlab_remote_policy import (
 from ovlab_remote_policy.protocol import make_request, recv_frame, send_frame
 
 
+def test_rollout_identity_uses_handshake_independently_of_endpoint(tmp_path):
+    first = RemotePolicyAdapter(UnixPolicyClient(tmp_path / "first.sock"), transport_metadata={"port": 1})
+    second = RemotePolicyAdapter(UnixPolicyClient(tmp_path / "second.sock"), transport_metadata={"port": 2})
+    with pytest.raises(RuntimeError, match="initialized remote policy"):
+        first.rollout_identity()
+    first.client.handshake = {"protocol_version": "test", "model_identity": {"revision": "one"}}
+    second.client.handshake = dict(first.client.handshake)
+    assert first.runtime_metadata() != second.runtime_metadata()
+    assert first.rollout_identity() == second.rollout_identity()
+    second.client.handshake["model_identity"] = {"revision": "two"}
+    assert first.rollout_identity() != second.rollout_identity()
+
+
 def test_mock_remote_lifecycle_handshake_action_and_separate_timing(
     running_service, contexts, observation
 ):

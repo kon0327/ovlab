@@ -11,6 +11,7 @@ import struct
 from typing import Mapping
 from .training_errors import CheckpointBundleError
 from .training_identity import canonical_json
+from .training_resume import TrainingRecovery
 
 TRAINING_RUN_SCHEMA = "ovlab.training-run/v1"
 TRAINING_RESULT_SCHEMA = "ovlab.training-result/v1"
@@ -33,6 +34,7 @@ class TrainingRunContext:
     root: Path
     plan: Mapping[str, object]
     close_count: int = 0
+    recovery: TrainingRecovery | None = None
 
     @property
     def staging_checkpoint(self) -> Path:
@@ -68,6 +70,18 @@ class TrainerAdapter(ABC):
 
     @abstractmethod
     def close(self) -> None: ...
+
+
+class ResumableTrainerAdapter(TrainerAdapter):
+    """Optional recovery capability for trainers with explicit safe step boundaries."""
+
+    @abstractmethod
+    def recovery_identity(self, plan: Mapping[str, object]) -> Mapping[str, object]:
+        """Return the state-format and runtime identities required for exact recovery."""
+
+    @abstractmethod
+    def restore_training_state(self, run_context: TrainingRunContext, path: Path, step: int) -> None:
+        """Restore the opaque state after initialization and before continuing training."""
 
 
 def _safetensors_header(path: Path) -> tuple[dict[str, object], int]:

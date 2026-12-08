@@ -15,6 +15,7 @@ after installing `ovlab-benchctl`. Use `--help` on any command for its options.
 | `config` | Validate or resolve composed configurations. |
 | `deploy` | Serve, deploy, connect to, inspect, verify and stop model services. |
 | `run` | Plan, execute or verify training, evaluation and complete workflows. |
+| `eval compare` | Compare paired successes from two completed canonical evaluations. |
 | `report` | Generate reports/exports, verify reports or recompute recorded metrics. |
 | `dataset` | Resolve, acquire, prepare and verify immutable datasets. |
 | `checkpoint` | Inspect registered/local checkpoints and verify their contents. |
@@ -177,6 +178,7 @@ interface; users normally use `deploy verify`.
 ./ovlab report profiles
 ./ovlab report verify RUN_ID
 ./ovlab report recompute RUN_ID --json
+./ovlab eval compare REFERENCE VARIANT --provider module:metric:metrics-standard/task-success --json
 ./ovlab report publish RUN_ID --config module://reports-standard/report/default.yaml
 ./ovlab train report RUN_ID --config module://reports-standard/report/training.yaml
 ./ovlab export grouped comparison --runs RUN_A RUN_B --config configs/reports/custom.yaml
@@ -196,6 +198,15 @@ code. Metric replay and repeated report publication use exact recorded images;
 missing worker bytes fail rather than selecting a newer tag. Report configuration
 is explicitly selected by experiments or `--config`; it changes derived output
 only. Report verification does not load current renderer/profile code.
+
+`eval compare` reads both sealed runs without starting a policy or simulator.
+The runs must record the same benchmark plan, complete rollout roster,
+matching seeds and benchmark-provided `initial_state_id` values. It executes
+the explicitly selected comparison provider in the current Python runtime.
+JSON output includes the two run-integrity SHA-256 digests and the metric
+source lock, along with paired ΔSR, discordant counts, exact McNemar p-value
+and a task-stratified bootstrap interval. Historical runs without state IDs
+are ineligible for paired comparison.
 
 See [deployment](../../../DEPLOYMENT.md),
 [environment setup](../../../ENVIRONMENT.md) and

@@ -1,9 +1,9 @@
 # Standard scientific metric methods
 
-`ovlab_metrics_standard` computes deterministic results from immutable
-`EpisodeTrace` evidence. It does not rerun policies or benchmarks, perform file
-I/O, select storage formats, or import LIBERO, OpenVLA, Torch, Pandas, SciPy, or
-reporting libraries.
+`ovlab_metrics_standard` computes deterministic results from immutable episode
+evidence. Callers supply traces or paired outcome records. The package uses
+NumPy for numerical operations and leaves execution, I/O, and presentation to
+their corresponding modules.
 
 ## Provider architecture and taxonomy
 
@@ -103,6 +103,38 @@ population standard deviation, and count. RPC round-trip and closed-loop step
 latencies are distinct future metrics and are never estimated here.
 
 Configurations have a canonical JSON representation and deterministic SHA-256
-hash embedded in every result. This allows results to be recomputed from raw
-immutable traces and prevents incompatible aggregation. Reference-run
-selection and acceptance envelopes remain deferred.
+hash embedded in every registered metric result. This allows results to be
+recomputed from immutable traces and prevents incompatible aggregation.
+
+## Paired rollout success
+
+`ovlab_metrics_standard.paired_success.compare_paired_success` takes two runs of
+authoritative boolean `EpisodeOutcome` records. The caller verifies each
+canonical run against its complete benchmark plan and supplies its run ID and
+policy-independent benchmark plan ID. The plan identity covers the benchmark,
+protocol, and intended pair roster. The caller supplies that roster as
+`expected_pairs` and applies the same eligibility policy to both runs.
+
+The comparison requires identical benchmark plan IDs and identical sets of
+`(task_id, rollout_index)` keys matching the planned roster. Each key occurs once per run and its episode
+seed and benchmark-defined initial state ID must match. A state ID may use an
+index when the benchmark plan binds the exact initial-state collection. The
+comparison treats an unmatched eligible outcome as an error.
+
+The method reports `ΔSR = (variant-only − reference-only) / pair_count` and
+the counts of all four paired outcomes. Rates pool episodes across tasks.
+McNemar's two-sided exact test uses the binomial distribution with probability
+`0.5` conditional on discordant pairs. Zero discordant pairs give `p = 1`.
+
+The percentile interval resamples pairs with replacement within each task
+while preserving task sizes. Drawing counts of negative, zero, and positive
+changes from their task-specific multinomial distribution gives the same
+bootstrap as drawing individual pairs. The recorded seed initializes PCG64,
+strata run in lexicographic task order, and interval limits use linearly
+interpolated quantiles. The interval holds the task set fixed. The complete
+settings are included in the comparison result.
+
+The `task-success` provider exposes the paired method through its optional
+`PairedSuccessModule` hook. `ovlab eval compare` selects the provider explicitly
+and records its source lock and both run-integrity digests. It invokes the
+comparison in the current Python runtime and returns a derived result.

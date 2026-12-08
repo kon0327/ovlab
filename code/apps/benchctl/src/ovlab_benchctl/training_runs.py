@@ -179,6 +179,16 @@ class TrainingRunStore:
         atomic_json(context.root / "result.json", result, exclusive=False, mode=0o644)
         return result
 
+    def pause(self, context: TrainingRunContext, step: int) -> None:
+        self.event(context.root, "paused", {"optimizer_step": step})
+        atomic_json(context.root / "result.json", {
+            "schema_version": TRAINING_RESULT_SCHEMA,
+            "run_id": context.run_id,
+            "status": "paused",
+            "checkpoint_id": None,
+            "optimizer_steps": step,
+        }, exclusive=False, mode=0o644)
+
     def list(self) -> list[dict[str, object]]:
         results = []
         roots = (self.root,) if self.scope is not None or self.explicit_root else (self.root, self.runs_root)
@@ -401,7 +411,13 @@ class CheckpointBundleStore:
             shared = stat.S_IRGRP | (stat.S_IXGRP if path.is_dir() else 0)
             if info.st_uid == os.getuid() and info.st_mode & shared != shared:
                 path.chmod(stat.S_IMODE(info.st_mode) | shared)
-        run_files, run_digest, _ = inventory(context.root, exclude=("manifest.json",))
+        exclusions = ["manifest.json"]
+        from ovlab_policy_sdk.training_resume import periodic_recovery_options
+        if periodic_recovery_options(context.plan) is not None:
+            recovery = context.root / "recovery"
+            exclusions.extend(path.relative_to(context.root).as_posix() for path in recovery.glob("step-*.state"))
+            exclusions.extend(("recovery/segment.lock", "recovery/deployment.lock"))
+        run_files, run_digest, _ = inventory(context.root, exclude=exclusions)
         atomic_json(context.root / "manifest.json", {
             "schema_version": TRAINING_RUN_SCHEMA,
             "run_id": context.run_id,

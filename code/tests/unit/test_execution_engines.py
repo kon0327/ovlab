@@ -133,6 +133,27 @@ def test_slurm_allocation_maps_logical_index_and_rejects_escape():
         bind_slurm_gpu(spec, 'docker', {'SLURM_JOB_ID': '123', 'CUDA_VISIBLE_DEVICES': '2,5'})
 
 
+def test_slurm_binds_an_explicit_ordered_set_of_gpus(monkeypatch):
+    from ovlab_benchctl.execution_jobs import bind_job
+
+    monkeypatch.setattr('ovlab_benchctl.execution_engines.wsl_gpu_runtime', lambda: False)
+    binding = {'engine': 'apptainer', 'executable': 'singularity', 'artifact': '/test.sif', 'sha256': 'a' * 64}
+    spec = request(requirements=RuntimeRequirements(gpu=True), gpu_device='1,0', network='host')
+    env = {'SLURM_JOB_ID': '123', 'CUDA_VISIBLE_DEVICES': 'GPU-abcd,5'}
+    engine, bound, manager = bind_job(spec, environment=env, binding=binding)
+    command = manager.engines.get(engine).compile(bound)
+    assert bound.gpu_device == '5,GPU-abcd'
+    assert command.environment['SINGULARITYENV_CUDA_VISIBLE_DEVICES'] == '5,GPU-abcd'
+    with pytest.raises(ExecutionCompatibilityError, match='same Slurm device'):
+        bind_job(replace(spec, gpu_device='0,GPU-abcd'), environment=env, binding=binding)
+    with pytest.raises(ExecutionCompatibilityError, match='outside'):
+        bind_job(replace(spec, gpu_device='0,2'), environment=env, binding=binding)
+    with pytest.raises(ValueError, match='unique'):
+        replace(spec, gpu_device='0,00')
+    docker = DockerEngine().compile(spec)
+    assert docker.arguments[docker.arguments.index('--gpus') + 1] == '"device=1,0"'
+
+
 def test_site_gpu_vendor_file_is_pinned_bound_and_recorded(tmp_path, monkeypatch):
     import json
     from ovlab_benchctl.execution_jobs import bind_job

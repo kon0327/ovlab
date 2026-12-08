@@ -3,8 +3,8 @@
 The model, benchmark and module selection can stay the same. A container engine
 is only one part of HPC execution: a site profile must also describe the Slurm
 allocation, runtime features, GPU visibility, storage and endpoint placement.
-The current implementation launches local Docker/Apptainer jobs. It does not
-submit Slurm jobs or claim qualification on either cluster.
+The current implementation launches Docker/Apptainer jobs, including inside an
+existing Slurm allocation. Site scripts submit the allocation through Slurm.
 
 ## Documented site differences
 
@@ -70,12 +70,15 @@ configuration.
 ## Site configuration and Slurm GPU allocation
 
 GPU jobs launched with Apptainer inside a Slurm allocation interpret
-`OVLAB_GPU_DEVICE` as an index into Slurm's `CUDA_VISIBLE_DEVICES` list. OVLAB
-passes the selected allocation entry to the container and records both the
-allocation and selection in the execution receipt. A missing, malformed or
-out-of-range allocation fails before launch. Managed Docker GPU execution in a
-Slurm allocation is rejected because the daemon is not bound to the job's device
-allocation. Outside Slurm the existing engine selection applies.
+`OVLAB_GPU_DEVICE` or `LaunchRequest.gpu_device` as an ordered, comma-separated
+list of logical indices or allocated GPU UUIDs. A request for `0,1` selects two
+entries from Slurm's `CUDA_VISIBLE_DEVICES` list. OVLAB passes the selected
+entries to the container and records the allocation and selection in the
+execution receipt. A missing allocation, duplicate selection or index outside
+the allocation fails before launch. The default remains `0`. A distributed
+entry point manages ranks and collectives inside a job. Each policy or trainer
+determines its own support for distributed execution. The managed GPU engine
+inside a Slurm allocation is Apptainer or Singularity.
 
 Site-specific GPU files can be declared in the local profile, for example:
 
@@ -189,3 +192,59 @@ full-content-addressed variant; the short episode ended at its time limit and
 the job completed `0:0`. Job `66594298` verified the resulting run and replayed
 the metrics with full agreement (`COMPLETED`, `0:0`). The host coordinator was
 updated for this test; the previously prepared SIF images were reused.
+
+## Leonardo two-GPU training smoke — 2026-12-08
+
+The OVLAB managed engine launched a pinned Singularity SIF on two A100-SXM-64GB
+GPUs on one Booster node. Two PyTorch ranks used NCCL, each on one GPU. The smoke
+uses a small synthetic model and data, plus the same OVLAB SDK sampler, recovery
+checkpoint, LR schedule and gradient clipping available to training plugins.
+The existing SIF supplied Python 3.10, PyTorch 2.2.0, CUDA 12.1 and NCCL 2.19.3.
+The host used Singularity 4.3.1 and Python 3.11.7. The launch used explicit host
+networking and a loopback rendezvous within the node.
+
+| Slurm job | Result |
+| --- | --- |
+| `66713823` | Two A100 GPUs visible in the SIF, NCCL available. `COMPLETED 0:0`. |
+| `66714080` | NCCL collective succeeded. The first periodic save exposed a PyTorch incompatibility with a dot-prefixed temporary basename. The SDK now supplies a conventional temporary path and retains atomic publication. |
+| `66714147` | Eight-step uninterrupted reference followed by a run paused after step 4 via an in-process `SIGUSR1`. `COMPLETED 0:0`. |
+| `66714149` | Slurm `afterok` successor resumed the paused run at step 5 and finished at step 8 on the same node. `COMPLETED 0:0`. |
+
+The two completed runs had identical metrics bytes and identical final model
+weights. The trace verifies disjoint rank batches across the epoch boundary,
+two-step warmup and cosine decay for separate body/head LRs, and pre-clipping
+norms and clipping decisions by group. The resumed worker truncated a deliberately
+appended uncommitted metrics row. A local audit of both step-6 checkpoints
+verified bitwise model and optimizer state plus Python and CUDA RNG state for
+both ranks. The receipts record both GPUs selected from the Slurm allocation.
+
+The qualification covers the modular execution backend and training SDK on one
+node. Production OpenVLA DDP and resume through `ovlab train run --resume-run`
+on Leonardo still need their own qualification. The test trainer generates
+`SIGUSR1` at a known step. Delivery of a scheduler warning through the
+production worker launcher is a separate check.
+
+The jobs and evidence are under
+`$WORK/jkonecny/ovlab-leonardo-smoke-20261208.dDMuvX9H/retry`. The SIF SHA-256
+is `92ef01b8ff4fe9bb1ddb10f2c896937ffe5fe5a4703139dd6983d7d802c2ec45` and
+the bound source manifest SHA-256 is
+`df9760c4090bf01d70cdc8c7de335132e6e68a2e573c2526d148dc79d817bd9d`.
+The identical metrics SHA-256 is
+`aa47f3ca39a72c29344ce478c6ed6d721abac6eca9976c551b4af48972b44276`.
+
+To repeat the smoke, stage [the Python entry point](../deploy/scripts/leonardo-training-smoke.py),
+[the batch script](../deploy/scripts/leonardo-training-smoke.sbatch), and the
+OVLAB source trees in an empty `source/` directory. Copy each package directory
+from its `src/` into `benchctl/`, `core/`, `execution-sdk/` or `policy-sdk/` in
+that directory, respectively. Create a sibling `evidence/` directory and
+generate `source/source.sha256` with `sha256sum` over the staged files, excluding
+the manifest itself. From `source/` on Leonardo, submit against an existing
+verified SIF with PyTorch and NCCL.
+
+```bash
+job=$(sbatch --parsable --account="$account" --partition=boost_usr_prod \
+  --qos=boost_qos_dbg leonardo-training-smoke.sbatch start "$image" "$digest")
+sbatch --account="$account" --partition=boost_usr_prod --qos=boost_qos_dbg \
+  --dependency="afterok:${job%%;*}" --kill-on-invalid-dep=yes \
+  leonardo-training-smoke.sbatch finish "$image" "$digest"
+```

@@ -35,6 +35,13 @@ declared dependency results and returns the existing canonical `MetricResult`.
 Run-scope scheduling and canonical persistence require orchestrator support;
 declaring a run metric alone does not activate that execution path.
 
+Providers can also implement the optional `PairedSuccessModule` capability.
+The `compare_paired_success` hook receives two inputs with a run ID, a shared
+benchmark-plan ID, and authoritative boolean outcomes keyed by task and
+rollout. Each outcome also records its seed and initial-state ID. The caller
+supplies the independently verified complete pair roster. The hook returns a
+JSON-compatible derived result with its scientific method identity and settings.
+
 No standard metric implementation lives in this package. Canonical metric result
 types remain owned by `ovlab_metrics`, including unavailable/insufficient/error
 statuses. New module runtime activation and source freezing are orchestrator
