@@ -143,3 +143,9 @@ Před rozšířením matice kvantizace má prioritu reprodukce původních exper
 Před porovnáním celých politik je potřeba zvolit historické `explicit-blockdiag-v1` v pluginu QuIC‑PEFT a připnout jeho identitu v receptu. Historický LoRA manifest vyžaduje ověřený převod doplňující otisky základních vah. Převod musí zachovat bajty adaptéru a akční hlavy a ověřit původní hash celého checkpointu. Potom lze ve stejném obrazu na A100 porovnat předzpracované vstupy, logity či chunky akcí a kroky tréninku. Přesná shoda trajektorií vyžaduje nový záznam akcí a počátečních stavů v obou runtimes. Archivní epizody uchovávají výsledky, klíče úlohy a čísla pokusů.
 
 Skripty a surová evidence jsou ve workspace v `runs/reproducibility-2026-12-09/`. Klíčové soubory jsou `peft-trained-layers.json`, `quic-math-original/summary.json`, `wc-gpu/summary.json` a `archived-outcomes.json`.
+
+### QuIC‑PEFT s kernelem z Leonarda
+
+Nasazený `fast_compound.py` na Leonardu má SHA‑256 `5bab9d41360db435a6ecdca33d8205b5404a117fca8d23d3c270421620ccb52b`. Stejný soubor je v Cinece a v referenčním manifestu tréninku B1‑ALLM. Implementaci `explicit-blockdiag-v1` poskytuje `quic-peft-vla` `7aa4904`. `openvla-quic` `9e0288c` ji používá pro nový trénink a při načtení obnoví režim z adaptéru. Výchozí profil OVLAB ji vybírá přes `training.peft.compound_application`. Trénovací plán a finalizovaný adaptér musí uvádět stejný režim. Sdílená podpora je v `0e38c20`, integrace a připnuté zdroje v pluginu `b95867f`.
+
+Původní plný adaptér B1‑ALLM se stejnou akční hlavou a stejným modelem OpenVLA‑7B vrátil na RTX 4090 bitově shodné akce ve třech cestách. Porovnali jsme historický kernel, nový samostatný upstream a skutečný OVLAB provider na čtyřech snímcích LIBERO s výstupem `4 × 8 × 7`. Výstupy i gradienty na třech skutečných vrstvách se rovněž shodují po bajtech. Evidence je v `runs/quic-leonardo-kernel-2026-12-09/`.
