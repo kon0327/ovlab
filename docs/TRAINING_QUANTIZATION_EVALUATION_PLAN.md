@@ -81,15 +81,50 @@ Akceptace druhého průchodu zahrnuje nezávislou revizi hranic pluginů a kompa
 - Na RTX 4090 prošel export i načtení artefaktů RTN a GPTQ pro jednu vrstvu DINOv2 MLP v OpenVLA‑7B. GPTQ použil dva kalibrační snímky. Offline srovnání obou metod použilo dva snímky z oddělených validačních epizod LIBERO‑10. Běžný policy adaptér ověřil identitu každého artefaktu a reportoval použitou metodu.
 - Skutečný LIBERO simulátor opakovaně vrátil stejnou identitu resetu pro stejný počáteční stav a odlišnou identitu pro jiný stav. `ovlab eval compare` prošel nad dvojicí zapečetěných testovacích běhů vytvořených nezávislým benchmarkem.
 
-K dalšímu průchodu patří PTQ jako producent `checkpoint_from`, indexovatelná trénovací data pro resume přímo v OpenVLA a QAT.
+Na zapojení pluginů navázala kvalifikace na Leonardu a samostatné implementační průchody popsané níže.
 
 ### Leonardo a dvě GPU — 8. 12. 2026
 
 - OVLAB na jednom uzlu Leonardo spustil připnutý Singularity obraz se dvěma A100 a ověřil DDP/NCCL s malým testovacím trainerem. Job `66714147` dokončil osm kroků reference a uložil přerušený stav po kroku 4. Job `66714149` převzal checkpoint, obnovil pozici dat a stavy obou ranků a dokončil běh s bitově stejnými váhami i metrikami. Prošel warmup, kosinový LR pro dvě skupiny, normy a ořez po skupinách.
-- Hranice OpenVLA integrace nadále zahrnuje DDP přímo v traineru, vazbu na obnovitelná indexovatelná data, odeslání signálu Slurmu do produkčního traineru a úplný workflow s finalizací. [Evidence, kontrolní součty a postup opakování](HPC_EXECUTION.md#leonardo-two-gpu-training-smoke--2026-12-08).
+- Na Leonardu zbývá kvalifikace DDP přímo v OpenVLA traineru, přenos varovného signálu Slurmu do produkčního workeru a běh plného kontejnerového workflow s aktualizovanými pluginy. [Evidence, kontrolní součty a postup opakování](HPC_EXECUTION.md#leonardo-two-gpu-training-smoke--2026-12-08).
 
 ### Navazující implementace
 
 - OpenVLA reference i OpenVLA‑QuIC mají opt-in diskový index RLDS snímků a obnovují optimizer, RNG a kurzor na hranici kroku. GPU kontrola na skutečných datech potvrdila dokončení a finalizaci po restartu, shodu pořadí dávek a LR. Dva čerstvé běhy vykázaly numerický rozdíl gradientu už v kroku 1 s výchozím backendem i s `training.attention_backend: eager`. CPU kontrola ověřila bitovou shodu.
 - RTN/GPTQ produkují odvozený checkpoint ve stávající fázi `train`. `checkpoint_from` váže ověřený obsah overlaye i původní checkpoint a procesor. RTN používá prázdný datový vstup. GPTQ používá trénovací epizody z vybrané RLDS partition. V kombinaci s oficiálním checkpointem LIBERO‑10 je potřeba vybrat merged LoRA policy.
 - QAT INT3 inicializuje FP32 master váhy z finalizovaného GPTQ a používá jeho pevná BF16 měřítka a STE. Trénuje jen zvolené husté váhy pomocí CE na akčních tokenech. Z periodické validace vybere nejlepší stav a exportuje jej stejnou cestou jako PTQ. Lokální GPU smoke prošel od GPTQ přes dva kroky QAT po načtení artefaktu. Zahrnoval jednu vrstvu DINOv2 MLP.
+
+### Druhá revize rozšíření
+
+- RTN zapsalo odvozený checkpoint `checkpoint-5f48b5a454af118defa17cf7640b81d6`. Běh ověřil kanonickou vazbu `checkpoint_from` i načtení vah. Nový test současně hlídá klasifikaci dense checkpointů a merged LoRA ve skutečném registru.
+- GPTQ INT3 zapsal `checkpoint-981146b6b653439110f1a995f43a4291`. QAT po `SIGUSR1` pokračovalo od druhého kroku a zapsalo `checkpoint-5d2f1f6430cb7115c56f354373e20291`. Záznamy z nepřerušené a obnovené varianty mají stejné indexy, LR, trénovací i validační ztráty a vybraný krok. Normy gradientu se lišily už v prvním čerstvém kroku. Porovnání zabalených vah našlo rozdíl o jednu kvantizační úroveň v jediném z 4 194 304 kódů. Finalizace ověřuje i trénovací partition a offline srovnání chrání před překryvem trénovacích epizod.
+- Na dvou snímcích ověřené validační epizody stejné sady naměřilo teacher-forced srovnání vůči BF16 průměrné KL `0.000343425` pro GPTQ a `0.000187086` pro QAT. Zabalené tenzory obou variant mají stejný rozpočet 1 646 592 bajtů pro jednu vrstvu. Velikost vzorku slouží ke kontrole integrace.
+- Cílená sada tréninku, runneru, metrik, execution backendu a vazeb checkpointů měla 405 úspěšných testů a jedno očekávané přeskočení pro starší připnutou verzi LIBERO. Samostatně prošlo osm testů backendu a 46 kontrol s vývojovým registrem pluginů. Širší sada měla 1661 úspěšných a 22 neúspěšných testů. Cílená sada ověřila tři následné opravy kontrol. Sedm dalších případů prošlo s povoleným lokálním socketem a vypnutým zápisem bytecodu do testovacích checkoutů. Zbývajících 12 selhání se opakovalo v izolované kopii výchozí revize `1112b3e`.
+
+### Párový pilot LIBERO‑10 — 9. 12. 2026
+
+Pilot používá oficiální merged LoRA checkpoint OpenVLA‑7B a overlaye RTN INT4, GPTQ INT3 a QAT INT3 na jedné vrstvě DINOv2 MLP. QAT pochází z obnoveného běhu. Kvůli běhovému rozpočtu jsme zvolili jeden pokus pro každou z úloh `libero/10/0` a `libero/10/1` a limit 160 kroků na pokus. Všechny varianty v daném prostředí sdílejí seedy i otisky počátečních stavů. Overlaye se při načtení rozbalují do BF16.
+
+- Lokálně na RTX 4090 bez kontejneru vyšly dva časové limity u každé varianty. OVLAB před sestavením kanonického BF16 běhu při restartu ověřil a převzal už uložený první blok. Všechny čtyři běhy prošly kontrolou integrity a shody párového protokolu. Srovnání GPTQ–QAT má dva souhlasné neúspěchy, žádný nesouhlasný pár a ΔSR 0 procentních bodů.
+- Leonardo job `66767659` dokončil čtyři varianty za 5 minut a 36 sekund. Slurm přidělil dvě A100 dvěma souběžným krokům. Každý krok provozoval policy a EGL simulátor v oddělených Singularity kontejnerech přes Unix socket. Pilot připojil ověřené zdrojové soubory a overlaye k dříve připnutým runtime obrazům. Ověřené identity vah odpovídají lokálnímu pilotu. Také tady měly všechny varianty dva časové limity a párový výpočet GPTQ–QAT má ΔSR 0 procentních bodů.
+- Leonardo job `66767906` zopakoval čtyři varianty s referenčním limitem 520 kroků a deseti stabilizačními kroky. Slurm zaznamenal dvě různé fyzické alokace GPU. Běh dokončil všech osm epizod za 6 minut a 42 sekund. Ověření potvrdilo shodu seedů, počátečních stavů, checkpointu a overlayů v rámci protokolu.
+
+| Varianta | Úspěchy při 520 krocích | Akce do úspěchu `libero/10/0` | Akce do úspěchu `libero/10/1` |
+| --- | ---: | ---: | ---: |
+| BF16 | 2/2 | 278 | 223 |
+| RTN INT4 | 2/2 | 273 | 285 |
+| GPTQ INT3 | 2/2 | 255 | 251 |
+| QAT INT3 | 2/2 | 257 | 239 |
+
+Všechny čtyři párové výpočty delšího běhu mají dva souhlasné úspěchy, nula nesouhlasných párů a ΔSR 0 procentních bodů. Výsledek pokrývá první reset dvou úloh a kvantizaci jedné vrstvy. Pro odhad vlivu na úspěšnost celé sady je potřeba více úloh, resetů a kvantizovaných vrstev.
+
+Kanonické běhy, párové výsledky, konfigurace pilotu a evidence Slurmu jsou ve workspace v `runs/qualification-2026-12-09/`. Každé prostředí a každý protokol se vyhodnocují zvlášť. Tento příkaz reprodukuje GPTQ–QAT srovnání delšího běhu.
+
+```bash
+evidence="$PWD/runs/qualification-2026-12-09/leonardo-520"
+OVLAB_RUNS_ROOT="$evidence/runs" ./ovlab eval compare \
+  "$evidence/runs/$(cat "$evidence/gptq.path")" \
+  "$evidence/runs/$(cat "$evidence/qat.path")" \
+  --provider module:metric:metrics-standard/task-success \
+  --bootstrap-replicates 1000 --json
+```
