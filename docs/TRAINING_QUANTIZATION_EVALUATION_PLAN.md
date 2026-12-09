@@ -128,3 +128,18 @@ OVLAB_RUNS_ROOT="$evidence/runs" ./ovlab eval compare \
   --provider module:metric:metrics-standard/task-success \
   --bootstrap-replicates 1000 --json
 ```
+
+## Bitová shoda s původními experimenty — 9. 12. 2026
+
+Před rozšířením matice kvantizace má prioritu reprodukce původních experimentů. Bitová kontrola porovnává vždy stejnou metodu, stejný checkpoint a stejný vstup v původní a současné implementaci.
+
+| Kontrola | Výsledek |
+| --- | --- |
+| LoRA `B0-L32M`, původní kód a OVLAB | Na RTX 4090 mají tři skutečné vrstvy modelu OpenVLA‑7B s archivními trénovanými tenzory bitově shodné výstupy i gradienty. Samostatný čtyřkrokový CPU test potvrdil také shodu inicializace, aktualizací a souboru s tenzory. |
+| QuIC‑PEFT `B1-ALLM`, historický `fast_compound` a knihovní cesta OVLABu | Na stejných třech vrstvách s archivními tenzory se liší výstupy i gradienty. Největší absolutní rozdíl výstupů byl `0.0625`. Historický manifest potvrzuje `explicit-blockdiag-v1` a SHA skutečně použitého souboru `fast_compound.py`. Pět původních běhů QuIC s matematickou SDPA má shodné pořadí dat, binární hodnoty všech 600 ztrát i SHA souboru adaptéru. |
+| QuIC‑WC L512 INT8 + LoRA r8 a ASVD r198 | Leonardo job `66806796` obnovil z archivních artefaktů všech 46 referenčních otisků pro každou variantu. Původní a současný kód QuIC‑WC rekonstruovaly shodné BF16 bajty vah v každé vrstvě. Kontrola použila původní Singularity obraz se shodným SHA. |
+| Přepočet historických výsledků | Na 500 párech LIBERO‑10 znovu vyšlo QuIC‑PEFT `390/500` proti LoRA `335/500` a QuIC‑WC `244/500` proti ASVD `197/500`. ΔSR a počty nesouhlasných párů jsou shodné s přepočtem z původních epizod. Historický report QuIC‑B a standardní metrický modul OVLABu používají odlišný numerický výpočet McNemarovy p‑hodnoty. Zaznamenaný absolutní rozdíl je `1.93e-18`. |
+
+Před porovnáním celých politik je potřeba zvolit historické `explicit-blockdiag-v1` v pluginu QuIC‑PEFT a připnout jeho identitu v receptu. Historický LoRA manifest vyžaduje ověřený převod doplňující otisky základních vah. Převod musí zachovat bajty adaptéru a akční hlavy a ověřit původní hash celého checkpointu. Potom lze ve stejném obrazu na A100 porovnat předzpracované vstupy, logity či chunky akcí a kroky tréninku. Přesná shoda trajektorií vyžaduje nový záznam akcí a počátečních stavů v obou runtimes. Archivní epizody uchovávají výsledky, klíče úlohy a čísla pokusů.
+
+Skripty a surová evidence jsou ve workspace v `runs/reproducibility-2026-12-09/`. Klíčové soubory jsou `peft-trained-layers.json`, `quic-math-original/summary.json`, `wc-gpu/summary.json` a `archived-outcomes.json`.
