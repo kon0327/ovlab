@@ -195,6 +195,14 @@ class TrainingPlanner:
     def resolve_dataset(self, profile, **options):
         return self._dataset(profile, **options)
 
+    def resolve_training_input(self, checkpoint_id):
+        """Resolve an explicitly selected immutable result from an earlier training run."""
+        from .training_runs import CheckpointBundleStore
+
+        store = CheckpointBundleStore(self.model_data_root)
+        store.verify(checkpoint_id)
+        return store.inspect(checkpoint_id)
+
     def estimate_vram(self, profile):
         return self._estimated_vram(profile)
 
