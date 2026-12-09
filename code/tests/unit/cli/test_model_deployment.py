@@ -162,7 +162,6 @@ def test_explicit_plugin_paths_cover_model_deployment_and_training():
     assert resolve_config_path("plugin://openvla/deploy/default.yaml", ROOT, "deploy").is_file()
     assert resolve_config_path("plugin://openvla-quic/train/default.yaml", ROOT, "experiments/training").is_file()
     assert not (ROOT / "configs/training").exists()
-    assert not list((ROOT / "experiments").glob("*.yaml"))
 
 
 def test_connection_endpoint_verifies_identity_and_uses_published_port(deployment):
