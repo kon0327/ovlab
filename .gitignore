@@ -49,3 +49,8 @@ dist/
 
 # Stable advisory locks for atomic extension registry writes
 .*.ovlab.lock
+
+# Ignore agents folders
+/.agents/
+/.aws/
+/.codex/
