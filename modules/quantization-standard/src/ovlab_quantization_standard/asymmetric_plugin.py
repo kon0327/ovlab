@@ -28,6 +28,10 @@ class AsymmetricModule(QuantizationModule):
         return normalized
 
     def create_quantizer(self, settings):
+        if self.definition.mode == "qat":
+            from .asymmetric_qat import FixedAsymmetricQAT
+
+            return FixedAsymmetricQAT(settings["group_size"])
         return AsymmetricPTQ(self.definition.method, settings)
 
 
@@ -52,3 +56,4 @@ class AsymmetricPTQ:
 rtn_asymmetric = AsymmetricModule("rtn", "ptq", "none")
 gptq_asymmetric = AsymmetricModule("gptq", "ptq", "sequential")
 awq_asymmetric = AsymmetricModule("awq", "ptq", "shared-dense-inputs")
+qat_fixed_asymmetric = AsymmetricModule("qat", "qat", "fixed-affine-from-checkpoint/v1")

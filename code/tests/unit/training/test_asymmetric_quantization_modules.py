@@ -81,3 +81,57 @@ def test_frozen_asymmetric_providers_reload_ragged_linear_weights(tmp_path, meth
     with pytest.raises(ValueError, match="invalid affine values"):
         runtime.apply(base, wrong, record, targets=TARGETS)
     assert not torch.equal(base.q_proj.weight, work.q_proj.weight)
+
+
+@pytest.mark.parametrize("method", ["gptq", "awq"])
+def test_asymmetric_qat_preserves_lattice_and_awq_on_reload(tmp_path, method):
+    from ovlab_policy_sdk.training_optimization import LearningRateSchedule
+    from ovlab_policy_sdk.training_resume import TrainingRecovery, recovery_lock
+
+    runtime, base, work, samples, tensors, record = _calibrate(tmp_path, method)
+    qat = _runtime(tmp_path, "qat-fixed", "qat")
+    name = "q_proj"
+    layer = work.get_submodule(name)
+    parameters = qat.initialize(tensors, name, layer.weight.shape, method=method,
+                                layer=record["layers"][name], device=layer.weight.device)
+    master, *fixed = parameters
+    master.requires_grad_()
+    before = qat.encode(master, *fixed, name=name)
+    assert all(torch.equal(value, tensors[key]) for key, value in before.items())
+    assert torch.equal(qat.fake_quantize(master, *fixed), layer.weight)
+    optimizer = torch.optim.AdamW([master], lr=0.07)
+    schedule = LearningRateSchedule(3, "cosine", warmup_steps=1, min_lr_ratio=0.1)
+
+    def update(parameter, state, step):
+        state.param_groups[0]["lr"] = 0.07 * schedule.factor(step)
+        state.zero_grad(set_to_none=True)
+        fake = torch.nn.functional.linear(samples[step - 1], qat.fake_quantize(parameter, *fixed), layer.bias)
+        fake.float().square().mean().backward()
+        state.step()
+
+    update(master, optimizer, 1)
+    assert master.grad.dtype == torch.float32 and master.grad.abs().sum() > 0
+    contract = {"method": method, "schedule": schedule.document()}
+    recovery = TrainingRecovery(tmp_path, contract, every_steps=1)
+    (tmp_path / "metrics.jsonl").touch()
+    with recovery_lock(tmp_path):
+        recovery.checkpoint(1, lambda path: torch.save({"master": master.detach(), "optimizer": optimizer.state_dict()}, path))
+    for step in (2, 3):
+        update(master, optimizer, step)
+    with recovery_lock(tmp_path):
+        point = TrainingRecovery(tmp_path, contract, every_steps=1).restore()
+    saved = torch.load(point.path, weights_only=True)
+    resumed = saved["master"].requires_grad_()
+    resumed_optimizer = torch.optim.AdamW([resumed])
+    resumed_optimizer.load_state_dict(saved["optimizer"])
+    for step in range(point.step + 1, 4):
+        update(resumed, resumed_optimizer, step)
+    assert torch.equal(master, resumed)
+    assert optimizer.param_groups[0]["lr"] == resumed_optimizer.param_groups[0]["lr"]
+    updated = qat.encode(master, *fixed, name=name)
+    resumed_tensors = qat.encode(resumed, *fixed, name=name)
+    assert all(torch.equal(value, resumed_tensors[key]) for key, value in updated.items())
+    runtime.apply(base, {**tensors, **updated}, record, targets=TARGETS)
+    assert torch.equal(base.q_proj.weight, qat.fake_quantize(master, *fixed))
+    for key in before.keys() - {f"{name}.qweight"}:
+        assert torch.equal(before[key], updated[key])

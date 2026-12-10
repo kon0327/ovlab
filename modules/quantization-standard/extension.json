@@ -47,6 +47,13 @@
       "entrypoint": "ovlab_quantization_standard.asymmetric_plugin:awq_asymmetric",
       "runtime_status": "implemented",
       "sources": []
+    },
+    "qat-fixed-asymmetric": {
+      "kind": "quantization",
+      "api_version": "1",
+      "entrypoint": "ovlab_quantization_standard.asymmetric_plugin:qat_fixed_asymmetric",
+      "runtime_status": "implemented",
+      "sources": []
     }
   }
 }

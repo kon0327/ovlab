@@ -34,3 +34,9 @@ callback. GPTQ changes each completed input group before the next calibration
 forward. AWQ records all groups from the dense model before replacing weights.
 Targets unused by calibration use RTN. An executed AWQ group with exclusively
 zero inputs also uses RTN.
+
+`qat-fixed-asymmetric` initializes from GPTQ or AWQ codes and preserves their
+FP16 scales, zero points and optional FP32 channel scales. It exposes FP32
+master weights in the quantized domain, an export-equivalent forward with a
+straight-through gradient and an encoder for the same INT4 format. The model
+trainer owns the optimizer, data cursor and master weights saved for recovery.
