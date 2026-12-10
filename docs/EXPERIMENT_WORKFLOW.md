@@ -87,6 +87,18 @@ dependency cycles fail planning. An unsuccessful or unfinalized training phase
 prevents evaluation; there is no fallback to the profile's reference weights.
 Without `checkpoint_from`, an evaluation uses its explicitly configured model.
 
+A trainer that supports checkpoint inputs can use the same field on its
+training phase. For OpenVLA QAT, the producer must be GPTQ with the same base,
+bit width and group size. The workflow supplies the finalized checkpoint ID
+when the QAT phase starts.
+
+```yaml
+config:
+  train:
+    profile: plugin://openvla/train/qat-int3.yaml
+    checkpoint_from: gptq
+```
+
 QuIC receives the newly finalized adapter path, hashes, base revision and
 normalization contract. LoRA is merged with its verified base on CPU in the
 offline `policy-openvla` image before inference quantization. Full, 8bit and 4bit
@@ -129,6 +141,7 @@ if a later phase or reporting operation fails.
 | `reporting.config` | Required root report module configuration for overview, training and comparisons. Evaluation reports select their own `config.evaluate.patch.reporting.config`. |
 | `id`, `name` | Portable ID and readable title. `id` is required at every node; `name` at the root. |
 | `config.train.profile` | Training document path or `plugin://MODEL/train/default.yaml`. |
+| `config.train.checkpoint_from` | Root-relative training node that provides a verified initialization checkpoint. The receiving trainer must support the producer. |
 | `config.evaluate.profile` | Evaluation document path or `plugin://MODEL/evaluate/default.yaml`. |
 | `config.evaluate.checkpoint_from` | Root-relative training node whose finalized output this evaluation uses; inherited by descendants. `""` selects the root. |
 | `config.train.patch` | Changes fields in the resolved training profile, such as `dataset`, `model`, `training` or `resources`. |

@@ -50,11 +50,49 @@ def _data_root(repository_root, environment):
         'OVLAB_DATA_ROOT', repository_root.parent / 'ovlab-data'))).expanduser().resolve()
 
 
-def verify_saved_binding(repository_root, environment, configured, proof, nodes, runs_root,
-                         experiment_id, binding_file, verified_checkpoints, planned_training_profile):
-    """Check persisted handoff identity against canonical training and checkpoint evidence."""
-    if not isinstance(proof, dict) or proof.get('source_node') != configured['checkpoint_from']:
-        raise CheckpointResolutionError('missing or incorrect source checkpoint binding')
+def bind_checkpoint_input(repository_root, environment, configuration, record, *, runs_root, experiment_id,
+                          expected_profile):
+    """Resolve the scheduled source run and give its verified output to the consumer."""
+    from .run_references import resolve_run_reference_tree
+    from .training_plugins import backend_for_profile
+    from .training_profiles import TrainingProfile
+
+    source = configuration["checkpoint_from"]
+    run_id = record.get("run_id") if isinstance(record, dict) else None
+    if not isinstance(run_id, str) or Path(run_id).parts != (run_id,) or run_id in {".", ".."}:
+        raise CheckpointResolutionError("checkpoint input has no completed source training run")
+    scope = ExperimentScope(experiment_id, tuple(source.split("/")) if source else ())
+    parent = scope.runs_root(runs_root, "train")
+    run = resolve_run_reference_tree(runs_root, str(parent / run_id), category="train")
+    if run.path.parent != parent:
+        raise CheckpointResolutionError("checkpoint source run is outside its workflow node")
+    data_root = _data_root(repository_root, environment)
+    runs = TrainingRunStore(data_root, training_runs_root=parent)
+    runs.verify(run.path.name)
+    training = runs.inspect(run.path.name)
+    profile = training["plan"]["scientific"]["profile"]
+    result = training["result"]
+    if profile != expected_profile or result.get("status") != "completed" or not result.get("checkpoint_id"):
+        raise CheckpointResolutionError("source training did not finalize a checkpoint for the planned profile")
+    store = CheckpointBundleStore(data_root)
+    checkpoint_id = result["checkpoint_id"]
+    store.verify(checkpoint_id)
+    inspection = store.inspect(checkpoint_id)
+    consumer = configuration["document"]
+    backend = backend_for_profile(consumer, repository_root)
+    backend.validate_checkpoint_input(consumer, profile)
+    document = TrainingProfile.from_document(backend.bind_checkpoint_input(consumer, inspection["checkpoint"])).as_dict()
+    bound = {**configuration, "document": document}
+    proof = {
+        "source_node": source, "source_run_id": run.path.name, "checkpoint_id": checkpoint_id,
+        "checkpoint_manifest_sha256": sha256_file(Path(inspection["host_path"]) / "manifest.json"),
+        "training_profile_sha256": hashlib.sha256(canonical_json(profile)).hexdigest(),
+        "configuration_sha256": hashlib.sha256(canonical_json(bound)).hexdigest(),
+    }
+    return bound, proof
+
+
+def read_binding_snapshot(runs_root, binding_file):
     current = runs_root
     for part in binding_file.relative_to(runs_root).parts:
         current = current / part
@@ -62,7 +100,15 @@ def verify_saved_binding(repository_root, environment, configured, proof, nodes,
             raise CheckpointResolutionError('checkpoint binding snapshot contains a symbolic link')
     if not binding_file.is_file():
         raise CheckpointResolutionError('checkpoint binding snapshot is unavailable')
-    saved = json.loads(binding_file.read_text())
+    return json.loads(binding_file.read_text())
+
+
+def verify_saved_binding(repository_root, environment, configured, proof, nodes, runs_root,
+                         experiment_id, binding_file, verified_checkpoints, planned_training_profile):
+    """Check persisted handoff identity against canonical training and checkpoint evidence."""
+    if not isinstance(proof, dict) or proof.get('source_node') != configured['checkpoint_from']:
+        raise CheckpointResolutionError('missing or incorrect source checkpoint binding')
+    saved = read_binding_snapshot(runs_root, binding_file)
     configuration = saved.get('configuration')
     if (not isinstance(configuration, dict) or configuration.get('checkpoint_from') != configured['checkpoint_from'] or
             saved.get('binding') != proof or hashlib.sha256(canonical_json(configuration)).hexdigest() != proof.get('configuration_sha256')):

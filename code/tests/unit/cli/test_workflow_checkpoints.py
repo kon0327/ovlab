@@ -136,6 +136,38 @@ def evaluation(resources, *, method='lora', source='lora'):
     return configuration
 
 
+def test_training_consumer_gets_verified_checkpoint_from_another_node(resources, monkeypatch):
+    from ovlab_benchctl import training_plugins
+
+    profile, record = trained(resources)
+
+    class Consumer:
+        def validate_profile(self, document):
+            return document
+
+        def validate_checkpoint_input(self, document, producer):
+            assert producer == profile
+
+        def bind_checkpoint_input(self, document, checkpoint):
+            return {**document, "input_checkpoint_id": checkpoint["checkpoint_id"]}
+
+    monkeypatch.setattr(training_plugins, "backend_for_profile", lambda *args, **kwargs: Consumer())
+    options = dict(runs_root=resources.data / "runs", experiment_id="study", expected_profile=profile)
+    configuration = {"checkpoint_from": "lora", "document": profile}
+    bound, proof = handoff.bind_checkpoint_input(resources.repository, resources.environment, configuration, record, **options)
+    assert bound["document"]["input_checkpoint_id"] == proof["checkpoint_id"]
+    assert proof["source_run_id"] == record["run_id"]
+    assert proof["checkpoint_manifest_sha256"] == sha256_file(
+        resources.data / "checkpoints/local" / proof["checkpoint_id"] / "manifest.json")
+    weights = resources.data / "checkpoints/local" / proof["checkpoint_id"] / "weights-or-adapter/adapter_model.safetensors"
+    weights.parent.chmod(0o750)
+    weights.unlink()
+    weights.write_bytes(b"corrupted")
+    from ovlab_policy_sdk.training_errors import CheckpointBundleError
+    with pytest.raises(CheckpointBundleError, match="integrity failure"):
+        handoff.bind_checkpoint_input(resources.repository, resources.environment, configuration, record, **options)
+
+
 class Converter:
     def __init__(self, *, fail=False):
         self.merges, self.fail = 0, fail

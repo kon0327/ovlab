@@ -245,6 +245,36 @@ def test_dependency_cycle_is_rejected(tmp_path):
         ExperimentWorkflow(ROOT).plan(_write(tmp_path, spec))
 
 
+def test_training_checkpoint_dependency_orders_nodes_and_rejects_cycles(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from ovlab_benchctl import training_plugins
+
+    original = training_plugins.backend_for_profile
+    checked = []
+
+    def backend(doc, repository_root=None):
+        implementation = original(doc, repository_root)
+        return SimpleNamespace(
+            validate_profile=implementation.validate_profile,
+            validate_profile_template=implementation.validate_profile_template,
+            validate_checkpoint_input=lambda target, source: checked.append((target, source)),
+        )
+
+    monkeypatch.setattr(training_plugins, "backend_for_profile", backend)
+    spec = _spec()
+    spec["children"] = [
+        {"id": "consumer", "execute": ["train"], "config": {"train": {"checkpoint_from": "producer"}}},
+        {"id": "producer", "execute": ["train"]},
+    ]
+    workflow = ExperimentWorkflow(ROOT)
+    path = _write(tmp_path, spec)
+    assert workflow.plan(path)["steps"] == [{"node": "producer", "phase": "train"}, {"node": "consumer", "phase": "train"}]
+    assert len(checked) == 1
+    spec["children"][1]["config"] = {"train": {"checkpoint_from": "consumer"}}
+    with pytest.raises(ExperimentSpecError, match="cycle"):
+        workflow.plan(_write(tmp_path, spec))
+
+
 def test_run_scopes_children_publishes_grouped_and_cleans_ephemeral_yaml(tmp_path):
     spec = _spec()
     spec.pop("config")

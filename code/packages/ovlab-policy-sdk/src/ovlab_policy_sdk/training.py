@@ -86,6 +86,14 @@ class TrainingPlugin(ABC):
         """Accept only a format and calibration protocol that this trainer can drive."""
         raise PolicyPluginCompatibilityError("this trainer does not support quantization modules")
 
+    def validate_checkpoint_input(self, profile: Mapping, producer: Mapping):
+        """Check that the producer's training profile can initialize this trainer."""
+        raise PolicyPluginCompatibilityError("this trainer does not accept a checkpoint input")
+
+    def bind_checkpoint_input(self, profile: Mapping, checkpoint: Mapping) -> Mapping:
+        """Bind the verified checkpoint to the model-specific training profile."""
+        raise PolicyPluginCompatibilityError("this trainer does not accept a checkpoint input")
+
     def bind_training_checkpoint(self, *args, **kwargs):
         raise PolicyPluginCompatibilityError("this trainer does not support evaluation checkpoint binding")
 

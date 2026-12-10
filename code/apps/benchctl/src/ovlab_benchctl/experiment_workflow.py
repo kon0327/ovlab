@@ -151,7 +151,9 @@ def _spec_hash(document):
 def _validate_config(config, label):
     _keys(config, _PHASES, (), label)
     for phase, value in config.items():
-        allowed = ("profile", "patch", "component_patches", "checkpoint_from") if phase == "evaluate" else ("profile", "patch")
+        allowed = ("profile", "patch", "checkpoint_from")
+        if phase == "evaluate":
+            allowed += ("component_patches",)
         _keys(value, allowed, (), f"{label}.{phase}")
         if "profile" in value and (not isinstance(value["profile"], str) or not value["profile"]):
             raise ExperimentSpecError(f"{label}.{phase}.profile must be a nonempty path/name")
@@ -259,7 +261,7 @@ def _dependency_graph(nodes, selected):
         if phase == "evaluate" and (path, "train") in tasks:
             edges[(path, phase)].add((path, "train"))
         configuration = node.get("configuration", {}).get(phase, {})
-        if phase == "evaluate" and "checkpoint_from" in configuration:
+        if "checkpoint_from" in configuration:
             source = (configuration["checkpoint_from"], "train")
             if source not in tasks:
                 raise ExperimentSpecError(f"{path or '<root>'} checkpoint_from refers to an unselected/missing training phase {source}")
@@ -430,7 +432,11 @@ class ExperimentWorkflow:
         for _, patch in state["patches"]:
             document = _merge(document, patch)
         if phase == "train":
-            document = dict(TrainingProfile.from_document(document).document)
+            if "checkpoint_from" in state:
+                from .training_plugins import backend_for_profile
+                document = dict(backend_for_profile(document, self.repository_root).validate_profile_template(document))
+            else:
+                document = TrainingProfile.from_document(document).as_dict()
         else:
             if "extends" in document:
                 document.pop("extends")
@@ -519,9 +525,17 @@ class ExperimentWorkflow:
             })
         steps = _topological_steps(nodes, selected)
         by_path = {item["path"]: item for item in nodes}
+        from .training_plugins import backend_for_profile
         for item in nodes:
+            if item["path"] not in selected:
+                continue
+            training = item["configuration"].get("train", {})
+            if "train" in item["execute"] and "checkpoint_from" in training:
+                producer = by_path[training["checkpoint_from"]]["configuration"]["train"]["document"]
+                consumer = training["document"]
+                backend_for_profile(consumer, self.repository_root).validate_checkpoint_input(consumer, producer)
             evaluation = item["configuration"].get("evaluate", {})
-            if item['path'] not in selected or "evaluate" not in item["execute"] or "checkpoint_from" not in evaluation:
+            if "evaluate" not in item["execute"] or "checkpoint_from" not in evaluation:
                 continue
             training = by_path[evaluation["checkpoint_from"]]["configuration"]["train"]["document"]
             if "deployment" not in evaluation['document']:
@@ -608,6 +622,7 @@ class ExperimentWorkflow:
                     except ProcessLookupError:
                         pass
 
+    @with_registry
     def _execute_step(self, instance, node_path, phase, item, runs_root, exports_root):
         record = None
         try:
@@ -617,16 +632,18 @@ class ExperimentWorkflow:
                 OVLAB_EXPERIMENT_ID=instance, OVLAB_EXPERIMENT_NODE=node_path,
             )
             binding = None
-            if phase == "evaluate" and "checkpoint_from" in configuration:
-                from .workflow_checkpoints import bind_training_checkpoint
-                configuration, binding, overrides = bind_training_checkpoint(
-                    self.repository_root, self.environment, configuration,
-                    item.get("_checkpoint_record"), runs_root=runs_root,
-                    experiment_id=instance, bundle=self.bundle,
-                    expected_profile=item.get("_checkpoint_training_profile"),
-                )
-                env.update(overrides)
-                binding_path = runs_root / instance / ".experiment" / "checkpoint-bindings"
+            if "checkpoint_from" in configuration:
+                from .workflow_checkpoints import bind_checkpoint_input, bind_training_checkpoint
+                arguments = (self.repository_root, self.environment, configuration, item.get("_checkpoint_record"))
+                options = {"runs_root": runs_root, "experiment_id": instance,
+                           "expected_profile": item.get("_checkpoint_training_profile")}
+                if phase == "train":
+                    configuration, binding = bind_checkpoint_input(*arguments, **options)
+                else:
+                    configuration, binding, overrides = bind_training_checkpoint(*arguments, bundle=self.bundle, **options)
+                    env.update(overrides)
+                directory = "training-checkpoint-bindings" if phase == "train" else "checkpoint-bindings"
+                binding_path = runs_root / instance / ".experiment" / directory
                 parts = ["nodes", *node_path.split("/")] if node_path else ["root"]
                 binding_path = binding_path.joinpath(*parts[:-1], parts[-1] + ".json")
                 _write_json(binding_path, {"binding": binding, "configuration": configuration})
@@ -654,6 +671,8 @@ class ExperimentWorkflow:
             record = {"run_id": run_id, "run_path": run_path, "result": child}
             if binding is not None:
                 record["checkpoint_binding"] = binding
+                if phase == "train":
+                    record["bound_training_profile"] = configuration["document"]
             if phase == "train":
                 record["isolated_export"] = self._invoke([
                     "export", "isolated", "--category", "train", "--run", run_id,
@@ -716,10 +735,12 @@ class ExperimentWorkflow:
                                 item = deepcopy(nodes[node_path])
                                 item["_reporting"] = plan["reporting"]
                                 configuration = item["configuration"][phase]
-                                if phase == "evaluate" and "checkpoint_from" in configuration:
+                                if "checkpoint_from" in configuration:
                                     source = configuration["checkpoint_from"]
-                                    item["_checkpoint_record"] = deepcopy(result.get("nodes", {}).get(source, {}).get("train"))
-                                    item["_checkpoint_training_profile"] = deepcopy(nodes[source]["configuration"]["train"]["document"])
+                                    source_record = result["nodes"][source]["train"]
+                                    item["_checkpoint_record"] = deepcopy(source_record)
+                                    source_profile = nodes[source]["configuration"]["train"]["document"]
+                                    item["_checkpoint_training_profile"] = deepcopy(source_record.get("bound_training_profile", source_profile))
                                 future = executor.submit(self._execute_step, result["experiment_id"],
                                                          node_path, phase, item, runs_root, exports_root)
                                 active[future] = key
@@ -784,6 +805,7 @@ class ExperimentWorkflow:
         from ovlab_runner import verify_run
         return verify_run(path)
 
+    @with_registry
     def verify(self, reference: str | Path):
         """Validate a source configuration or check all recorded canonical runs."""
         from .experiment_references import find_experiment
@@ -850,6 +872,7 @@ class ExperimentWorkflow:
             raise ExperimentIntegrityError('experiment has an invalid node inventory')
         planned_nodes = {node['path']: node for node in plan['nodes']}
         verified_checkpoints = set()
+        training_profiles = {}
         for step in steps:
             if not isinstance(step, dict) or not isinstance(step.get("node"), str) or step.get("phase") not in _PHASES:
                 raise ExperimentIntegrityError("invalid phase in experiment plan")
@@ -872,21 +895,39 @@ class ExperimentWorkflow:
             except (ValueError, RuntimeError) as exc:
                 raise ExperimentIntegrityError(f"invalid or missing run for {node or '<root>'} {phase}: {exc}") from exc
             configured = planned_nodes.get(node, {}).get('configuration', {}).get(phase, {})
-            if phase == 'evaluate' and 'checkpoint_from' in configured:
-                from .workflow_checkpoints import verify_saved_binding
+            if 'checkpoint_from' in configured:
+                from .workflow_checkpoints import bind_checkpoint_input, verify_saved_binding
                 proof = record.get('checkpoint_binding')
                 parts = ['nodes', *node.split('/')] if node else ['root']
-                binding_file = experiment / '.experiment/checkpoint-bindings'
+                directory = "training-checkpoint-bindings" if phase == "train" else "checkpoint-bindings"
+                binding_file = experiment / ".experiment" / directory
                 binding_file = binding_file.joinpath(*parts[:-1], parts[-1] + '.json')
                 try:
-                    verify_saved_binding(self.repository_root, self.environment, configured, proof,
-                                         result['nodes'], runs_root, experiment.name, binding_file,
-                                         verified_checkpoints, planned_nodes[configured['checkpoint_from']]['configuration']['train']['document'])
+                    source = configured["checkpoint_from"]
+                    source_profile = training_profiles[source]
+                    if phase == "train":
+                        from .workflow_checkpoints import read_binding_snapshot
+                        bound, actual = bind_checkpoint_input(
+                            self.repository_root, self.environment, configured, result["nodes"][source]["train"],
+                            runs_root=runs_root, experiment_id=experiment.name, expected_profile=source_profile)
+                        if (proof != actual or read_binding_snapshot(runs_root, binding_file) != {"configuration": bound, "binding": actual}
+                                or record.get("bound_training_profile") != bound["document"]):
+                            raise ExperimentIntegrityError("training checkpoint input differs from its verified binding")
+                        snapshot = json.loads((resolved.path / "training-plan.json").read_text(encoding="utf-8"))
+                        if snapshot["scientific"]["profile"] != bound["document"]:
+                            raise ExperimentIntegrityError("recorded training run did not use the bound profile")
+                        configured = bound
+                    else:
+                        verify_saved_binding(self.repository_root, self.environment, configured, proof,
+                                             result["nodes"], runs_root, experiment.name, binding_file,
+                                             verified_checkpoints, source_profile)
                 except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
                     raise ExperimentIntegrityError(f'invalid checkpoint binding for {node or "<root>"}: {exc}') from exc
             verification = self._verify_run(resolved.path, phase)
             if verification.get("status") not in {"completed", "verified"}:
                 raise ExperimentIntegrityError(f"recorded phase is not completed: {node or '<root>'} {phase}")
+            if phase == "train" and "document" in configured:
+                training_profiles[node] = configured["document"]
             if migrated:
                 from .experiment_migration import _inventory
                 if _inventory(resolved.path) != migration.get("source_inventory"):
