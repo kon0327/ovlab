@@ -156,6 +156,62 @@ def test_worker_and_finalizer_use_registered_trainer_and_artifact_hooks(tmp_path
         assert store.verify(result["checkpoint_id"])["status"] == "verified"
 
 
+def test_worker_injects_frozen_quantizer_and_finalizer_records_identity(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    from functools import partial
+    from ovlab_benchctl import training_quantization
+    from ovlab_benchctl.training_worker import finalize
+
+    root, profile, module = registered_trainer(tmp_path)
+    repository = Path(__file__).resolve().parents[4]
+    profile["training"] = {"mode": "ptq", "quantizer": {
+        "provider": "module:quantization:quantization-standard/rtn-symmetric",
+        "settings": {"bits": 3, "group_size": 4},
+    }}
+    source = root / "plugins/fixture/src" / f"{module}.py"
+    with source.open("a") as stream:
+        stream.write(textwrap.dedent('''
+            def validate_quantizer(profile, definition, settings):
+                assert definition.format == "symmetric-bf16-group/v1"
+            class Quantized(Trainer):
+                def train(self, plan, context):
+                    import torch
+                    from ovlab_policy_sdk.quantization import QuantizedLinearLayout
+                    weights = torch.tensor([[0.5, 1, -0.5, -1]], dtype=torch.bfloat16)
+                    layout = QuantizedLinearLayout(1, 4, 3, 4)
+                    codes, scales = context.quantizer.quantize(weights, layout)
+                    assert codes.tolist() == [[1, 3, -1, -3]]
+                    assert scales.dtype == torch.bfloat16
+                    return super().train(plan, context)
+            training.validate_quantizer = validate_quantizer
+            training.create_trainer = Quantized
+        '''))
+    with registry_scope(root, {}):
+        plugin = backend_for_profile(profile)
+        selection = training_quantization.plan_quantizer(repository, profile, plugin)
+        artifact = training_quantization.freeze_training_quantizer(repository, selection, tmp_path / "modules")
+    monkeypatch.setattr(training_quantization, "training_quantizer", partial(
+        training_quantization.training_quantizer, root=artifact.path))
+    run = tmp_path / "runs/train/fixture-quantized"
+    run.mkdir(parents=True)
+    plan = {"scientific_training_id": "training-plan-fixture", "execution_plan_id": "execution-fixture",
+            "scientific": {"profile": profile, "training": profile["training"], "output": {"output_kind": "full"},
+                           "base_checkpoint": {"resource_id": "base"}, "quantizer": selection},
+            "execution": {"quantizer_artifact_sha256": artifact.sha256}}
+    (run / "training-plan.json").write_text(json.dumps(plan))
+    for filename in ("events.jsonl", "metrics.jsonl"):
+        (run / filename).touch()
+    data = tmp_path / "data"
+    with registry_scope(root, {}):
+        assert _train(run) == 0
+        assert finalize(run, data) == 0
+        checkpoint_id = json.loads((run / "result.json").read_text())["checkpoint_id"]
+        store = CheckpointBundleStore(data)
+        checkpoint = store.inspect(checkpoint_id)["checkpoint"]
+        assert checkpoint["quantizer"] == {**selection, "artifact_sha256": artifact.sha256}
+        assert store.verify(checkpoint_id)["status"] == "verified"
+
+
 @pytest.mark.parametrize("signal_name", ["SIGUSR1", "SIGTERM"])
 def test_registered_trainer_recovers_after_signal_and_republishes_once(tmp_path, signal_name):
     from ovlab_benchctl.training_worker import finalize, train

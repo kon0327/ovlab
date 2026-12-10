@@ -530,10 +530,16 @@ class ExperimentWorkflow:
             if item["path"] not in selected:
                 continue
             training = item["configuration"].get("train", {})
-            if "train" in item["execute"] and "checkpoint_from" in training:
-                producer = by_path[training["checkpoint_from"]]["configuration"]["train"]["document"]
+            if "train" in item["execute"]:
                 consumer = training["document"]
-                backend_for_profile(consumer, self.repository_root).validate_checkpoint_input(consumer, producer)
+                if "checkpoint_from" in training or "quantizer" in consumer.get("training", {}):
+                    backend = backend_for_profile(consumer, self.repository_root)
+                    if "checkpoint_from" in training:
+                        producer = by_path[training["checkpoint_from"]]["configuration"]["train"]["document"]
+                        backend.validate_checkpoint_input(consumer, producer)
+                    if "quantizer" in consumer.get("training", {}):
+                        from .training_quantization import plan_quantizer
+                        plan_quantizer(self.repository_root, consumer, backend)
             evaluation = item["configuration"].get("evaluate", {})
             if "evaluate" not in item["execute"] or "checkpoint_from" not in evaluation:
                 continue

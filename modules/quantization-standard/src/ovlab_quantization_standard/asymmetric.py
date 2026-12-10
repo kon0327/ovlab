@@ -409,13 +409,16 @@ def apply(model, tensors, record, *, targets, method, group):
             or record.get("bits") != 4 or record.get("group") != group):
         raise ValueError("asymmetric artifact differs from the selected format or settings")
     layers = record.get("layers", {})
-    if not layers or set(layers) != set(targets):
+    targets = tuple(targets)
+    if not layers or len(layers) != len(targets) or set(layers) != set(targets):
         raise ValueError("asymmetric artifact does not cover the expected targets")
     expected_keys = set()
     decoded = {}
+    dtypes = set()
     for name in targets:
         layer = layers[name]
         weight = model.get_submodule(name).weight
+        dtypes.add(weight.dtype)
         norm = float(weight.float().norm())
         expected = layer.get("merged_weight_norm")
         if (list(weight.shape) != layer.get("shape") or type(expected) not in {float, int}
@@ -434,4 +437,5 @@ def apply(model, tensors, record, *, targets, method, group):
         packed, scales, zeros, channel_scale = (None if item is None else item.to(weight.device) for item in payload)
         codes = unpack(packed, weight.shape[1])
         weight.copy_(dequantize(codes, scales, zeros, group, channel_scale).to(weight.dtype))
-    return {"format": FORMAT, "method": method, "layers": len(layers), "load_format": "dequantized_bf16"}
+    load_format = "dequantized_bf16" if dtypes == {torch.bfloat16} else "dequantized_dense"
+    return {"format": FORMAT, "method": method, "layers": len(layers), "load_format": load_format}
