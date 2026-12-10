@@ -35,6 +35,7 @@ class TrainingRunContext:
     plan: Mapping[str, object]
     close_count: int = 0
     recovery: TrainingRecovery | None = None
+    quantizer: object | None = None
 
     @property
     def staging_checkpoint(self) -> Path:

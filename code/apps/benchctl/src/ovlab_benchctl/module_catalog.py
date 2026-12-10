@@ -1,4 +1,4 @@
-"""Selected module control/configuration; no concrete metric or report imports."""
+"""Control and configuration for selected modules."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from .errors import ConfigCompatibilityError, ConfigError, ConfigReferenceError, ConfigSchemaError
-from .extensions import ExtensionCatalog, ProviderRef
+from .extensions import MODULE_KINDS, ExtensionCatalog, ProviderRef
 from .strict_yaml import load
 
 
@@ -19,6 +19,9 @@ def module_contract(kind):
     if kind == "report":
         from ovlab_report_sdk.plugin import ReportModule
         return ReportModule
+    if kind == "quantization":
+        from ovlab_policy_sdk.quantization_module import QuantizationModule
+        return QuantizationModule
     raise ConfigCompatibilityError(f"unsupported module kind: {kind}")
 
 
@@ -45,6 +48,9 @@ def validate_module_definition(implementation, kind, reference):
     if kind == "metric":
         from ovlab_metric_sdk.plugin import MetricDefinition
         definition_type = MetricDefinition
+    elif kind == "quantization":
+        from ovlab_policy_sdk.quantization_module import QuantizationDefinition
+        definition_type = QuantizationDefinition
     else:
         from ovlab_report_sdk.plugin import ReportDefinition
         definition_type = ReportDefinition
@@ -83,8 +89,8 @@ def normalize_module_config(catalog, document, path="module configuration", *, e
         allowed.add("profile")
     if set(document) - allowed:
         raise ConfigSchemaError(f"{path} contains unknown module configuration fields")
-    if document.get("schema_version") != "0.1.0" or kind not in {"metric", "report"}:
-        raise ConfigSchemaError(f"{path} requires schema_version '0.1.0' and kind metric or report")
+    if document.get("schema_version") != "0.1.0" or not isinstance(kind, str) or kind not in MODULE_KINDS:
+        raise ConfigSchemaError(f"{path} requires schema_version '0.1.0' and a supported module kind")
     if expected_kind is not None and kind != expected_kind:
         raise ConfigCompatibilityError(f"{path} has kind {kind!r}, expected {expected_kind!r}")
     if "id" in document and (not isinstance(document["id"], str) or not document["id"].strip()):

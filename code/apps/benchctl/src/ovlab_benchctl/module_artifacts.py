@@ -23,7 +23,7 @@ from .extensions import ExtensionCatalog, ProviderRef
 from .plugin_sources import _excluded_source_path, tree_identity
 
 ARTIFACT_SCHEMA = "ovlab.module-artifact/v1"
-_PURPOSE_KINDS = {"evaluation": "metric", "recompute": "metric", "report": "report"}
+MODULE_PURPOSE_KINDS = {"evaluation": "metric", "recompute": "metric", "report": "report", "quantization": "quantization"}
 _ID = re.compile(r"module-[0-9a-f]{64}\Z")
 
 
@@ -122,7 +122,7 @@ def _validate_selection(root, manifest, frozen):
             or not lock["providers"] or lock["builds"]):
         raise ConfigSchemaError("invalid selected module execution lock")
     refs = tuple(ProviderRef.parse(ref) for ref in lock["providers"])
-    if any(ref.category != "module" or ref.kind != _PURPOSE_KINDS[manifest["purpose"]] for ref in refs):
+    if any(ref.category != "module" or ref.kind != MODULE_PURPOSE_KINDS[manifest["purpose"]] for ref in refs):
         raise ConfigSchemaError("module artifact provider kind differs from its purpose")
     if {ref.project for ref in refs} != set(lock["projects"]):
         raise ConfigSchemaError("module artifact contains unselected projects")
@@ -212,7 +212,7 @@ def verify_module_artifact(path, *, expected_sha256=None):
     fields = {"schema_version", "artifact_id", "purpose", "selection_sha256", "lock", "configs", "packages", "files"}
     if (not isinstance(manifest, dict) or set(manifest) != fields
             or manifest.get("schema_version") != ARTIFACT_SCHEMA
-            or manifest.get("purpose") not in _PURPOSE_KINDS
+            or manifest.get("purpose") not in MODULE_PURPOSE_KINDS
             or not isinstance(manifest.get("artifact_id"), str)
             or not _ID.fullmatch(manifest["artifact_id"])):
         raise ConfigSchemaError("invalid module artifact manifest")
@@ -236,17 +236,17 @@ def artifact_catalog(artifact):
 
 
 def freeze_module_artifact(catalog, provider_refs, store_root, *, purpose="evaluation", configs=None, acquire=False):
-    """Freeze only explicitly selected metric or report providers.
+    """Freeze only explicitly selected providers.
 
     ``configs`` contains already resolved/normalized provider configuration;
     provider hooks are deliberately not imported here. Runtime environments
     must be built separately with :func:`module_build.build_module_image`.
     """
-    if purpose not in _PURPOSE_KINDS:
+    if purpose not in MODULE_PURPOSE_KINDS:
         raise ConfigSchemaError(f"unknown module artifact purpose: {purpose!r}")
     refs = tuple(sorted({ProviderRef.parse(ref) for ref in provider_refs}))
-    if not refs or any(ref.category != "module" or ref.kind != _PURPOSE_KINDS[purpose] for ref in refs):
-        raise ConfigSchemaError(f"{purpose} artifacts require explicit module:{_PURPOSE_KINDS[purpose]} providers")
+    if not refs or any(ref.category != "module" or ref.kind != MODULE_PURPOSE_KINDS[purpose] for ref in refs):
+        raise ConfigSchemaError(f"{purpose} artifacts require explicit module:{MODULE_PURPOSE_KINDS[purpose]} providers")
     normalized = deepcopy(configs or {})
     if not isinstance(normalized, dict) or set(normalized) - {str(ref) for ref in refs}:
         raise ConfigSchemaError("module artifact config keys must select its qualified providers")

@@ -35,6 +35,12 @@
         "path": "modules/metrics-standard"
       }
     },
+    "quantization-standard": {
+      "source": {
+        "kind": "local",
+        "path": "modules/quantization-standard"
+      }
+    },
     "reports-standard": {
       "source": {
         "kind": "local",

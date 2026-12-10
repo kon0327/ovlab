@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Mapping, Protocol
 
 from .plugin import PolicyPluginCompatibilityError
+from .quantization_module import QuantizationDefinition
 
 
 class TrainingPlanningServices(Protocol):
@@ -80,6 +81,10 @@ class TrainingPlugin(ABC):
 
     def validate_checkpoint_binding(self, training: Mapping, policy: Mapping):
         raise PolicyPluginCompatibilityError("this trainer does not support evaluation checkpoint binding")
+
+    def validate_quantizer(self, profile: Mapping, definition: QuantizationDefinition, settings: Mapping):
+        """Accept only a format and calibration protocol that this trainer can drive."""
+        raise PolicyPluginCompatibilityError("this trainer does not support quantization modules")
 
     def bind_training_checkpoint(self, *args, **kwargs):
         raise PolicyPluginCompatibilityError("this trainer does not support evaluation checkpoint binding")

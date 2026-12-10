@@ -209,4 +209,15 @@ class TrainingPlanner:
     @with_registry
     def plan(self, profile: TrainingProfile, **options) -> dict[str, object]:
         from .training_plugins import backend_for_profile
-        return backend_for_profile(profile.document, self.repository_root).plan(self, profile, **options)
+        from .training_quantization import plan_quantizer
+
+        backend = backend_for_profile(profile.document, self.repository_root)
+        quantizer = plan_quantizer(self.repository_root, profile.document, backend)
+        plan = backend.plan(self, profile, **options)
+        if quantizer is not None:
+            plan["scientific"]["quantizer"] = quantizer
+            science_id = identity("training-plan", plan["scientific"], 32)
+            plan["scientific_training_id"] = science_id
+            plan["execution"]["scientific_training_id"] = science_id
+            plan["execution_plan_id"] = identity("training-execution", plan["execution"], 32)
+        return plan

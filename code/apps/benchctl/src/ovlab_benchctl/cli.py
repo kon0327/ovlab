@@ -177,7 +177,8 @@ def _parser() -> argparse.ArgumentParser:
     module_freeze = module_commands.add_parser("freeze", help="persist selected module code/configs for offline execution")
     module_freeze.add_argument("--provider", action="append", default=[], help="qualified module provider; repeat to select several")
     module_freeze.add_argument("--config", action="append", default=[], help="module:// or local config; repeat to select several")
-    module_freeze.add_argument("--purpose", choices=("evaluation", "recompute", "report"), required=True)
+    from .module_artifacts import MODULE_PURPOSE_KINDS
+    module_freeze.add_argument("--purpose", choices=MODULE_PURPOSE_KINDS, required=True)
     module_freeze.add_argument("--store", required=True, help="durable content-addressed artifact directory")
     module_freeze.add_argument("--registry")
     module_freeze.add_argument("--acquire", action="store_true", help="explicitly acquire selected pinned project sources")
@@ -1243,13 +1244,13 @@ def _dispatch(args):
                 result = inspect_project(root, args.module, category="module")
             elif args.module_command == "freeze":
                 from .extensions import ExtensionCatalog, ProviderRef
-                from .module_artifacts import freeze_module_artifact
+                from .module_artifacts import MODULE_PURPOSE_KINDS, freeze_module_artifact
                 from .module_catalog import load_module, load_module_config
                 from .policy_plugins import registry_path
                 catalog = ExtensionCatalog(root, registry_path=registry_path(root))
                 providers = list(args.provider)
                 configs = {}
-                selected_kind = "report" if args.purpose == "report" else "metric"
+                selected_kind = MODULE_PURPOSE_KINDS[args.purpose]
                 for reference in providers:
                     ref = ProviderRef.parse(reference)
                     if ref.category != "module" or ref.kind != selected_kind:

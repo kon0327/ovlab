@@ -186,7 +186,7 @@ def check_project(root, name, *, category="plugin"):
             from .module_catalog import load_module_config
             template_checks = []
             for kind, paths in info["config_templates"].items():
-                if kind not in {"metric", "metric_set", "report"}:
+                if kind not in {"metric", "metric_set", "quantization", "report"}:
                     raise ConfigSchemaError(f"module {name} declares unsupported template category {kind!r}")
                 for relative in paths:
                     reference = f"module://{name}/{relative}"

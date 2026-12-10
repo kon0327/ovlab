@@ -278,6 +278,18 @@ class TrainingDeployment:
             image_identity=training_digest,
             allow_checkpoint_download=not bool(self.environment.get("OVLAB_EXECUTION_ARTIFACTS")),
         )
+        quantizer_mounts = ()
+        if selection := plan["scientific"].get("quantizer"):
+            from ovlab_execution_sdk import RuntimeMount
+            from .module_execution import module_store_root
+            from .training_identity import identity
+            from .training_quantization import QUANTIZER_MOUNT, freeze_training_quantizer
+
+            artifact = freeze_training_quantizer(self.repository_root, selection, module_store_root(
+                self.repository_root, environment=self.environment, runs_root=self.runs_root))
+            plan["execution"]["quantizer_artifact_sha256"] = artifact.sha256
+            plan["execution_plan_id"] = identity("training-execution", plan["execution"], 32)
+            quantizer_mounts = (RuntimeMount(str(artifact.path), QUANTIZER_MOUNT, required_files=("artifact.json",)),)
         from .execution_artifacts import from_environment
         artifacts = from_environment(self.environment)
         requested_network = plan['execution'].get('network', 'disabled')
@@ -363,7 +375,7 @@ class TrainingDeployment:
         training_request=LaunchRequest(container_name,Artifact('oci',training_digest),
             ('python','-m','ovlab_benchctl.training_worker','train','--run-root',container_run_root),
             RuntimeRequirements(gpu=gpu,temporary_exec=True,network_isolation=placement['network']=='none',environment=worker_environment,
-                mounts=(RuntimeMount(str(base_path),'/checkpoints/base'),*worker_mounts,
+                mounts=(RuntimeMount(str(base_path),'/checkpoints/base'),*worker_mounts,*quantizer_mounts,
                         RuntimeMount(str(context.root),container_run_root,False))),
             controls,network=placement['network'],groups=groups,scratch_memory_mb=4096,
             gpu_device=self.environment.get('OVLAB_GPU_DEVICE','0') if gpu else None,interactive=interactive_progress)
@@ -407,7 +419,7 @@ class TrainingDeployment:
         finalizer_request=LaunchRequest('ovlab-finalizer-'+uuid.uuid4().hex[:12],Artifact('oci',finalizer_digest),
             ('python','-m','ovlab_benchctl.training_worker','finalize','--run-root',container_run_root,
              '--model-data-root','/var/lib/ovlab/model-data'),
-            RuntimeRequirements(read_only_root=True,network_isolation=True,mounts=(RuntimeMount(str(context.root),container_run_root,False),
+            RuntimeRequirements(read_only_root=True,network_isolation=True,mounts=(*quantizer_mounts,RuntimeMount(str(context.root),container_run_root,False),
                 RuntimeMount(str(checkpoints),'/var/lib/ovlab/model-data/checkpoints',False))),
             groups=tuple(sorted({os.getgid(),context.root.stat().st_gid,checkpoints.stat().st_gid})),scratch_memory_mb=256)
         engine,request,manager=bind_job(finalizer_request,environment=self.environment)

@@ -112,6 +112,8 @@ def _train(root: Path, *, recovery_options=None) -> int:
     from .training_plugins import backend_for_plan
     adapter = backend_for_plan(context.plan).create_trainer()
     try:
+        from .training_quantization import training_quantizer
+        context.quantizer = training_quantizer(context.plan, create=True)
         if recovery_options is not None:
             if not isinstance(adapter, ResumableTrainerAdapter):
                 raise TrainingRuntimeError("this training plugin does not support periodic recovery")
@@ -171,6 +173,8 @@ def finalize(root: Path, model_data_root: Path) -> int:
 
 def _finalize(context: TrainingRunContext, model_data_root: Path) -> int:
     try:
+        from .training_quantization import training_quantizer
+        training_quantizer(context.plan)
         result = CheckpointBundleStore(model_data_root).finalize(context)
         print(
             "ovlab checkpoint finalized: "

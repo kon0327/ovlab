@@ -1,0 +1,31 @@
+{
+  "schema_version": "ovlab.extension/v1",
+  "id": "quantization-standard",
+  "category": "module",
+  "version": "0.1.0",
+  "description": "Model-independent weight quantization providers.",
+  "sources": {},
+  "providers": {
+    "rtn-symmetric": {
+      "kind": "quantization",
+      "api_version": "1",
+      "entrypoint": "ovlab_quantization_standard.plugin:rtn_symmetric",
+      "runtime_status": "implemented",
+      "sources": []
+    },
+    "gptq-symmetric": {
+      "kind": "quantization",
+      "api_version": "1",
+      "entrypoint": "ovlab_quantization_standard.plugin:gptq_symmetric",
+      "runtime_status": "implemented",
+      "sources": []
+    },
+    "qat-fixed-symmetric": {
+      "kind": "quantization",
+      "api_version": "1",
+      "entrypoint": "ovlab_quantization_standard.plugin:qat_fixed_symmetric",
+      "runtime_status": "implemented",
+      "sources": []
+    }
+  }
+}

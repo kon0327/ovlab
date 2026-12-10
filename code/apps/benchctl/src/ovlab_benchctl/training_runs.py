@@ -309,6 +309,11 @@ class CheckpointBundleStore:
             "merge_status": "unmerged" if kind == "adapter" else "not_applicable",
             "expected_loader": backend.expected_loader(scientific),
         }
+        if "quantizer" in scientific:
+            semantics["quantizer"] = {
+                **scientific["quantizer"],
+                "artifact_sha256": plan["execution"]["quantizer_artifact_sha256"],
+            }
         checkpoint_id = identity("checkpoint", semantics, 32)
         final = self.root / checkpoint_id
         existing_path = self._existing_path(checkpoint_id)
@@ -480,6 +485,10 @@ class CheckpointBundleStore:
             if not path.is_file() or path.stat().st_size != entry["size"] or sha256_file(path) != entry["sha256"]:
                 raise CheckpointBundleError(f"checkpoint integrity failure: {entry['path']}")
         checkpoint = json.loads((root / "checkpoint.json").read_text(encoding="utf-8"))
+        if "quantizer" in checkpoint:
+            semantics = {key: value for key, value in checkpoint.items() if key not in {"checkpoint_id", "training_run_id"}}
+            if identity("checkpoint", semantics, 32) != checkpoint_id:
+                raise CheckpointBundleError("quantized checkpoint identity mismatch")
         from .training_plugins import backend_for_checkpoint
         backend_for_checkpoint(checkpoint).verify_checkpoint(root, checkpoint)
         return {
