@@ -27,17 +27,18 @@ def launch(args):
     source = Path(__file__).resolve().parent
     evidence = args.evidence.resolve()
     source_id = sha256_file(source / "source.sha256")
+    container_source = "/opt/ovlab"
     phases = ("baseline", "pause") if args.phase == "start" else ("resume",)
     for phase in phases:
         request = LaunchRequest(
             f"ovlab-ddp-smoke-{phase}", Artifact("sif", str(args.image.resolve()), args.sha256),
             ("python", "-m", "torch.distributed.run", "--standalone", f"--nproc-per-node={WORLD_SIZE}",
-             "/qualification/leonardo-training-smoke.py", "train", phase),
+             f"{container_source}/leonardo-training-smoke.py", "train", phase),
             RuntimeRequirements(gpu=True, mounts=(
-                RuntimeMount(str(source), "/qualification"),
+                RuntimeMount(str(source), container_source),
                 RuntimeMount(str(evidence), "/evidence", read_only=False),
             )),
-            {"PYTHONPATH": ":".join(f"/qualification/{name}" for name in SOURCE_PATHS),
+            {"PYTHONPATH": ":".join(f"{container_source}/{name}" for name in SOURCE_PATHS),
              "CUBLAS_WORKSPACE_CONFIG": ":4096:8", "OMP_NUM_THREADS": "1", "NCCL_ALGO": "Ring",
              "NCCL_SOCKET_IFNAME": "lo", "OVLAB_SMOKE_SOURCE": source_id,
              "OVLAB_SMOKE_SLURM_JOB": os.environ["SLURM_JOB_ID"]},
