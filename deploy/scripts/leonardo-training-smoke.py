@@ -44,7 +44,7 @@ def launch(args):
             network="host", gpu_device="0,1",
         )
         result = run_job(request, environment=os.environ,
-                         binding={"engine": "apptainer", "executable": "singularity"}, timeout=180)
+                         binding={"engine": "apptainer", "executable": args.executable}, timeout=180)
         (evidence / f"{phase}-receipt.json").write_bytes(canonical_json(result.receipt))
         paused = evidence / "resumed" / "paused.json"
         if result.returncode or (phase == "pause" and not paused.is_file()):
@@ -205,7 +205,7 @@ def verify(evidence, image_id, source_id):
     summary = {"status": "passed", "baseline": baseline, "resumed": resumed,
                "pause": read("resumed/paused.json"), "metrics_sha256": hashlib.sha256(reference).hexdigest()}
     (evidence / "summary.json").write_bytes(canonical_json(summary))
-    print("OVLAB LEONARDO TWO-GPU TRAINING AND RESUME PASS", flush=True)
+    print("OVLAB TWO-GPU TRAINING AND RESUME PASS", flush=True)
 
 
 if __name__ == "__main__":
@@ -216,6 +216,7 @@ if __name__ == "__main__":
     host.add_argument("image", type=Path)
     host.add_argument("sha256")
     host.add_argument("evidence", type=Path)
+    host.add_argument("--executable", default="singularity")
     worker = subcommands.add_parser("train")
     worker.add_argument("phase", choices=("baseline", "pause", "resume"))
     arguments = parser.parse_args()

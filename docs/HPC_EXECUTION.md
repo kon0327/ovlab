@@ -248,3 +248,31 @@ sbatch --account="$account" --partition=boost_usr_prod --qos=boost_qos_dbg \
   --dependency="afterok:${job%%;*}" --kill-on-invalid-dep=yes \
   leonardo-training-smoke.sbatch finish "$image" "$digest"
 ```
+
+## Karolina two-GPU training smoke
+
+The [Karolina batch launcher](../deploy/scripts/karolina-training-smoke.sbatch)
+uses the same fixture, resume sequence and verification as the Leonardo
+smoke. Stage it alongside the Python entry point before generating
+`source.sha256`. Use a project scratch directory with the source bundle,
+a verified PyTorch/NCCL SIF and a writable sibling `evidence/` directory.
+The host launcher uses Apptainer and requires Python 3.10 or later. Set
+`OVLAB_PYTHON_MODULE` or `OVLAB_PYTHON` for the installed interpreter and
+`OVLAB_APPTAINER_MODULE` if the installation uses a versioned module name.
+
+From the staged `source/` directory, check the project and any required QoS
+against the GPU partition first. Then submit the two phases with the same
+account, configuration and SIF digest.
+
+```bash
+sbatch --test-only --account="$account" karolina-training-smoke.sbatch start "$image" "$digest"
+job=$(sbatch --parsable --account="$account" karolina-training-smoke.sbatch start "$image" "$digest")
+next=$(sbatch --parsable --account="$account" --dependency="afterok:${job%%;*}" \
+  --kill-on-invalid-dep=yes karolina-training-smoke.sbatch finish "$image" "$digest")
+sacct -j "${job%%;*},${next%%;*}" --format=JobID,State,ExitCode,Elapsed,AllocTRES
+```
+
+The separate Slurm allocations test recovery across job boundaries. They may
+land on different nodes with the same GPU model. The recorded receipts show
+the effective GPU mapping for each node and `evidence/summary.json` captures the
+comparison of weights, learning rates, sampler order and gradient norms.
