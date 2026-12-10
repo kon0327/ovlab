@@ -26,6 +26,27 @@
       "entrypoint": "ovlab_quantization_standard.plugin:qat_fixed_symmetric",
       "runtime_status": "implemented",
       "sources": []
+    },
+    "rtn-asymmetric": {
+      "kind": "quantization",
+      "api_version": "1",
+      "entrypoint": "ovlab_quantization_standard.asymmetric_plugin:rtn_asymmetric",
+      "runtime_status": "implemented",
+      "sources": []
+    },
+    "gptq-asymmetric": {
+      "kind": "quantization",
+      "api_version": "1",
+      "entrypoint": "ovlab_quantization_standard.asymmetric_plugin:gptq_asymmetric",
+      "runtime_status": "implemented",
+      "sources": []
+    },
+    "awq-asymmetric": {
+      "kind": "quantization",
+      "api_version": "1",
+      "entrypoint": "ovlab_quantization_standard.asymmetric_plugin:awq_asymmetric",
+      "runtime_status": "implemented",
+      "sources": []
     }
   }
 }

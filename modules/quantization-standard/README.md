@@ -22,3 +22,15 @@ training:
 input second moment. `qat-fixed-symmetric` reconstructs FP32 master weights
 from the packed initializer, performs the straight-through forward pass and
 encodes the selected trained master weights.
+
+The Leonardo INT4 providers are `rtn-asymmetric` (q4r), `gptq-asymmetric`
+(q4g) and `awq-asymmetric` (q4a). They use 128-column groups with a ragged
+last group, FP16 scales, unsigned zero points, and low-nibble-first codes.
+AWQ also stores FP32 input-channel scales.
+
+The PyTorch calibration interface accepts a working model, target names, a
+block membership callback, clip exclusions and an ordered batch-one forward
+callback. GPTQ changes each completed input group before the next calibration
+forward. AWQ records all groups from the dense model before replacing weights.
+Targets unused by calibration use RTN. An executed AWQ group with exclusively
+zero inputs also uses RTN.
