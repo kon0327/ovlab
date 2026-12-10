@@ -276,3 +276,12 @@ The separate Slurm allocations test recovery across job boundaries. They may
 land on different nodes with the same GPU model. The recorded receipts show
 the effective GPU mapping for each node and `evidence/summary.json` captures the
 comparison of weights, learning rates, sampler order and gradient norms.
+
+On 2026-12-10, the staged source archive and a pinned PyTorch SIF were prepared
+locally. The OVLAB Apptainer backend launched the SIF with the staged SDK as a
+read-only mount. A separate GPU probe on the local RTX 4090 under WSL used the
+WSL device and driver mounts and verified CUDA 12.1, NCCL 2.19.3 and a BF16
+matrix multiplication. SSH attempts to the Karolina access address and all
+four login nodes timed out before authentication. The Slurm preflight and
+two-GPU jobs await a reachable cluster connection.
+[Local qualification evidence](../runs/karolina-qualification-2026-12-10/status.json)
