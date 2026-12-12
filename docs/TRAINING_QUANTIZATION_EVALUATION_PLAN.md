@@ -1,5 +1,7 @@
 # Plán rozšíření OVLABu pro trénink, kvantizaci a evaluaci
 
+Aktuální [revize implementace z 12. 12. 2026](TRAINING_IMPLEMENTATION_REVIEW.md) rozlišuje ověřené části a blokátory další kvalifikace. Starší výsledky níže se vztahují vždy k uvedenému scénáři.
+
 Navazující implementační etapy pro společné kvantizační moduly, reprodukci Leonarda a QAT jsou v [plánu kvantizačních modulů](QUANTIZATION_MODULES_PLAN.md).
 
 Schválený směr z 7. 12. 2026. OpenVLA, QuIC a LIBERO slouží jako první integrace a kvalifikační scénáře. Společná rozhraní ověříme i s nezávislým testovacím pluginem. QuIC‑WC zůstává v `quic-wc-mpv`.
