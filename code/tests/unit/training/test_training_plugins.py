@@ -158,12 +158,7 @@ def test_worker_and_finalizer_use_registered_trainer_and_artifact_hooks(tmp_path
 
 def test_worker_injects_frozen_quantizer_and_finalizer_records_identity(tmp_path, monkeypatch):
     pytest.importorskip("torch")
-    from functools import partial
-    from ovlab_benchctl import training_quantization
-    from ovlab_benchctl.training_worker import finalize
-
     root, profile, module = registered_trainer(tmp_path)
-    repository = Path(__file__).resolve().parents[4]
     profile["training"] = {"mode": "ptq", "quantizer": {
         "provider": "module:quantization:quantization-standard/rtn-symmetric",
         "settings": {"bits": 3, "group_size": 4},
@@ -186,6 +181,84 @@ def test_worker_injects_frozen_quantizer_and_finalizer_records_identity(tmp_path
             training.validate_quantizer = validate_quantizer
             training.create_trainer = Quantized
         '''))
+    _run_quantized_fixture(tmp_path, monkeypatch, root, profile)
+
+
+@pytest.mark.parametrize("method", ["gptq", "awq"])
+def test_registered_trainer_reloads_published_asymmetric_checkpoint(tmp_path, monkeypatch, method):
+    torch = pytest.importorskip("torch")
+    safetensors = pytest.importorskip("safetensors.torch")
+    from ovlab_policy_sdk.affine_int4 import apply
+
+    root, profile, module = registered_trainer(tmp_path)
+    profile["training"] = {"mode": "ptq", "quantizer": {
+        "provider": f"module:quantization:quantization-standard/{method}-asymmetric",
+    }}
+    source = root / "plugins/fixture/src" / f"{module}.py"
+    with source.open("a") as stream:
+        stream.write(textwrap.dedent('''
+            def validate_quantizer(profile, definition, settings):
+                assert definition.format == "int4-asym-group/v1"
+                assert settings["group_size"] == 128
+
+            class Quantized(Trainer):
+                def train(self, plan, context):
+                    from safetensors.torch import save_file
+                    model, samples = example()
+                    tensors, record = context.quantizer.calibrate(
+                        model, lambda i: model(samples[i]), len(samples), targets=("0",),
+                        block_of=lambda _: "block", skip_clip=(), log=lambda _: None)
+                    folder = context.staging_checkpoint / "weights-or-adapter"
+                    folder.mkdir(parents=True)
+                    save_file(tensors, folder / "weights.safetensors")
+                    (folder / "record.json").write_text(json.dumps(record))
+                    save_file({"output": model(samples).detach()}, context.root / "reference.safetensors")
+                    return {"status": "checkpointing"}
+
+            def example():
+                import torch
+                with torch.random.fork_rng(devices=[]):
+                    torch.random.default_generator.manual_seed(7)
+                    model = torch.nn.Sequential(torch.nn.Linear(137, 8, dtype=torch.bfloat16))
+                    return model, torch.randn(4, 9, 137, dtype=torch.bfloat16)
+
+            def inventory(root):
+                from ovlab_policy_sdk.affine_int4 import validate_merged_identity
+                from ovlab_policy_sdk.training_support import inspect_safetensors
+                folder = root / "weights-or-adapter"
+                validate_merged_identity(json.loads((folder / "record.json").read_bytes()), allow_legacy=False)
+                return inspect_safetensors(folder / "weights.safetensors")
+
+            class Asymmetric(Extension):
+                validate_quantizer = staticmethod(validate_quantizer)
+                def create_trainer(self): return Quantized()
+                def checkpoint_format(self, scientific): return "int4-asym-group/v1"
+                def validate_staging(self, context):
+                    return None, inventory(context.staging_checkpoint)
+                def verify_checkpoint(self, root, checkpoint):
+                    assert inventory(root) == checkpoint["tensor_inventory"]
+
+            training = Asymmetric()
+        '''))
+    before = set(sys.modules)
+    run, folder = _run_quantized_fixture(tmp_path, monkeypatch, root, profile)
+    model, samples = sys.modules[module].example()
+    expected = safetensors.load_file(run / "reference.safetensors")["output"]
+    assert not torch.equal(model(samples), expected)
+    record = json.loads((folder / "record.json").read_bytes())
+    tensors = safetensors.load_file(folder / "weights.safetensors")
+    info = apply(model, tensors, record, targets=("0",), method=method, group=128)
+    assert info["merged_identity"] == "ovlab.merged-linear/v1"
+    assert torch.equal(model(samples), expected)
+    assert not any(name.startswith(("ovlab_openvla", "ovlab_libero")) for name in set(sys.modules) - before)
+
+
+def _run_quantized_fixture(tmp_path, monkeypatch, root, profile):
+    from functools import partial
+    from ovlab_benchctl import training_quantization
+    from ovlab_benchctl.training_worker import finalize
+
+    repository = Path(__file__).resolve().parents[4]
     with registry_scope(root, {}):
         plugin = backend_for_profile(profile)
         selection = training_quantization.plan_quantizer(repository, profile, plugin)
@@ -209,7 +282,9 @@ def test_worker_injects_frozen_quantizer_and_finalizer_records_identity(tmp_path
         store = CheckpointBundleStore(data)
         checkpoint = store.inspect(checkpoint_id)["checkpoint"]
         assert checkpoint["quantizer"] == {**selection, "artifact_sha256": artifact.sha256}
-        assert store.verify(checkpoint_id)["status"] == "verified"
+        verified = store.verify(checkpoint_id)
+        assert verified["status"] == "verified"
+        return run, Path(verified["host_path"]) / "weights-or-adapter"
 
 
 @pytest.mark.parametrize("signal_name", ["SIGUSR1", "SIGTERM"])
