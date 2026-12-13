@@ -278,6 +278,8 @@ class TrainingDeployment:
             image_identity=training_digest,
             allow_checkpoint_download=not bool(self.environment.get("OVLAB_EXECUTION_ARTIFACTS")),
         )
+        from .training_quantization import check_workflow_quantizer
+        check_workflow_quantizer(self.environment, plan["scientific"].get("quantizer"))
         quantizer_mounts = ()
         if selection := plan["scientific"].get("quantizer"):
             from ovlab_execution_sdk import RuntimeMount

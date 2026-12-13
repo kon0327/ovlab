@@ -539,7 +539,7 @@ class ExperimentWorkflow:
                         backend.validate_checkpoint_input(consumer, producer)
                     if "quantizer" in consumer.get("training", {}):
                         from .training_quantization import plan_quantizer
-                        plan_quantizer(self.repository_root, consumer, backend)
+                        training["quantizer_selection"] = plan_quantizer(self.repository_root, consumer, backend)
             evaluation = item["configuration"].get("evaluate", {})
             if "evaluate" not in item["execute"] or "checkpoint_from" not in evaluation:
                 continue
@@ -655,6 +655,9 @@ class ExperimentWorkflow:
                 _write_json(binding_path, {"binding": binding, "configuration": configuration})
             generated = self._materialize(instance, node_path, phase, configuration)
             if phase == "train":
+                if "quantizer_selection" in configuration:
+                    from .training_quantization import WORKFLOW_QUANTIZER, selection_digest
+                    env[WORKFLOW_QUANTIZER] = selection_digest(configuration["quantizer_selection"])
                 report_config = configuration["document"].get("reporting", {}).get("config") or item["_reporting"]["config"]
                 command = ["train", "run", str(generated), "--report-config", report_config]
             elif "deployment" in configuration["document"]:
@@ -929,6 +932,15 @@ class ExperimentWorkflow:
                                              verified_checkpoints, source_profile)
                 except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
                     raise ExperimentIntegrityError(f'invalid checkpoint binding for {node or "<root>"}: {exc}') from exc
+            if phase == "train" and "quantizer_selection" in configured:
+                try:
+                    snapshot = json.loads((resolved.path / "training-plan.json").read_bytes())
+                    actual_selection = snapshot["scientific"]["quantizer"]
+                except (KeyError, TypeError, ValueError, OSError) as exc:
+                    raise ExperimentIntegrityError("missing quantizer evidence in training plan") from exc
+                from .training_quantization import selection_digest
+                if selection_digest(actual_selection) != selection_digest(configured["quantizer_selection"]):
+                    raise ExperimentIntegrityError("recorded quantizer differs from the workflow plan")
             verification = self._verify_run(resolved.path, phase)
             if verification.get("status") not in {"completed", "verified"}:
                 raise ExperimentIntegrityError(f"recorded phase is not completed: {node or '<root>'} {phase}")

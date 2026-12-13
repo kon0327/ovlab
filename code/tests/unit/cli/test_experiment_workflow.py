@@ -245,6 +245,50 @@ def test_dependency_cycle_is_rejected(tmp_path):
         ExperimentWorkflow(ROOT).plan(_write(tmp_path, spec))
 
 
+def test_workflow_binds_quantizer_selection_across_processes(tmp_path, monkeypatch):
+    from copy import deepcopy
+    from ovlab_benchctl import training_plugins
+    from ovlab_benchctl.training_errors import TrainingRuntimeError
+    from ovlab_benchctl.training_quantization import check_workflow_quantizer, selection_digest, WORKFLOW_QUANTIZER
+
+    spec = _spec()
+    spec["children"] = [{"id": "quantize", "execute": ["train"]}]
+    spec["config"].pop("evaluate")
+    workflow = ExperimentWorkflow(ROOT)
+    profile = {"training": {"mode": "ptq", "quantizer": {
+        "provider": "module:quantization:quantization-standard/gptq-symmetric",
+        "settings": {"bits": 3},
+    }}}
+    monkeypatch.setattr(workflow, "_resolved_config", lambda *args: {"document": deepcopy(profile)})
+    monkeypatch.setattr(training_plugins, "backend_for_profile",
+                        lambda *args: SimpleNamespace(validate_quantizer=lambda *args: None))
+    plan = workflow.plan(_write(tmp_path, spec))
+    node = plan["nodes"][1]
+    selection = node["configuration"]["train"]["quantizer_selection"]
+    assert selection["config"]["settings"]["group_size"] == 128
+    node["_reporting"] = plan["reporting"]
+    env = {}
+
+    def invoke(command, environment):
+        if command[0] == "train":
+            env.update(environment)
+            return {"host_path": str(tmp_path / "workflow/train/quantize/finished")}
+        return {}
+
+    monkeypatch.setattr(workflow, "_invoke", invoke)
+    monkeypatch.setattr(workflow, "_materialize", lambda *args: tmp_path / "train.yaml")
+    workflow._execute_step("workflow", "quantize", "train", node, tmp_path, tmp_path)
+    assert env[WORKFLOW_QUANTIZER] == selection_digest(selection)
+    check_workflow_quantizer(env, selection)
+    check_workflow_quantizer({}, selection)
+    changed = deepcopy(selection)
+    changed["config"]["settings"]["bits"] = 4
+    for candidate in (None, changed, {**selection, "selection_sha256": "0"*64},
+                      {**selection, "definition": {**selection["definition"], "calibration": "other"}}):
+        with pytest.raises(TrainingRuntimeError, match="changed since workflow planning"):
+            check_workflow_quantizer(env, candidate)
+
+
 def test_training_checkpoint_dependency_orders_nodes_and_rejects_cycles(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from ovlab_benchctl import training_plugins

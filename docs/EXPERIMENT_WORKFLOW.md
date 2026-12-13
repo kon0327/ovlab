@@ -92,6 +92,14 @@ training phase. For OpenVLA QAT, the producer must be GPTQ with the same base,
 bit width and group size. The workflow supplies the finalized checkpoint ID
 when the QAT phase starts.
 
+For each training node with a quantizer, the workflow plan records
+`quantizer_selection` alongside the resolved profile. It contains the
+provider source lock, normalized settings and protocol. The training
+launcher compares their combined digest before freezing the module and
+starting the worker. A changed provider or configuration requires a fresh
+workflow plan. Verification compares the saved training selection against
+the recorded workflow selection without loading the current provider.
+
 ```yaml
 config:
   train:

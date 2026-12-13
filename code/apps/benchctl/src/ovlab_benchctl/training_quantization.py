@@ -1,8 +1,10 @@
 """Bind a training plan to one immutable quantization provider."""
 from dataclasses import asdict
+import hashlib
 from pathlib import Path
 
 from ovlab_policy_sdk.plugin import PolicyPluginCompatibilityError
+from ovlab_policy_sdk.training_identity import canonical_json
 
 from .errors import ConfigError
 from .extensions import ExtensionCatalog
@@ -12,6 +14,18 @@ from .policy_plugins import registry_path
 from .training_errors import TrainingPlanError, TrainingRuntimeError
 
 QUANTIZER_MOUNT = "/opt/ovlab/training-quantizer"
+WORKFLOW_QUANTIZER = "OVLAB_WORKFLOW_QUANTIZER_SHA256"
+
+
+def selection_digest(selection):
+    """Include normalized settings and protocol as well as the source lock."""
+    return hashlib.sha256(canonical_json(selection)).hexdigest()
+
+
+def check_workflow_quantizer(environment, selection):
+    expected = environment.get(WORKFLOW_QUANTIZER)
+    if expected is not None and (selection is None or selection_digest(selection) != expected):
+        raise TrainingRuntimeError("quantization provider or settings changed since workflow planning")
 
 
 def _catalog(repository_root):
