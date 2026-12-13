@@ -401,6 +401,29 @@ def test_scheduler_persists_and_verifies_source_binding_for_parallel_evaluations
         workflow.verify(result['experiment_id'])
 
 
+def test_workflow_verification_rejects_missing_or_different_quantizer(resources, monkeypatch):
+    from ovlab_benchctl.experiment_workflow import ExperimentIntegrityError
+
+    workflow, source, _, _ = run_fixture_workflow(resources, monkeypatch)
+    result = workflow.run(source)
+    experiment = result["experiment_id"]
+    root = resources.data / "runs" / experiment
+    plan_path = root / ".experiment/plan.json"
+    plan = json.loads(plan_path.read_bytes())
+    node = next(row for row in plan["nodes"] if row["path"] == "lora")
+    node["configuration"]["train"]["quantizer_selection"] = {"selection_sha256": "a" * 64}
+    plan_path.write_text(json.dumps(plan))
+    with pytest.raises(ExperimentIntegrityError, match="missing quantizer evidence"):
+        workflow.verify(experiment)
+    snapshot = root / "train/lora" / result["nodes"]["lora"]["train"]["run_id"] / "training-plan.json"
+    training = json.loads(snapshot.read_bytes())
+    training["scientific"]["quantizer"] = {"selection_sha256": "b" * 64}
+    snapshot.chmod(0o600)
+    snapshot.write_text(json.dumps(training))
+    with pytest.raises(ExperimentIntegrityError, match="recorded quantizer differs"):
+        workflow.verify(experiment)
+
+
 def test_unfinalized_training_result_stops_workflow_before_evaluation(resources, monkeypatch):
     workflow, source, seen, converter = run_fixture_workflow(resources, monkeypatch, finalized=False)
     with pytest.raises(RuntimeError, match='not finalized'):
