@@ -9,7 +9,9 @@ import time
 
 import torch
 
-from ovlab_policy_sdk.affine_int4 import FORMAT, METHODS, apply, decode_layer, dequantize, unpack
+from ovlab_policy_sdk.affine_int4 import (
+    FORMAT, MERGED_IDENTITY, METHODS, apply, decode_layer, dequantize, merged_linear_identity, unpack,
+)
 
 
 class _Stop(Exception):
@@ -260,6 +262,7 @@ def calibrate(model, run_one, samples, method, *, targets, block_of, skip_clip=(
         if awq_scale is not None:
             tensors[name + ".awq_scale"] = awq_scale.float().cpu().clone()   # one copy per layer (safetensors)
         layers[name] = {"shape": list(w.shape), "merged_weight_norm": norms[name],
+                        **merged_linear_identity(module),
                         "relative_error": (float((deq - w.float()).norm() / w.float().norm()) if norms[name] else 0.0),
                         **(extra or {})}
         if method == "awq":
@@ -347,7 +350,7 @@ def calibrate(model, run_one, samples, method, *, targets, block_of, skip_clip=(
             model.get_submodule(name).weight.copy_(deq.to(model.get_submodule(name).weight.device))
     record = {"format": FORMAT, "method": method, "bits": bits, "group": group, "samples": samples,
               "tokens_per_sample_awq": tokens_per_sample if method == "awq" else None, "seed": seed,
-              "unused": unused, "input_groups": input_groups,
+              "unused": unused, "input_groups": input_groups, "merged_identity": MERGED_IDENTITY,
               "layers": layers, "seconds": round(time.time() - started, 1)}
     if method == "gptq":
         record["gptq"] = {"percdamp": 0.01, "blocksize": 128, "desc_act": False, "sequential": "input group",

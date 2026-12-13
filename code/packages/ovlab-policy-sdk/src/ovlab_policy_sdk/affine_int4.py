@@ -1,8 +1,57 @@
 """Portable decoder for the deployed grouped affine INT4 format."""
+import hashlib
 import math
+import sys
+
+from .training_identity import SHA256_RE, canonical_json
 
 FORMAT = "int4-asym-group/v1"
 METHODS = ("rtn", "gptq", "awq")
+MERGED_IDENTITY = "ovlab.merged-linear/v1"
+
+
+def _tensor_digest(value):
+    import torch
+
+    tensor = value.detach().to("cpu").contiguous()
+    digest = hashlib.sha256(canonical_json({"dtype": str(tensor.dtype), "shape": list(tensor.shape)}))
+    data = tensor.view(torch.uint8).reshape(-1, tensor.element_size())
+    if sys.byteorder != "little":
+        data = data.flip(1)
+    digest.update(memoryview(data.numpy()))
+    return digest.hexdigest()
+
+
+def merged_linear_identity(module):
+    """Hash the merged weight and the FP32 output on the first basis vector.
+
+    Evaluate W e_0 + b directly to avoid hardware-specific GEMM rounding and
+    activation hooks. The probe includes bias, which the overlay never replaces.
+    """
+    weight = module.weight.detach()
+    output = weight[:, 0].cpu().float()
+    if module.bias is not None:
+        output = output + module.bias.detach().cpu().float()
+    return {"merged_weight_sha256": _tensor_digest(weight),
+            "merged_probe_sha256": _tensor_digest(output)}
+
+
+def validate_merged_identity(record, *, allow_legacy=True):
+    """Validate the entire fingerprint inventory without a model or Torch."""
+    layers = record.get("layers")
+    if not isinstance(layers, dict) or not layers or any(not isinstance(row, dict) for row in layers.values()):
+        raise ValueError("invalid merged linear inventory")
+    keys = ("merged_weight_sha256", "merged_probe_sha256")
+    if "merged_identity" not in record:
+        if not allow_legacy or any(key in row for row in layers.values() for key in keys):
+            raise ValueError("missing merged linear identity version")
+        return "legacy-norm-only"
+    if record["merged_identity"] != MERGED_IDENTITY:
+        raise ValueError("unsupported merged linear identity")
+    if any(not isinstance(row.get(key), str) or not SHA256_RE.fullmatch(row[key])
+           for row in layers.values() for key in keys):
+        raise ValueError("incomplete merged linear fingerprints")
+    return MERGED_IDENTITY
 
 
 def dequantize(codes, scales, zeros, group=128, awq_scale=None):
@@ -65,9 +114,14 @@ def apply(model, tensors, record, *, targets, method, group):
     expected_keys = set()
     decoded = {}
     dtypes = set()
+    version = validate_merged_identity(record)
     for name in targets:
         layer = layers[name]
-        weight = model.get_submodule(name).weight
+        module = model.get_submodule(name)
+        weight = module.weight
+        if version == MERGED_IDENTITY:
+            if any(layer.get(key) != value for key, value in merged_linear_identity(module).items()):
+                raise ValueError(f"asymmetric artifact was calibrated on a different merged weight or bias: {name}")
         dtypes.add(weight.dtype)
         norm = float(weight.detach().float().norm())
         expected = layer.get("merged_weight_norm")
@@ -89,4 +143,5 @@ def apply(model, tensors, record, *, targets, method, group):
         with torch.no_grad():
             weight.copy_(dequantize(codes, scales, zeros, group, channel_scale).to(weight.dtype))
     load_format = "dequantized_bf16" if dtypes == {torch.bfloat16} else "dequantized_dense"
-    return {"format": FORMAT, "method": method, "layers": len(layers), "load_format": load_format}
+    return {"format": FORMAT, "method": method, "layers": len(layers), "load_format": load_format,
+            "merged_identity": version}

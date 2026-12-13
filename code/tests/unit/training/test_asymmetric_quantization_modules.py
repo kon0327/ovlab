@@ -43,6 +43,47 @@ def _tiny():
 TARGETS = ("q_proj", "v_proj", "out", "unused")
 
 
+def test_merged_identity_rejects_equal_norm_changes_before_applying(tmp_path):
+    from ovlab_policy_sdk.affine_int4 import MERGED_IDENTITY, merged_linear_identity
+
+    runtime, base, _, _, tensors, record = _calibrate(tmp_path, "rtn")
+    assert record["merged_identity"] == MERGED_IDENTITY
+    before = base.q_proj.weight.detach().clone()
+    original = merged_linear_identity(base.out)
+    with torch.no_grad():
+        base.out.weight[:, 1:].neg_()
+    assert original["merged_probe_sha256"] == merged_linear_identity(base.out)["merged_probe_sha256"]
+    with pytest.raises(ValueError, match="different merged weight"):
+        runtime.apply(base, tensors, record, targets=TARGETS)
+    assert torch.equal(before, base.q_proj.weight)
+    with torch.no_grad():
+        base.out.weight[:, 1:].neg_()
+        base.out.bias.add_(1)
+    with pytest.raises(ValueError, match="bias"):
+        runtime.apply(base, tensors, record, targets=TARGETS)
+    legacy = deepcopy(record)
+    legacy.pop("merged_identity")
+    with pytest.raises(ValueError, match="missing merged"):
+        runtime.apply(base, tensors, legacy, targets=TARGETS)
+    for layer in legacy["layers"].values():
+        layer.pop("merged_weight_sha256")
+        layer.pop("merged_probe_sha256")
+    assert runtime.apply(base, tensors, legacy, targets=TARGETS)["merged_identity"] == "legacy-norm-only"
+
+
+def test_merged_identity_canonicalizes_layout_but_preserves_dtype_and_shape():
+    from ovlab_policy_sdk.affine_int4 import merged_linear_identity
+
+    layer = torch.nn.Linear(3, 2, bias=False, dtype=torch.bfloat16)
+    baseline = merged_linear_identity(layer)
+    layer.weight = torch.nn.Parameter(layer.weight.t().contiguous().t())
+    assert not layer.weight.is_contiguous()
+    assert merged_linear_identity(layer) == baseline
+    assert merged_linear_identity(layer.float())["merged_weight_sha256"] != baseline["merged_weight_sha256"]
+    layer.weight = torch.nn.Parameter(layer.weight.bfloat16().reshape(3, 2))
+    assert merged_linear_identity(layer)["merged_weight_sha256"] != baseline["merged_weight_sha256"]
+
+
 def _calibrate(tmp_path, method):
     with torch.random.fork_rng():
         torch.manual_seed(7)
