@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import itertools
 import random
 from typing import Iterator, Mapping
 
@@ -12,6 +13,8 @@ from ovlab_core.artifact_identity import SHA256_RE, canonical_json
 
 BATCH_PLAN_SCHEMA = "ovlab.training-batch-plan/v1"
 BATCH_CURSOR_SCHEMA = "ovlab.training-batch-cursor/v1"
+PYTHON_SAMPLER = "python-shuffle/v1"
+TORCH_SAMPLER = "torch-dataloader/v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +48,7 @@ class TrainingBatchPlan:
     seed: int
     shuffle: bool = True
     drop_last: bool = False
+    sampler: str = PYTHON_SAMPLER
     sha256: str = field(init=False)
 
     def __post_init__(self) -> None:
@@ -58,6 +62,10 @@ class TrainingBatchPlan:
             raise ValueError("seed must be a nonnegative integer")
         if type(self.shuffle) is not bool or type(self.drop_last) is not bool:
             raise ValueError("shuffle and drop_last must be booleans")
+        if self.sampler not in (PYTHON_SAMPLER, TORCH_SAMPLER):
+            raise ValueError("unsupported training sampler")
+        if self.sampler == TORCH_SAMPLER and self.seed >= 2**64:
+            raise ValueError("torch-dataloader seed must fit an unsigned 64-bit integer")
         if self.batches_per_epoch == 0:
             raise ValueError("drop_last would discard the entire dataset")
         object.__setattr__(self, "sha256", hashlib.sha256(canonical_json(self.document())).hexdigest())
@@ -71,6 +79,8 @@ class TrainingBatchPlan:
             "seed": self.seed,
             "shuffle": self.shuffle,
             "drop_last": self.drop_last,
+            # Preserve the identity of existing Python-shuffle cursors.
+            **({"sampler": self.sampler} if self.sampler != PYTHON_SAMPLER else {}),
         }
 
     @property
@@ -107,6 +117,9 @@ class TrainingBatchPlan:
     def batches(self, cursor: TrainingBatchCursor) -> Iterator[tuple[int, ...]]:
         """Yield the remaining batches in the current epoch without consuming them."""
         self._validate_cursor(cursor)
+        yield from itertools.islice(self.repeating_batches(cursor), self.batches_per_epoch - cursor.batch)
+
+    def _python_epoch(self, cursor: TrainingBatchCursor) -> Iterator[tuple[int, ...]]:
         indices: range | list[int] = range(self.sample_count)
         if self.shuffle:
             indices = list(indices)
@@ -115,6 +128,33 @@ class TrainingBatchPlan:
         limit = min(self.sample_count, self.batches_per_epoch * self.batch_size)
         for offset in range(cursor.batch * self.batch_size, limit, self.batch_size):
             yield tuple(indices[offset:min(offset + self.batch_size, limit)])
+
+    def repeating_batches(self, cursor: TrainingBatchCursor) -> Iterator[tuple[int, ...]]:
+        """Stream indices across epochs, independently of prefetch and global RNGs.
+
+        Torch's DataLoader draws a worker base seed even with zero workers.
+        Replay the real loader over integer indices so both that draw and the
+        sampler's end-of-epoch draws match the pinned PyTorch runtime. A resume
+        skips only integer batches once, without decoding any historical data.
+        """
+        self._validate_cursor(cursor)
+        if self.sampler == TORCH_SAMPLER:
+            import torch
+
+            loader = torch.utils.data.DataLoader(
+                range(self.sample_count), batch_size=self.batch_size, shuffle=self.shuffle,
+                drop_last=self.drop_last, num_workers=0, collate_fn=tuple,
+                generator=torch.Generator().manual_seed(self.seed),
+            )
+            for _ in range(cursor.epoch):
+                for _ in loader:
+                    pass
+            yield from itertools.islice(loader, cursor.batch, None)
+            while True:
+                yield from loader
+        while True:
+            yield from self._python_epoch(cursor)
+            cursor = self.advance(cursor, self.batches_per_epoch - cursor.batch)
 
     def advance(self, cursor: TrainingBatchCursor, consumed_batches: int) -> TrainingBatchCursor:
         """Advance a cursor by committed batches, rolling over at epoch boundaries."""
