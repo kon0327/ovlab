@@ -3,12 +3,13 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
 import json
 import math
 import os
 import struct
-from typing import Mapping
+from typing import Collection, Mapping
 from .training_errors import CheckpointBundleError
 from .training_identity import canonical_json
 from .training_resume import TrainingRecovery
@@ -146,10 +147,10 @@ def inspect_safetensors(path: Path) -> list[dict[str, object]]:
         if any(type(dimension) is not int or dimension < 0 for dimension in shape):
             raise CheckpointBundleError(f"invalid tensor shape {name!r}")
         start, end = offsets
-        element_size = {"F32": 4, "F16": 2, "BF16": 2, "F64": 8}.get(dtype)
+        element_size = {"U8": 1, "F32": 4, "F16": 2, "BF16": 2, "F64": 8}.get(dtype)
         expected_bytes = None if element_size is None else math.prod(shape) * element_size
         if (
-            type(start) is not int or type(end) is not int
+            type(start) is not int or type(end) is not int or not 0 <= start <= end
             or offset + end > path.stat().st_size
             or (expected_bytes is not None and end - start != expected_bytes)
             or not _finite_tensor_payload(path, dtype, start, end, offset)
@@ -160,6 +161,48 @@ def inspect_safetensors(path: Path) -> list[dict[str, object]]:
         raise CheckpointBundleError("adapter checkpoint contains no tensors")
     return tensors
 
+
+def safetensors_fixed_sha256(path: Path, *, mutable_names: Collection[str]) -> str:
+    """Bind the exact header and all bytes except the named tensors' value ranges.
+
+    Used on already inspected artifacts. A partial update may change tensor
+    values, while the layout, metadata and remaining tensors must stay fixed.
+    No tensor runtime or in-memory copy of the checkpoint is required.
+    """
+    header, offset = _safetensors_header(path)
+    mutable = set(mutable_names)
+    if "__metadata__" in mutable or not mutable <= header.keys():
+        raise CheckpointBundleError("mutable tensor is missing from the safetensors inventory")
+    spans = []
+    for name, descriptor in header.items():
+        if name == "__metadata__":
+            continue
+        bounds = descriptor.get("data_offsets") if isinstance(descriptor, dict) else None
+        if (not isinstance(bounds, list) or len(bounds) != 2 or any(type(x) is not int for x in bounds)
+                or not 0 <= bounds[0] <= bounds[1]):
+            raise CheckpointBundleError(f"invalid safetensors offsets for {name!r}")
+        spans.append((*bounds, name))
+    digest = hashlib.sha256(canonical_json({"schema": "ovlab.fixed-tensors/v1", "mutable": sorted(mutable)}))
+    with path.open("rb") as stream:
+        digest.update(stream.read(offset))
+        end = 0
+        for start, stop, name in sorted(spans):
+            if start != end:
+                raise CheckpointBundleError(f"overlap or gap in safetensors payload at {name!r}")
+            end = stop
+            if name in mutable:
+                stream.seek(offset + stop)
+                continue
+            remaining = stop - start
+            while remaining:
+                block = stream.read(min(8 * 1024 * 1024, remaining))
+                if not block:
+                    raise CheckpointBundleError(f"truncated safetensors tensor {name!r}")
+                digest.update(block)
+                remaining -= len(block)
+        if offset + end != os.fstat(stream.fileno()).st_size:
+            raise CheckpointBundleError("safetensors payload size differs from its inventory")
+    return digest.hexdigest()
 
 
 # Public names; underscored aliases retained only for compatibility.
