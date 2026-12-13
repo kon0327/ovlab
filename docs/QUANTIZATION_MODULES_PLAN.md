@@ -2,7 +2,7 @@
 
 10. 12. 2026
 
-Před novým během použít [revizi implementace z 12. 12. 2026](TRAINING_IMPLEMENTATION_REVIEW.md). Obsahuje zjištěný rozpor mezi rozpočtem PEFT a akční hlavou ve smoke receptu a chybějící kontroly kalibrace a pevných měřítek.
+Výsledky [revize a oprav z 13. 12. 2026](TRAINING_IMPLEMENTATION_REVIEW.md) pokrývají rozpočet PEFT, ověření kalibrace a pevných tenzorů, otisky po sloučení, obnovu tréninku a uzamčení providerů workflow.
 
 Kvantizační metodu má jít vybrat v receptu a propojit s libovolným modelem, jehož plugin deklaruje potřebné schopnosti. První dodávka pokryje RTN a GPTQ ze stávajícího OVLABu, QAT INT3 s pevnými měřítky a přesnou reprodukci leonardských `q4r`, `q4g` a `q4a` na H3‑Q. Ověření na nezávislém malém modelu je součástí akceptace rozhraní.
 
