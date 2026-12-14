@@ -80,6 +80,12 @@ selection and extra evidence. Supply a SHA-256 digest of the ordered index,
 one name per optimizer parameter and only the buffers that must survive a
 restart. The SDK stores the optimizer class and parameter order per group,
 the cursor, and global Python, NumPy and Torch CPU and CUDA random states.
+The numerical settings in the state reflect the active training context,
+including deterministic algorithms, matrix precision, cuBLAS workspace and
+enabled SDPA kernels. Restoration rejects changes to recorded settings. Use
+`training_torch.torch_numerics()` inside the same context to publish this
+information in trainer evidence. Kernel selection by the model belongs in
+the plugin's runtime record.
 Set `track_numpy=False` if the trainer does not use NumPy. Store any private
 generators or additional state in `evidence` using values supported by
 `torch.load(weights_only=True)` and restore them from `session.evidence`.

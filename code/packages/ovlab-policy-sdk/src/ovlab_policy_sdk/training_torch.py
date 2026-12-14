@@ -7,6 +7,7 @@ this module does not load PyTorch or NumPy.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import os
 from pathlib import Path
 import random
 from typing import Any
@@ -16,6 +17,31 @@ from .training_errors import TrainingRuntimeError
 from .training_resume import TrainingRecovery
 
 TORCH_STATE_FORMAT = "ovlab.torch-indexed-state/v1"
+
+
+def torch_numerics() -> dict[str, Any]:
+    """Record the active kernel settings inside the trainer's runtime scope."""
+    import torch
+
+    settings = {
+        "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
+        "deterministic_warn_only": torch.is_deterministic_algorithms_warn_only_enabled(),
+        "float32_matmul_precision": torch.get_float32_matmul_precision(),
+    }
+    if torch.cuda.is_available():
+        cuda = torch.backends.cuda
+        settings.update(
+            cublas_workspace_config=os.environ.get("CUBLAS_WORKSPACE_CONFIG"),
+            cudnn_benchmark=torch.backends.cudnn.benchmark,
+            cudnn_deterministic=torch.backends.cudnn.deterministic,
+            cudnn_allow_tf32=torch.backends.cudnn.allow_tf32,
+            matmul_allow_tf32=cuda.matmul.allow_tf32,
+            flash_sdp=cuda.flash_sdp_enabled(),
+            math_sdp=cuda.math_sdp_enabled(),
+            efficient_sdp=cuda.mem_efficient_sdp_enabled(),
+            cudnn_sdp=getattr(cuda, "cudnn_sdp_enabled", lambda: False)(),
+        )
+    return settings
 
 
 class TorchIndexedRecovery:
@@ -103,6 +129,7 @@ class TorchIndexedRecovery:
             "parameters": {k: v.detach() for k, v in self.parameters.items()},
             "buffers": {k: v.detach() for k, v in self.buffers.items()},
             "optimizer": self.optimizer.state_dict(), "optimizer_layout": self._layout,
+            "numerics": torch_numerics(),
             "python_rng": random.getstate(), "numpy_rng": numpy_rng, "torch_rng": torch.get_rng_state(),
             "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
             "evidence": self.evidence,
@@ -123,9 +150,18 @@ class TorchIndexedRecovery:
         consumed = step * self.accumulation
         if cursor != self.plan.advance(self.plan.start(), consumed):
             raise TrainingRuntimeError("recovery cursor does not match the saved optimizer step")
-        if "optimizer_layout" in state or not allow_legacy_layout:
+        if "optimizer_layout" in state or "numerics" in state or not allow_legacy_layout:
             if state.get("optimizer_layout") != self._layout:
                 raise TrainingRuntimeError("recovery optimizer type or parameter layout changed")
+        if "numerics" in state or not allow_legacy_layout:
+            numerics = torch_numerics()
+            saved_numerics = state.get("numerics")
+            if not isinstance(saved_numerics, dict):
+                raise TrainingRuntimeError("missing recovery PyTorch numerical settings")
+            if saved_numerics != numerics:
+                changed = sorted(k for k in set(saved_numerics) | set(numerics)
+                                 if k not in saved_numerics or k not in numerics or saved_numerics[k] != numerics[k])
+                raise TrainingRuntimeError(f"recovery PyTorch numerical settings changed: {', '.join(changed)}")
 
         # Validate all inventories before copying even the first live tensor.
         inventories = (("parameters", self.parameters), ("buffers", self.buffers))

@@ -125,6 +125,14 @@ def test_torch_recovery_checks_optimizer_and_data_identity(saved):
         _build(saved)
 
 
+def test_restore_refuses_different_determinism_policy(saved, monkeypatch):
+    torch = pytest.importorskip("torch")
+    previous = torch.are_deterministic_algorithms_enabled()
+    monkeypatch.setattr(torch, "are_deterministic_algorithms_enabled", lambda: not previous)
+    with pytest.raises(TrainingRuntimeError, match="numerical settings"):
+        _build(saved, track_numpy=False)
+
+
 @pytest.mark.parametrize("field, message", [
     ("step", "step"), ("cursor", "cursor"), ("buffers", "tensor changed"), ("parameters", "inventory"),
     ("cuda_rng", "CUDA inventory"), ("torch_rng", "RNG"), ("optimizer_layout", "layout"),
