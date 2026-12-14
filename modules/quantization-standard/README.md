@@ -40,3 +40,13 @@ FP16 scales, zero points and optional FP32 channel scales. It exposes FP32
 master weights in the quantized domain, an export-equivalent forward with a
 straight-through gradient and an encoder for the same INT4 format. The model
 trainer owns the optimizer, data cursor and master weights saved for recovery.
+
+## Integration with a trainer
+
+The [SDK contracts](../../code/packages/ovlab-policy-sdk/README.md#quantization-providers)
+define the call signatures and shared tensor layouts. Symmetric PTQ uses
+`WEIGHT_PTQ_V1` and symmetric QAT uses `FIXED_QAT_V1`. Each weight must match
+the planned bit width and group size. The asymmetric providers use
+`MODEL_PTQ_V1` and `AFFINE_QAT_V1`. Both formats load dense BF16 weights on
+the standard BF16 hosts. The packed file size measures storage. Runtime
+memory and latency require separate measurements.

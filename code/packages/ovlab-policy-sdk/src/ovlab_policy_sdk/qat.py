@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from .quantization import QuantizedLinearLayout, dequantize_linear
+from .quantization import QuantizedLinearLayout, dequantize_linear, validate_scales
 
 
 def fixed_scale_codes(master, scales, layout: QuantizedLinearLayout):
@@ -11,23 +11,17 @@ def fixed_scale_codes(master, scales, layout: QuantizedLinearLayout):
 
     if not isinstance(layout, QuantizedLinearLayout):
         raise ValueError("fixed-scale quantization requires a QuantizedLinearLayout")
-    shape = (layout.out_features, layout.in_features)
+    shape = layout.weight_shape
     if (not isinstance(master, torch.Tensor) or master.layout != torch.strided
             or master.dtype != torch.float32 or master.shape != shape):
         raise ValueError("master weight must be a dense FP32 tensor with the declared linear shape")
-    group_size = layout.group_size or layout.in_features
-    scale_shape = (layout.out_features, layout.in_features // group_size)
-    if (not isinstance(scales, torch.Tensor) or scales.layout != torch.strided
-            or scales.dtype != torch.bfloat16 or scales.shape != scale_shape or scales.device != master.device):
-        raise ValueError("fixed scales must be a dense BF16 tensor with the declared shape and device")
+    validate_scales(scales, layout, master.device)
     weight = master.detach()
     fixed_scales = scales.detach()
     if not torch.isfinite(weight).all():
         raise ValueError("master weight must contain only finite values")
-    if not torch.isfinite(fixed_scales).all() or (fixed_scales <= 0).any():
-        raise ValueError("fixed scales must be finite and positive")
-    groups = weight.reshape(*scale_shape, group_size)
-    bound = (1 << (layout.bits - 1)) - 1
+    groups = weight.reshape(*layout.scale_shape, layout.group_width)
+    bound = layout.bound
     codes = (groups / fixed_scales.float().unsqueeze(-1)).round().clamp(-bound, bound)
     return codes.reshape(shape).to(torch.int8)
 

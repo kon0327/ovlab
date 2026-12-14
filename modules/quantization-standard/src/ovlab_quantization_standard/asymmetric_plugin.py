@@ -1,16 +1,18 @@
 """Host control and lazy runtime entry points for the Leonardo INT4 format."""
-from ovlab_policy_sdk.quantization_module import QuantizationDefinition, QuantizationModule
+from ovlab_policy_sdk.affine_int4 import FORMAT, GROUP_SIZE
+from ovlab_policy_sdk.quantization_module import AFFINE_QAT_V1, MODEL_PTQ_V1, QuantizationDefinition, QuantizationModule
 
 
 class AsymmetricModule(QuantizationModule):
     def __init__(self, method, mode, calibration):
-        self.definition = QuantizationDefinition(method, mode, "int4-asym-group/v1", calibration)
+        protocol = AFFINE_QAT_V1 if mode == "qat" else MODEL_PTQ_V1
+        self.definition = QuantizationDefinition(method, mode, FORMAT, calibration, protocol=protocol)
 
     def describe(self):
         return self.definition
 
     def normalize_config(self, settings, path):
-        defaults = {"format": self.definition.format, "group_size": 128, "calibration": self.definition.calibration}
+        defaults = {"format": self.definition.format, "group_size": GROUP_SIZE, "calibration": self.definition.calibration}
         if self.definition.method == "awq":
             defaults.update(seed=0, tokens_per_sample=32)
         if set(settings) - defaults.keys():

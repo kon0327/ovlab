@@ -10,6 +10,7 @@ import math
 import os
 import struct
 from typing import Collection, Mapping
+from .quantization_module import QuantizationRuntime
 from .training_errors import CheckpointBundleError
 from .training_identity import canonical_json
 from .training_resume import TrainingRecovery
@@ -36,7 +37,7 @@ class TrainingRunContext:
     plan: Mapping[str, object]
     close_count: int = 0
     recovery: TrainingRecovery | None = None
-    quantizer: object | None = None
+    quantizer: QuantizationRuntime | None = None
 
     @property
     def staging_checkpoint(self) -> Path:
@@ -160,6 +161,21 @@ def inspect_safetensors(path: Path) -> list[dict[str, object]]:
     if not tensors:
         raise CheckpointBundleError("adapter checkpoint contains no tensors")
     return tensors
+
+
+def contiguous_payload_offset(path: Path, tensors) -> int:
+    """Check that the inspected tensors cover the file exactly and return the data offset."""
+    with path.open("rb") as stream:
+        offset = 8 + int.from_bytes(stream.read(8), "little")
+    end = 0
+    for row in sorted(tensors, key=lambda x: x["byte_range"]):
+        start, stop = row["byte_range"]
+        if start != end:
+            raise ValueError("overlap or gap in packed tensor inventory")
+        end = stop
+    if offset + end != path.stat().st_size:
+        raise ValueError("packed tensor inventory size mismatch")
+    return offset
 
 
 def safetensors_fixed_sha256(path: Path, *, mutable_names: Collection[str]) -> str:

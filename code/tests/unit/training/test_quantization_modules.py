@@ -107,3 +107,93 @@ def test_frozen_qat_matches_reload_and_propagates_gradients(tmp_path):
     optimizer.step()
     exported = runtime.encode(master, scales, layout)
     assert torch.equal(runtime.fake_quantize(master, scales, layout), dequantize_linear(exported, scales, layout))
+
+
+@pytest.mark.parametrize("provider,protocol", [
+    ("rtn-symmetric", "weight-ptq"), ("gptq-symmetric", "weight-ptq"),
+    ("qat-fixed-symmetric", "fixed-qat"), ("rtn-asymmetric", "model-ptq"),
+    ("gptq-asymmetric", "model-ptq"), ("awq-asymmetric", "model-ptq"),
+    ("qat-fixed-asymmetric", "affine-qat"),
+])
+def test_frozen_contract_and_runtime_match_all_standard_providers(tmp_path, provider, protocol):
+    class Backend:
+        def validate_quantizer(self, *args):
+            pass
+
+    qat = provider.startswith("qat-")
+    affine = provider.endswith("-asymmetric")
+    profile = {"training": {"mode": "qat" if qat else "ptq", "quantizer": {"provider": PROVIDER + provider}}}
+    selection = plan_quantizer(ROOT, profile, Backend())
+    definition = selection["definition"]
+    assert definition["protocol"] == f"ovlab.{protocol}/v1"
+    assert definition["layout"] == {
+        "layer_type": "linear", "bits": 4, "group_size": 128, "group_axis": "input",
+        "packing": "unsigned-low-nibble-first-per-row" if affine else "signed-lsb-first",
+        "ragged_groups": affine, "scale_dtype": "F16" if affine else "BF16",
+        "zero_point_dtype": "U8" if affine else None,
+        "channel_scale_dtype": "F32" if affine and (qat or provider.startswith("awq")) else None,
+        "master_dtype": "F32" if qat else None, "load_format": "dequantized_bf16",
+    }
+    frozen = freeze_training_quantizer(ROOT, selection, tmp_path)
+    plan = {"scientific": {"quantizer": selection}, "execution": {"quantizer_artifact_sha256": frozen.sha256}}
+    assert training_quantizer(plan, frozen.path).sha256 == frozen.sha256
+    if qat and affine:
+        pytest.importorskip("torch")
+    assert training_quantizer(plan, frozen.path, create=True) is not None
+    definition["layout"]["scale_dtype"] = "I8"
+    for create in (False, True):
+        with pytest.raises(TrainingRuntimeError, match="definition differs"):
+            training_quantizer(plan, frozen.path, create=create)
+
+
+def test_runtime_signatures_and_legacy_declarations():
+    from ovlab_policy_sdk.quantization import FORMAT
+    from ovlab_policy_sdk.quantization_module import (
+        FIXED_QAT_V1, MODEL_PTQ_V1, WEIGHT_PTQ_V1, QuantizationDefinition, WeightPTQ, validate_runtime,
+    )
+
+    class MissingMoment:
+        def quantize(self, weight, layout):
+            pass
+
+    class InheritedStub(WeightPTQ):
+        pass
+
+    for runtime in [MissingMoment(), object(), InheritedStub()]:
+        with pytest.raises(ValueError, match="quantize"):
+            validate_runtime(runtime, WEIGHT_PTQ_V1)
+    for protocol in (FIXED_QAT_V1, MODEL_PTQ_V1, "ovlab.weight-ptq/v2"):
+        with pytest.raises(ValueError, match="protocol"):
+            QuantizationDefinition("test", "ptq", FORMAT, "none", protocol)
+    with pytest.raises(ValueError, match="versioned"):
+        QuantizationDefinition("test", "ptq", FORMAT, "none").document({"bits": 3, "group_size": 4})
+    definition = QuantizationDefinition("test", "ptq", FORMAT, "none", WEIGHT_PTQ_V1)
+    for settings in ({"bits": 3}, {"bits": 4, "group_size": True}, {"calibration": "other", "group_size": 4}):
+        with pytest.raises(ValueError):
+            definition.document(settings)
+
+
+def test_qat_runtime_rejects_unplanned_layout(tmp_path):
+    from ovlab_policy_sdk.quantization import QuantizedLinearLayout
+
+    plan, frozen = _freeze(tmp_path, _profile("qat-fixed-symmetric", "qat"))
+    runtime = training_quantizer(plan, frozen.path, create=True)
+    for method in (runtime.master_from_codes, runtime.fake_quantize, runtime.encode):
+        with pytest.raises(ValueError, match="planned quantizer settings"):
+            method(None, None, QuantizedLinearLayout(1, 8, 3, 8))
+
+
+def test_affine_qat_finalization_does_not_import_runtime(tmp_path):
+    subprocess.run([sys.executable, "-c", f"""
+from pathlib import Path
+import sys
+from ovlab_benchctl.training_quantization import freeze_training_quantizer, plan_quantizer, training_quantizer
+class Backend:
+    def validate_quantizer(self, *args): pass
+profile = {{"training": {{"mode": "qat", "quantizer": {{"provider": "{PROVIDER}qat-fixed-asymmetric"}}}}}}
+selection = plan_quantizer(Path({str(ROOT)!r}), profile, Backend())
+artifact = freeze_training_quantizer(Path({str(ROOT)!r}), selection, Path({str(tmp_path)!r}))
+plan = {{"scientific": {{"quantizer": selection}}, "execution": {{"quantizer_artifact_sha256": artifact.sha256}}}}
+assert training_quantizer(plan, artifact.path).sha256 == artifact.sha256
+assert 'torch' not in sys.modules
+"""], check=True)

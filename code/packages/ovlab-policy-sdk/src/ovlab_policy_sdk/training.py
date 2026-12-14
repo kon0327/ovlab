@@ -19,6 +19,7 @@ class TrainingPlanningServices(Protocol):
     model_data_root: Path
     def resolve_model(self, profile, **options) -> Mapping: ...
     def resolve_dataset(self, profile, **options) -> Mapping: ...
+    def resolve_training_input(self, checkpoint_id: str) -> Mapping: ...
     def estimate_vram(self, profile) -> float: ...
 
 
@@ -83,7 +84,7 @@ class TrainingPlugin(ABC):
         raise PolicyPluginCompatibilityError("this trainer does not support evaluation checkpoint binding")
 
     def validate_quantizer(self, profile: Mapping, definition: QuantizationDefinition, settings: Mapping):
-        """Accept only a format and calibration protocol that this trainer can drive."""
+        """Check the runtime protocol, definition.layout(settings) and calibration requirements."""
         raise PolicyPluginCompatibilityError("this trainer does not support quantization modules")
 
     def validate_checkpoint_input(self, profile: Mapping, producer: Mapping):

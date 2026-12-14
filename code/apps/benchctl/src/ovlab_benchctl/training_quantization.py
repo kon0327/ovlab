@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 
 from ovlab_policy_sdk.plugin import PolicyPluginCompatibilityError
+from ovlab_policy_sdk.quantization_module import validate_runtime
 from ovlab_policy_sdk.training_identity import canonical_json
 
 from .errors import ConfigError
@@ -52,12 +53,13 @@ def plan_quantizer(repository_root, profile, backend):
         definition = implementation.describe()
         if definition.mode != training.get("mode"):
             raise TrainingPlanError(f"quantization provider requires training.mode {definition.mode!r}")
+        contract = definition.document(normalized["settings"])
         backend.validate_quantizer(profile, definition, normalized["settings"])
         if catalog.snapshot(provider_refs=[reference]).sha256 != lock.sha256:
             raise TrainingPlanError("quantization provider changed while planning")
-    except (ConfigError, PolicyPluginCompatibilityError) as exc:
+    except (ConfigError, PolicyPluginCompatibilityError, ValueError, TypeError) as exc:
         raise TrainingPlanError(f"training.quantizer: {exc}") from exc
-    return {"config": normalized, "definition": asdict(definition), "selection_sha256": lock.sha256}
+    return {"config": normalized, "definition": contract, "selection_sha256": lock.sha256}
 
 
 def freeze_training_quantizer(repository_root, selection, store):
@@ -73,7 +75,7 @@ def _verify_selection(artifact, selection):
     config = selection["config"]
     manifest = artifact.manifest
     if (artifact.purpose != "quantization" or manifest["selection_sha256"] != selection["selection_sha256"]
-            or manifest["configs"] != {config["provider"]: config}):
+            or canonical_json(manifest["configs"]) != canonical_json({config["provider"]: config})):
         raise TrainingRuntimeError("frozen quantization module differs from the training plan")
 
 
@@ -83,11 +85,24 @@ def training_quantizer(plan, root=QUANTIZER_MOUNT, *, create=False):
         return None
     verified = verify_module_artifact(Path(root), expected_sha256=plan["execution"]["quantizer_artifact_sha256"])
     _verify_selection(verified, selection)
-    if create:
-        config = selection["config"]
-        catalog = artifact_catalog(verified)
-        implementation = load_module(catalog, config["provider"], expected_kind="quantization")
-        if asdict(implementation.describe()) != selection["definition"]:
+    config = selection["config"]
+    catalog = artifact_catalog(verified)
+    implementation = load_module(catalog, config["provider"], expected_kind="quantization")
+    definition = implementation.describe()
+    try:
+        if definition.protocol is None:
+            # Only a frozen pre-protocol module may consume its original v1 plan.
+            actual = asdict(definition)
+            del actual["protocol"]
+        else:
+            actual = definition.document(config["settings"])
+        if canonical_json(actual) != canonical_json(selection["definition"]):
             raise TrainingRuntimeError("quantization module definition differs from the training plan")
-        return implementation.create_quantizer(config["settings"])
-    return verified
+        if not create:
+            return verified
+        runtime = implementation.create_quantizer(config["settings"])
+        if definition.protocol is not None:
+            validate_runtime(runtime, definition.protocol)
+        return runtime
+    except (TypeError, ValueError) as exc:
+        raise TrainingRuntimeError(f"invalid quantization module contract: {exc}") from exc

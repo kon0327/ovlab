@@ -17,3 +17,26 @@ Use `ovlab run TARGET --plan` first. Run these files individually with their
 required environment and flags; they deliberately reuse descriptive test module
 names. See [plugin configuration](../../../docs/POLICY_PLUGINS.md) and
 [training](../../../TRAINING.md) for the current architecture.
+
+## Quantization parity across revisions
+
+Run the same script twice in a local PyTorch environment with NumPy and
+the SDK dependencies installed. Set `BASE` to a checkout or extracted archive
+of the reference revision. Run from the current OVLAB root with each
+revision's module and SDK first on the Python path.
+
+```bash
+export CUBLAS_WORKSPACE_CONFIG=:4096:8 OMP_NUM_THREADS=1
+for tree in "$BASE" "$PWD"; do
+    PYTHONPATH="$tree/code/packages/ovlab-policy-sdk/src:$tree/modules/quantization-standard/src:$PWD/code/packages/ovlab-core/src" \
+        python code/tests/manual/quantization_parity.py cuda "$tree/quantization-parity.json"
+done
+cmp "$BASE/quantization-parity.json" quantization-parity.json
+```
+
+Use `cpu` in both calls for a CPU comparison. Keep hardware, libraries and
+execution settings identical between revisions. The script hashes packed
+codes, scales, affine parameters, reconstructions, QAT masters and model
+outputs on seeded synthetic tensors. It also checks fake quantization
+against reload. Full-model calibration and environment rollouts are separate
+experiments.

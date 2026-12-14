@@ -98,3 +98,51 @@ with committed metrics and saved evidence, then `observe` before recording
 each optimizer row. Persist `best`, `initial` and `last` in the session evidence.
 The [standalone trainer tests](../../tests/unit/training/test_training_torch.py)
 exercise the recovery boundary independently of model packages.
+
+## Quantization providers
+
+A `module:quantization` project exports a
+[`QuantizationModule`](src/ovlab_policy_sdk/quantization_module.py) with control
+API version `1`. Its `describe()` returns a `QuantizationDefinition`. Declare a
+runtime protocol separately from the algorithm name and the on-disk format.
+
+| Protocol | Worker methods | Payload |
+| --- | --- | --- |
+| `ovlab.weight-ptq/v1` | `quantize` a weight with an optional input second moment | Signed codes and BF16 group scales |
+| `ovlab.model-ptq/v1` | `calibrate` the model and `apply` the resulting tensors | Affine INT4 with optional channel scales |
+| `ovlab.fixed-qat/v1` | `master_from_codes`, `fake_quantize`, `encode` | Fixed symmetric scales |
+| `ovlab.affine-qat/v1` | `initialize`, `fake_quantize`, `encode` | Fixed affine parameters |
+
+For example, a weight provider can expose a new algorithm using an existing
+format. Its `normalize_config` must resolve `bits` and `group_size`. The latter
+can be `None` for one symmetric group per row.
+
+```python
+from ovlab_policy_sdk.quantization import FORMAT
+from ovlab_policy_sdk.quantization_module import QuantizationDefinition, WEIGHT_PTQ_V1
+
+definition = QuantizationDefinition("truncate", "ptq", FORMAT, "none", protocol=WEIGHT_PTQ_V1)
+spec = definition.layout({"bits": 3, "group_size": 4})
+```
+
+The trainer accepts compatible definitions in `validate_quantizer`. It owns
+target selection, topology, merge order, calibration forwards, loss and
+optimizer. Use `context.quantizer` to call the selected implementation.
+The plan records the protocol, normalized settings and resolved layout,
+including storage dtypes, packing and load format. Both worker and finalizer
+compare this declaration to the frozen module. Only the worker creates the
+runtime and checks its call signatures. A frozen module from before the
+protocol field can replay its original four-field declaration. New plans
+require an explicit protocol.
+
+Use [QuantizedLinearLayout](src/ovlab_policy_sdk/quantization.py) with
+[symmetric_bf16](src/ovlab_policy_sdk/symmetric_bf16.py) or
+[AffineInt4Layout](src/ovlab_policy_sdk/affine_int4.py) with `affine_int4`.
+Both codecs provide `encode_layer`, `decode_layer` and a Torch-free
+`inspect_payload`. The affine format allows a partial last group and pads
+odd-width rows individually. A channel scale is present only for active AWQ
+layers that used scaling. Symmetric codes form a continuous bit stream.
+
+The [independent provider and trainer](../../tests/helpers/foreign_quantization/)
+and [integration test](../../tests/unit/training/test_foreign_quantizer.py)
+show registration, freezing, PTQ publication, QAT initialization and reload.

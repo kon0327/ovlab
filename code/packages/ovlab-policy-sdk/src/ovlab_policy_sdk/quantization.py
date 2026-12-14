@@ -7,6 +7,7 @@ import math
 from operator import index
 
 
+FORMAT = "symmetric-bf16-group/v1"
 _SUPPORTED_BITS = {2, 3, 4, 6, 8}
 _LAYOUT = "ovlab.quantized-linear/v1"
 
@@ -14,6 +15,13 @@ _LAYOUT = "ovlab.quantized-linear/v1"
 def _validate_bits(bits: int) -> None:
     if type(bits) is not int or bits not in _SUPPORTED_BITS:
         raise ValueError("quantization bits must be one of 2, 3, 4, 6, or 8")
+
+
+def validate_group_settings(bits: int, group_size: int | None) -> None:
+    """Validate symmetric storage settings before target dimensions are known."""
+    _validate_bits(bits)
+    if group_size is not None and (type(group_size) is not int or group_size < 1):
+        raise ValueError("quantization group size must be null or a positive integer")
 
 
 def _packed_size(count: int, bits: int) -> int:
@@ -95,12 +103,10 @@ class QuantizedLinearLayout:
     has_bias: bool = False
 
     def __post_init__(self):
-        _validate_bits(self.bits)
+        validate_group_settings(self.bits, self.group_size)
         if any(type(n) is not int or n < 1 for n in (self.out_features, self.in_features)):
             raise ValueError("linear weight dimensions must be positive integers")
-        if self.group_size is not None and (
-            type(self.group_size) is not int or self.group_size < 1 or self.in_features % self.group_size
-        ):
+        if self.group_size is not None and self.in_features % self.group_size:
             raise ValueError("quantization group size must evenly divide input features")
         if type(self.has_bias) is not bool:
             raise ValueError("has_bias must be a boolean")
@@ -129,9 +135,36 @@ class QuantizedLinearLayout:
         return self.out_features * self.in_features
 
     @property
+    def weight_shape(self) -> tuple[int, int]:
+        return (self.out_features, self.in_features)
+
+    @property
+    def group_width(self) -> int:
+        return self.group_size or self.in_features
+
+    @property
+    def scale_shape(self) -> tuple[int, int]:
+        return (self.out_features, self.in_features // self.group_width)
+
+    @property
+    def bound(self) -> int:
+        return (1 << (self.bits - 1)) - 1
+
+    @property
     def scale_count(self) -> int:
-        groups_per_output = 1 if self.group_size is None else self.in_features // self.group_size
-        return self.out_features * groups_per_output
+        return math.prod(self.scale_shape)
+
+    def tensor_inventory(self, prefix: str) -> dict[str, tuple[str, list[int]]]:
+        """Safetensors names, dtypes and shapes for a single packed linear."""
+        if not isinstance(prefix, str) or not prefix:
+            raise ValueError("a packed linear requires a nonempty tensor prefix")
+        result = {
+            f"{prefix}.codes": ("U8", [_packed_size(self.weight_count, self.bits)]),
+            f"{prefix}.scales": ("BF16", list(self.scale_shape)),
+        }
+        if self.has_bias:
+            result[f"{prefix}.bias"] = ("BF16", [self.out_features])
+        return result
 
     def byte_accounting(self) -> dict:
         """Return payload bytes, independently of any container/file overhead."""
@@ -158,7 +191,7 @@ class QuantizedLinearLayout:
 
 
 def _float_weights(torch, weight, layout):
-    shape = (layout.out_features, layout.in_features)
+    shape = layout.weight_shape
     if (not isinstance(weight, torch.Tensor) or weight.layout != torch.strided
             or not weight.is_floating_point() or weight.shape != shape):
         raise ValueError("weight must be a dense floating tensor with the declared linear shape")
@@ -178,8 +211,8 @@ def rtn_quantize(weight, layout: QuantizedLinearLayout):
     import torch
 
     weight = _float_weights(torch, weight, layout)
-    groups = weight.reshape(layout.out_features, -1, layout.group_size or layout.in_features)
-    bound = (1 << (layout.bits - 1)) - 1
+    groups = weight.reshape(*layout.scale_shape, layout.group_width)
+    bound = layout.bound
     scales = _bf16_absmax_scales(torch, groups, bound)
     if not torch.isfinite(scales).all():
         raise ValueError("quantization scale is outside the BF16 range")
@@ -222,10 +255,10 @@ def gptq_quantize(weight, second_moment, layout: QuantizedLinearLayout, *, block
     except torch.linalg.LinAlgError as exc:
         raise ValueError("GPTQ second moment is not positive definite after damping") from exc
 
-    group_size = layout.group_size or width
-    bound = (1 << (layout.bits - 1)) - 1
+    group_size = layout.group_width
+    bound = layout.bound
     codes = torch.empty_like(corrected, dtype=torch.int8)
-    scales = corrected.new_empty((layout.out_features, width // group_size))
+    scales = corrected.new_empty(layout.scale_shape)
     finite = torch.isfinite(inverse_factor).all()
     if layout.group_size is None:
         scales[:, 0] = _bf16_absmax_scales(torch, corrected, bound)
@@ -255,28 +288,33 @@ def gptq_quantize(weight, second_moment, layout: QuantizedLinearLayout, *, block
     return codes, scales.to(torch.bfloat16)
 
 
+def validate_scales(scales, layout: QuantizedLinearLayout, device) -> None:
+    """Validate the shared BF16 scale tensor used by PTQ and QAT."""
+    import torch
+
+    if (not isinstance(scales, torch.Tensor) or scales.layout != torch.strided or scales.dtype != torch.bfloat16
+            or scales.shape != layout.scale_shape or scales.device != device):
+        raise ValueError("quantization scales must be a dense BF16 tensor with the declared shape and device")
+    if not torch.isfinite(scales).all() or (scales <= 0).any():
+        raise ValueError("quantization scales must be finite and positive")
+
+
 def dequantize_linear(codes, scales, layout: QuantizedLinearLayout, *, dtype=None):
     """Reconstruct dense weights from the row-major layout and BF16 scales."""
     import torch
 
-    shape = (layout.out_features, layout.in_features)
-    group_size = layout.group_size or layout.in_features
-    scale_shape = (layout.out_features, layout.in_features // group_size)
+    shape = layout.weight_shape
     if (not isinstance(codes, torch.Tensor) or codes.layout != torch.strided
             or codes.dtype != torch.int8 or codes.shape != shape):
         raise ValueError("quantized codes must be an INT8 tensor with the declared linear shape")
-    if (not isinstance(scales, torch.Tensor) or scales.layout != torch.strided or scales.dtype != torch.bfloat16
-            or scales.shape != scale_shape or scales.device != codes.device):
-        raise ValueError("quantization scales must be a BF16 tensor with the declared shape and device")
-    bound = (1 << (layout.bits - 1)) - 1
+    validate_scales(scales, layout, codes.device)
+    bound = layout.bound
     if (codes < -bound).any() or (codes > bound).any():
         raise ValueError("quantized codes are outside the declared symmetric range")
-    if not torch.isfinite(scales).all() or (scales <= 0).any():
-        raise ValueError("quantization scales must be finite and positive")
     dtype = torch.bfloat16 if dtype is None else dtype
     if not isinstance(dtype, torch.dtype) or not dtype.is_floating_point:
         raise ValueError("dequantized weights require a floating dtype")
-    groups = codes.reshape(*scale_shape, group_size).float()
+    groups = codes.reshape(*layout.scale_shape, layout.group_width).float()
     result = (groups * scales.float().unsqueeze(-1)).reshape(shape).to(dtype)
     if not torch.isfinite(result).all():
         raise ValueError("dequantized weights are outside the requested dtype range")

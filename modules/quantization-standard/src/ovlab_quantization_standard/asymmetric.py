@@ -10,7 +10,8 @@ import time
 import torch
 
 from ovlab_policy_sdk.affine_int4 import (
-    FORMAT, MERGED_IDENTITY, METHODS, apply, decode_layer, dequantize, merged_linear_identity, unpack,
+    AffineInt4Layout, BITS, FORMAT, GROUP_SIZE, MERGED_IDENTITY, METHODS, apply, decode_layer, dequantize,
+    encode_layer, merged_linear_identity, pack, unpack,
 )
 
 
@@ -51,13 +52,6 @@ def rtn(w, group=128, bits=4):
         scales.append(s)
         zeros.append(z)
     return codes, torch.cat(scales, 1), torch.cat(zeros, 1)
-
-
-def pack(codes):
-    codes = codes.to(torch.uint8)
-    if codes.shape[1] % 2:
-        codes = torch.cat([codes, codes.new_zeros(codes.shape[0], 1)], 1)
-    return (codes[:, 0::2] | (codes[:, 1::2] << 4)).contiguous()
 
 
 # ---------------------------------------------------------------------------------------------------------- GPTQ
@@ -230,7 +224,7 @@ class _Collector:
 
 @torch.no_grad()
 def calibrate(model, run_one, samples, method, *, targets, block_of, skip_clip=(),
-              group=128, bits=4, tokens_per_sample=32, seed=0, log=print):
+              group=GROUP_SIZE, bits=BITS, tokens_per_sample=32, seed=0, log=print):
     """Quantize selected linears in a working model and return a packed tensor map.
 
     The consumer supplies targets, block membership, clip exceptions and ordered
@@ -238,6 +232,8 @@ def calibrate(model, run_one, samples, method, *, targets, block_of, skip_clip=(
     """
     if method not in METHODS:
         raise ValueError(method)
+    if type(bits) is not int or bits != BITS or type(group) is not int or group < 1:
+        raise ValueError("affine INT4 requires four-bit codes and a positive group size")
     started = time.time()
     names = tuple(targets)
     if not names or len(set(names)) != len(names):
@@ -256,15 +252,12 @@ def calibrate(model, run_one, samples, method, *, targets, block_of, skip_clip=(
         module = model.get_submodule(name)
         w = module.weight
         deq = dequantize(codes, scales, zeros, group, awq_scale)
-        tensors[name + ".qweight"] = pack(codes).cpu()
-        tensors[name + ".scales"] = scales.half().cpu()
-        tensors[name + ".zeros"] = zeros.to(torch.uint8).cpu()
-        if awq_scale is not None:
-            tensors[name + ".awq_scale"] = awq_scale.float().cpu().clone()   # one copy per layer (safetensors)
         layers[name] = {"shape": list(w.shape), "merged_weight_norm": norms[name],
                         **merged_linear_identity(module),
                         "relative_error": (float((deq - w.float()).norm() / w.float().norm()) if norms[name] else 0.0),
                         **(extra or {})}
+        layout = AffineInt4Layout.from_layer(layers[name], method=method, group_size=group)
+        tensors.update(encode_layer(name, layout, codes, scales, zeros, awq_scale))
         if method == "awq":
             final[name] = deq.to(w.dtype).cpu()
         else:

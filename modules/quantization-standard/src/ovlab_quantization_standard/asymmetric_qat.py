@@ -1,7 +1,9 @@
 """Fixed-scale lattice training for asymmetric GPTQ and AWQ artifacts."""
 import torch
 
-from .asymmetric import decode_layer, dequantize, pack, quantize_codes, unpack
+from ovlab_policy_sdk.affine_int4 import AffineInt4Layout, decode_layer, dequantize, encode_layer, unpack
+
+from .asymmetric import quantize_codes
 
 
 class _StraightThrough(torch.autograd.Function):
@@ -22,8 +24,8 @@ class FixedAsymmetricQAT:
         """Recover the FP32 lattice in the quantized domain, before AWQ unscaling."""
         if method not in {"gptq", "awq"}:
             raise ValueError("fixed asymmetric QAT requires a GPTQ or AWQ initializer")
-        awq = method == "awq" and not (layer.get("unused") or layer.get("all_inputs_zero"))
-        parameters = decode_layer(tensors, name, shape, self.group_size, awq=awq)
+        layout = AffineInt4Layout.from_layer(layer, method=method, group_size=self.group_size, shape=shape)
+        parameters = decode_layer(tensors, name, shape, self.group_size, awq=layout.awq)
         packed, scales, zeros, channel_scale = (None if item is None else item.to(device) for item in parameters)
         codes = unpack(packed, shape[1])
         master = dequantize(codes, scales, zeros, self.group_size)
@@ -44,11 +46,5 @@ class FixedAsymmetricQAT:
         return weight.to(dtype)
 
     def encode(self, master, scales, zeros, channel_scale, *, name):
-        payload = {
-            f"{name}.qweight": pack(self._codes(master, scales, zeros)).cpu(),
-            f"{name}.scales": scales.detach().cpu().contiguous(),
-            f"{name}.zeros": zeros.detach().cpu().contiguous(),
-        }
-        if channel_scale is not None:
-            payload[f"{name}.awq_scale"] = channel_scale.detach().cpu().contiguous().clone()
-        return payload
+        layout = AffineInt4Layout(*master.shape, self.group_size, channel_scale is not None)
+        return encode_layer(name, layout, self._codes(master, scales, zeros), scales, zeros, channel_scale)
