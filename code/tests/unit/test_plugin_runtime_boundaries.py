@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ovlab_execution_sdk import RuntimeRequirements
 from ovlab_benchctl.deployment import ComposeDeployment, ComposeDeploymentError
 from ovlab_benchctl.errors import ConfigCompatibilityError
 from ovlab_benchctl.plugin_mounts import validate_runtime_environment, validate_runtime_mounts
@@ -48,10 +49,12 @@ def deployment(monkeypatch, *, environment=None, mounts=()):
     benchmark = SimpleNamespace(descriptor={"deployment": {
         "benchmark_service": "benchmark-example", "image": "example-benchmark:local",
         "image_env": "OVLAB_BENCHMARK_IMAGE"}})
+    plugin.implementation = SimpleNamespace(execution_requirements=lambda *args: None)
+    monkeypatch.setattr(owner, "_policy_document", lambda *args: {})
     monkeypatch.setattr(owner, "_plugin", lambda *args: plugin)
     monkeypatch.setattr(owner, "_benchmark", lambda *args: benchmark)
-    monkeypatch.setattr(owner, "_benchmark_control", lambda *args: SimpleNamespace(
-        environment=environment or {}, mounts=mounts, requires_gpu=False))
+    runtime = SimpleNamespace(environment=environment or {}, mounts=mounts, requires_gpu=False)
+    monkeypatch.setattr(owner, "_benchmark_runtime", lambda *args: (runtime, RuntimeRequirements(gpu=False)))
     return owner
 
 
@@ -64,7 +67,7 @@ def test_compose_rejects_benchmark_override_even_when_key_is_not_in_service_dict
 
 def test_compose_rejects_adapter_env_spoof_before_benchmark_control(monkeypatch, tmp_path):
     owner = deployment(monkeypatch)
-    monkeypatch.setattr(owner, "_benchmark_control", lambda *args: pytest.fail("spoof must be rejected before control hooks"))
+    monkeypatch.setattr(owner, "_benchmark_runtime", lambda *args: pytest.fail("spoof must be rejected before control hooks"))
     with pytest.raises(ConfigCompatibilityError, match="reserved"):
         owner.service_spec(SimpleNamespace(), [
             {"source": str(tmp_path), "target": "/adapters/custom", "environment": "OVLAB_METRIC_EXECUTION"}])
