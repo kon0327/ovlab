@@ -6,19 +6,20 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-from math import isfinite
 import os
 from pathlib import Path
 import re
+import sys
 from tempfile import NamedTemporaryFile
 import time
 from typing import Callable, Mapping
 
-from .training_errors import TrainingRuntimeError
+from .training_errors import TrainingProfileError, TrainingRuntimeError
 from .training_identity import SHA256_RE, atomic_json, canonical_json, sha256_file
 
 
 PAUSED_EXIT_CODE = 75
+PERIODIC_OPTIONS = ("every_steps", "every_minutes", "keep")
 _SCHEMA = "ovlab.training-recovery/v1"
 _STATE_NAME = re.compile(r"step-([0-9]+)\.state")
 
@@ -34,11 +35,47 @@ class RecoveryPoint:
     metrics_bytes: int
 
 
+def _validate_periodic(options: Mapping[str, object]) -> None:
+    if "every_steps" not in options and "every_minutes" not in options:
+        raise TrainingRuntimeError("periodic recovery requires every_steps or every_minutes")
+    if "every_steps" in options:
+        steps = options["every_steps"]
+        if type(steps) is not int or steps < 1:
+            raise TrainingRuntimeError("checkpointing.every_steps must be a positive integer")
+    if "every_minutes" in options:
+        minutes = options["every_minutes"]
+        if type(minutes) not in (int, float) or not 0 < minutes < sys.float_info.max / 60:
+            raise TrainingRuntimeError("checkpointing.every_minutes must give a finite positive interval in seconds")
+    keep = options.get("keep", 2)
+    if type(keep) is not int or keep < 1:
+        raise TrainingRuntimeError("checkpointing.keep must be a positive integer")
+
+
+def validate_checkpoint_schedule(output: Mapping[str, object], *, allow_periodic: bool = True,
+                                 max_interval_steps: int = 10**9) -> None:
+    """Validate a final or periodic profile without inserting defaults into its identity."""
+    strategy = output.get("save_strategy")
+    if strategy == "final":
+        if any(key in output for key in PERIODIC_OPTIONS):
+            raise TrainingProfileError("checkpointing intervals and keep require save_strategy: periodic")
+        return
+    if strategy != "periodic" or not allow_periodic:
+        raise TrainingProfileError("unsupported checkpointing.save_strategy for this trainer")
+    try:
+        _validate_periodic(output)
+    except TrainingRuntimeError as exc:
+        raise TrainingProfileError(str(exc)) from exc
+    for key, limit in (("every_steps", max_interval_steps), ("every_minutes", 10**6), ("keep", 1000)):
+        if key in output and output[key] > limit:
+            raise TrainingProfileError(f"checkpointing.{key} must not exceed {limit}")
+
+
 def periodic_recovery_options(plan: Mapping[str, object]) -> dict[str, object] | None:
     output = plan.get("scientific", {}).get("output", {})
     if output.get("save_strategy") != "periodic":
         return None
-    return {key: output[key] for key in ("every_steps", "every_minutes", "keep") if key in output}
+    _validate_periodic(output)
+    return {key: output[key] for key in PERIODIC_OPTIONS if key in output}
 
 
 @contextmanager
@@ -67,15 +104,12 @@ class TrainingRecovery:
 
     def __init__(self, root: Path, contract: Mapping[str, object], *,
                  every_steps: int | None = None, every_minutes: float | None = None, keep: int = 2):
-        if every_steps is not None and (type(every_steps) is not int or every_steps < 1):
-            raise TrainingRuntimeError("recovery every_steps must be a positive integer")
+        options: dict[str, object] = {"keep": keep}
+        if every_steps is not None:
+            options["every_steps"] = every_steps
         if every_minutes is not None:
-            if type(every_minutes) not in (int, float) or not isfinite(every_minutes) or every_minutes <= 0:
-                raise TrainingRuntimeError("recovery every_minutes must be finite and positive")
-        if every_steps is None and every_minutes is None:
-            raise TrainingRuntimeError("periodic recovery requires every_steps or every_minutes")
-        if type(keep) is not int or keep < 1:
-            raise TrainingRuntimeError("recovery keep must be a positive integer")
+            options["every_minutes"] = every_minutes
+        _validate_periodic(options)
         self.root = root / "recovery"
         self.metrics = root / "metrics.jsonl"
         self.contract = json.loads(canonical_json(contract))

@@ -43,3 +43,52 @@ Training and checkpoint preparation extensions are documented in [TRAINING.md](.
 `ovlab_policy_sdk.strict_yaml` provides the same strict configuration parser used
 by OVLAB, without importing its orchestration package. Plugins can use `load`,
 `loads` and `dumps`; parsing failures raise `PolicyPluginValidationError`.
+
+## Optional indexed PyTorch recovery
+
+The worker calls `TrainingRecovery.restore()` and checks the run contract before
+the trainer starts. A single-process `ResumableTrainerAdapter` can construct
+`TorchIndexedRecovery` after building the model and optimizer. Importing the
+adapter at planning time requires neither PyTorch nor NumPy. The worker image
+supplies PyTorch and, by default, NumPy for tracking its global RNG.
+
+```python
+from ovlab_policy_sdk.training_data import TrainingBatchPlan
+from ovlab_policy_sdk.training_torch import TorchIndexedRecovery
+
+session = TorchIndexedRecovery(
+    context.recovery,
+    plan=TrainingBatchPlan(index_digest, len(dataset), batch_size, seed),
+    load_batch=lambda ids: collate([dataset[i] for i in ids]),
+    parameters=trainable_named_tensors,
+    buffers=mutable_named_buffers,
+    optimizer=optimizer,
+    accumulation=accumulation,
+    max_steps=max_steps,
+)
+for step in range(session.step + 1, max_steps + 1):
+    optimizer.zero_grad(set_to_none=True)
+    for _ in range(accumulation):
+        (loss_for(session.next_batch()) / accumulation).backward()
+    optimizer.step()
+    record_metrics(step, session.batch_indices)
+    session.checkpoint(step, evidence={})
+```
+
+The plugin owns the mapping from ordered sample IDs to inputs, loss, tensor
+selection and extra evidence. Supply a SHA-256 digest of the ordered index,
+one name per optimizer parameter and only the buffers that must survive a
+restart. The SDK stores the optimizer class and parameter order per group,
+the cursor, and global Python, NumPy and Torch CPU and CUDA random states.
+Set `track_numpy=False` if the trainer does not use NumPy. Store any private
+generators or additional state in `evidence` using values supported by
+`torch.load(weights_only=True)` and restore them from `session.evidence`.
+With `context.recovery=None`, the same loop tracks order without writing files.
+
+Use `training_resume.validate_checkpoint_schedule` when validating a profile.
+For loss-based selection, `training_validation.BestValidationWeights` tracks
+a named CPU snapshot. Call `start` with the initial validation loss or `restore`
+with committed metrics and saved evidence, then `observe` before recording
+each optimizer row. Persist `best`, `initial` and `last` in the session evidence.
+The [standalone trainer tests](../../tests/unit/training/test_training_torch.py)
+exercise the recovery boundary independently of model packages.
