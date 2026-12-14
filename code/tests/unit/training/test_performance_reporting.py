@@ -21,7 +21,7 @@ def _sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _training_run(root):
+def _training_run(root, *, extra_metrics=None):
     run = root / "training-fixture"
     run.mkdir(parents=True)
     _write_json(run / "training-plan.json", {
@@ -56,6 +56,9 @@ def _training_run(root):
         }
         for step in (1, 2)
     ]
+    if extra_metrics is not None:
+        for row, extra in zip(rows, extra_metrics, strict=True):
+            row.update(extra)
     (run / "metrics.jsonl").write_text(
         "".join(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n" for row in rows),
         encoding="utf-8",
@@ -80,6 +83,7 @@ def test_training_performance_report_tracks_vram_compute_and_parameter_classes(t
     assert model["system_metrics"]["estimated_total_gflops"] == 15.0
     assert model["system_metrics"]["compute_estimator"]["method"].endswith("training-v1")
     assert model["system_metrics"]["statistics"]["allocated_mib"]["maximum"] == 2.0
+    assert model["system_metrics"]["statistics"]["gradient_clipping"] is None
 
     engine = ReportFixture(run.parent, tmp_path / "derived", category="train")
     generated = engine.generate(run.name)
@@ -101,6 +105,43 @@ def test_training_performance_report_tracks_vram_compute_and_parameter_classes(t
     (interactive / "index.html").write_text("tamper")
     with pytest.raises(ArtifactError, match="checksum mismatch"):
         engine.verify(run.name)
+
+
+def test_gradient_clipping_report_counts_recorded_decisions_per_group(tmp_path):
+    run = _training_run(tmp_path / "training-runs", extra_metrics=[
+        {"gradient_group_norms": {"adapter": 0.25, "head": 5.0}, "gradient_clipped_groups": ["adapter", "head"]},
+        {"gradient_group_norms": {"adapter": 0.5, "head": 3.0, "other": 0.1}, "gradient_clipped_groups": ["head"]},
+    ])
+    before = (run / "metrics.jsonl").read_bytes()
+    generated = ReportFixture(run.parent, tmp_path / "derived", category="train").generate(run.name)
+    target = Path(generated["output"])
+    model = json.loads((target / "model.json").read_text())
+    stats = model["system_metrics"]["statistics"]["gradient_clipping"]
+    assert stats["recorded_steps"] == stats["clipped_steps"] == 2
+    assert stats["clipped_fraction"] == 1
+    groups = stats["groups"]
+    assert groups["adapter"]["clipped_fraction"] == 0.5
+    assert groups["adapter"]["gradient_norm"]["mean"] == 0.375
+    assert groups["head"]["clipped_fraction"] == 1
+    assert groups["other"]["recorded_steps"] == 1
+    assert groups["other"]["clipped_fraction"] == 0
+    dashboard = json.loads((target / "report.json").read_text())
+    assert dashboard["performance"]["statistics"]["gradient_clipping"] == stats
+    assert "Gradient clipping affected 1 of 2 recorded steps (50.00%) for adapter." in dashboard["notes"]
+    assert (run / "metrics.jsonl").read_bytes() == before
+
+
+@pytest.mark.parametrize("missing", [{}, {"gradient_clipped_groups": ["unknown"]},
+                                     {"gradient_clipped_groups": ["master", "master"]}])
+def test_gradient_clipping_does_not_count_incomplete_or_invalid_decisions(tmp_path, missing):
+    run = _training_run(tmp_path / "training-runs", extra_metrics=[
+        {"gradient_group_norms": {"master": 8.0}, **missing},
+        {"gradient_group_norms": {"master": 0.1}, "gradient_clipped_groups": []},
+    ])
+    stats = build_training_performance_model(run)["system_metrics"]["statistics"]["gradient_clipping"]
+    assert stats["recorded_steps"] == 1
+    assert stats["groups"]["master"]["recorded_steps"] == 1
+    assert stats["groups"]["master"]["clipped_fraction"] == 0
 
 
 def test_unified_training_report_exposes_complete_evidence_without_derived_tree(tmp_path):

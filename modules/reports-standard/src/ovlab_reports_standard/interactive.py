@@ -170,6 +170,12 @@ def build_train_dashboard(source, model):
     evidence = _read(evidence_path) if evidence_path.is_file() else None
     training = scientific.get("training", scientific.get("profile", {}).get("training", {}))
     recorded_counts = all(isinstance(row.get("examples_seen"), int) for row in metrics) and bool(metrics)
+    clipping = model["system_metrics"].get("statistics", {}).get("gradient_clipping")
+    clipping_notes = [
+        f"Gradient clipping affected {group['clipped_steps']} of {group['recorded_steps']} recorded steps "
+        f"({group['clipped_fraction']:.2%}) for {name}."
+        for name, group in clipping["groups"].items()
+    ] if clipping else []
     return {
         "schema_version": SCHEMA, "mode": "train", "run_id": model["training_run_id"],
         "status": model["status"], "tasks": [], "metrics": metrics, "evidence": evidence,
@@ -183,7 +189,7 @@ def build_train_dashboard(source, model):
             "optimizer": evidence.get("optimizer") if evidence else None,
             "profile": scientific.get("profile")},
         "parameter_counts": model["parameter_counts"], "performance": model["system_metrics"],
-        "notes": ["Examples seen count includes repeats in the RLDS stream and is separate from the dataset record count.",
+        "notes": [*clipping_notes, "Examples seen count includes repeats in the RLDS stream and is separate from the dataset record count.",
             "A microbatch is one forward pass. An optimizer batch accumulates the configured number of microbatches.",
             "Historical runs without data-flow evidence show unavailable input/output samples.",
             "Token accuracy uses supervised next-token targets; it is separate from robot task success. Training runs do not contain robot evaluation success rates."],

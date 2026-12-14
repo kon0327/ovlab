@@ -8,6 +8,8 @@ import html
 
 import json
 
+import math
+
 from pathlib import Path
 
 from .derived import _descriptive_statistics
@@ -36,6 +38,40 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+
+
+def _gradient_clipping(metrics):
+    """Count recorded clipping decisions, including joint scaling of small groups."""
+    norms, clipped = {}, {}
+    recorded_steps = clipped_steps = 0
+    for row in metrics:
+        groups = row.get("gradient_group_norms")
+        scaled = row.get("gradient_clipped_groups")
+        if (not isinstance(groups, dict) or not groups or not isinstance(scaled, list)
+                or any(not name or type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                       for name, value in groups.items())
+                or any(not isinstance(name, str) or name not in groups for name in scaled)
+                or len(scaled) != len(set(scaled))):
+            continue
+        recorded_steps += 1
+        clipped_steps += bool(scaled)
+        for name, value in groups.items():
+            norms.setdefault(name, []).append(value)
+        for name in scaled:
+            clipped[name] = clipped.get(name, 0) + 1
+    if not recorded_steps:
+        return None
+
+    def summary(count, hits):
+        return {"recorded_steps": count, "clipped_steps": hits, "clipped_fraction": hits / count}
+
+    return {
+        **summary(recorded_steps, clipped_steps),
+        "groups": {
+            name: {**summary(len(values), clipped.get(name, 0)), "gradient_norm": _descriptive_statistics(values)}
+            for name, values in sorted(norms.items())
+        },
+    }
 
 
 def build_training_performance_model(training_run: str | Path, *, key_parameters=None) -> dict[str, object]:
@@ -99,6 +135,7 @@ def build_training_performance_model(training_run: str | Path, *, key_parameters
                 "peak_reserved_mib": _descriptive_statistics(peak_reserved),
                 "estimated_gflops_per_step": _descriptive_statistics(gflops),
                 "training_loss": _descriptive_statistics(loss),
+                "gradient_clipping": _gradient_clipping(metrics),
                 "optimizer_step_duration_ms": _descriptive_statistics(duration),
             },
         },
