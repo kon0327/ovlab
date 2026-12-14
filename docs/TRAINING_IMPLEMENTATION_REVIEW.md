@@ -2,6 +2,28 @@
 
 12. 12. 2026 · OVLAB `5751927`, OpenVLA support `0e38c20`, QuIC plugin `9a4f3af`, OpenVLA plugin `992af4b`, LIBERO `6f77bac`. Revize pokrývá [původní plán](TRAINING_QUANTIZATION_EVALUATION_PLAN.md), [kvantizační moduly](QUANTIZATION_MODULES_PLAN.md), požadavky F1–F5 z Cineca a podklad GPTQ/QAT z QuIC‑WC. Vztahuje se k lokálním vývojovým checkoutům. Výchozí registr má starší piny.
 
+## Fáze 3 · Rozhraní kvantizace a kontrola formátů · 14. 12. 2026
+
+OVLAB `fb7d6b8`, OpenVLA `bc819e2` a QuIC `9f66406` řeší oblast kvantizace v tabulce modularity. [SDK](../code/packages/ovlab-policy-sdk/README.md#quantization-providers) definuje čtyři verzované protokoly pro sedm standardních providerů. Nové plány vyžadují protokol a obsahují popis uložení vah. Worker a finalizátor porovnávají popis s uloženým modulem. Worker ověřuje i parametry volání. Formáty uložených vah zůstaly ve verzi 1.
+
+[Nezávislý provider a trainer](../code/tests/unit/training/test_foreign_quantizer.py) prošly plánováním, zmrazením zdrojů, PTQ, publikací, QAT z ověřeného checkpointu a načtením do nové instance modelu. Používají vlastní algoritmus s existujícím symetrickým formátem. Nový formát by vyžadoval vlastní popis a podporu v SDK. OpenVLA při plánování QAT ověřuje skutečný GPTQ export. Při finalizaci kontroluje neměnné tenzory, kalibraci, cílové vrstvy a při výběru kroku 0 i shodu vah a otisků výstupů.
+
+Celkem prošlo 561 různých testů OVLABu a 57 testů obou pluginů a knihovny podpory. Samostatná oprava testu Compose `c43da9b` připojila testovací plugin k aktuálnímu rozhraní. Test lokálního HTTP serveru běžel samostatně na loopbacku. Kontrola [plánu H3‑Q](../external/ovlab-plugin-openvla-quic/examples/h3-q-workflow.yaml) ověřila pět trénovacích a čtyři evaluační uzly, včetně čtyř výběrů kvantizačního modulu.
+
+### Bitová shoda proti OVLABu `4ef9fb5`
+
+[Opakovatelný test](../code/tests/manual/README.md#quantization-parity-across-revisions) na malých modelech se seedem 7 zahrnuje symetrické RTN, GPTQ a QAT pro 2, 3, 4, 6 a 8 bitů se skupinami po řádku, 32 a 64, dále afinní INT4 g128 RTN, GPTQ, AWQ a obě QAT. Každá dvojice revizí používala stejné zařízení.
+
+| Měření | Shoda před a po úpravách | SHA‑256 souhrnu |
+| --- | --- | --- |
+| RTX 4090 | 50 případů, 188/188 otisků | `61e50a8d4f1d01a2898b7f01ce3a3853f9d6a68d638274863bed691151d6fb79` |
+| CPU | 50 případů, 188/188 otisků | `d37bd91003cd63699d328a0c109878f3e18fb5e1885138b6ed33c930bffaac7c` |
+| OpenVLA proti `c1c48b8`, dvě malé lineární vrstvy na CPU | 15/15 dvojic manifestu a souboru vah pro RTN, GPTQ a QAT v kroku 0 | `31f18625df0b6138a517611f805d5ef161190cb2cf388dffe4cd0b31735bb168` |
+
+Finalizátor bez PyTorch zkontroloval čtyři archivní exporty ze dne 10. 12. Každý obsahuje 436 vrstev. GPTQ i jeho QAT mají 1 308 tenzorů o celkové velikosti 3 808 389 184 bajtů bez hlavičky. AWQ i jeho QAT mají 1 739 tenzorů o velikosti 3 814 530 048 bajtů. Na RTX 4090 se po načtení archivních `q4g` a `q4a` přes registrovanou policy OpenVLA‑7B shodovalo vždy 224/224 hodnot akcí (4 × 8 × 7) s uloženou referencí. Tyto dva archivy ještě používají `legacy-norm-only`.
+
+Podklady jsou lokálně v `runs/quantization-contracts-local/`. Kvalifikace v této fázi nezahrnovala novou kalibraci celého 7B, celý průchod v kontejnerech, A100, více GPU ani nové rollouty. Produkční registr zůstává připnutý na předchozí revize.
+
 ## Modularizace tréninku a obnovy z 14. 12. 2026
 
 OVLAB `c72933f`, `8055960` a `22998c0`, OpenVLA support `d6fb42a`, OpenVLA `c1c48b8` a QuIC `12b10c5` řeší první oblast z tabulky modularity níže. Prošlo 340 různých cílených testů, z toho 291 v OVLABu včetně samostatně spuštěného testu lokálního HTTP serveru a 49 v knihovně podpory a obou pluginech. [Návod pro pluginy](../code/packages/ovlab-policy-sdk/README.md#optional-indexed-pytorch-recovery) popisuje připojení dalšího modelu.
@@ -90,7 +112,7 @@ Negativní zkoušky nad rámec sady použily dočasné kopie [testu řetězce](.
 
 ## Pořadí kvalifikace
 
-1. **Lokálně na CPU** jsou P0 a negativní testy uzavřené. [Samostatný registrovaný trainer](../code/tests/unit/training/test_training_plugins.py#L187) v `e1e3367` použil oba standardní asymetrické providery GPTQ a AWQ bez závislosti na OpenVLA nebo LIBERO. V obou případech proběhla kalibrace vrstvy 137 → 8, zápis safetensors, finalizace, ověření publikovaného checkpointu a načtení přes SDK do nové instance. Výstup se změnil vůči původnímu modelu a po načtení se přesně shodoval s výstupem po kvantizaci. Zbývá zkusit také externí kvantizační modul a navázat QAT přes stejný plugin.
+1. **Lokálně na CPU** jsou P0 a negativní testy uzavřené. [Samostatný registrovaný trainer](../code/tests/unit/training/test_training_plugins.py#L187) v `e1e3367` použil oba standardní asymetrické providery GPTQ a AWQ bez závislosti na OpenVLA nebo LIBERO. V obou případech proběhla kalibrace vrstvy 137 → 8, zápis safetensors, finalizace, ověření publikovaného checkpointu a načtení přes SDK do nové instance. Výstup se změnil vůči původnímu modelu a po načtení se přesně shodoval s výstupem po kvantizaci. Nezávislý kvantizační modul a navazující QAT pokryla fáze 3 výše.
 2. **Lokálně na GPU** projít všechny fáze opraveného smoke receptu v čistých obrazech. Samostatně porovnat obnovený i nepřerušený QAT pro obě inicializace. Zahrnout případ s vybraným krokem nad nulou a prokazatelně změněnými kódy, přesný fake forward proti reloadu a stejný rozpočet bajtů. Při zhoršení ponechat krok 0. Dosavadní pilot s LR 0,01 vybral krok 0 v obou větvích. Čtyři krátké rollouty ověřily přenos stejných vah.
 3. **Referenční experiment** oddělit od A3 smoke. H3‑Q z Cineca používá B1‑ALLM, seed 7, 10 000 kroků, warmup 500, kosinus 3e‑4 → 3e‑5 a společný ořez 1,0. Připravit samostatný profil a odpovídající LoRA r32/α16 kontrolu. Rozlišit nesloučenou BF16, sloučenou q0, q4r, q4g, q4a a obě QAT. Symetrické INT2/3/4/6/8 a runtime režimy BitsAndBytes evidovat zvlášť. Asymetrická větev zde podporuje INT4 g128. Distilace a smíšená přesnost zůstávají dalšími experimenty.
 4. **Nasazení a A100** ověřit z čistého checkoutu se vzájemně dostupnými piny, bez lokálních manifestů a připojených náhrad kódu. Připnout SIF, revizi pravidla pro nulové kanály, adaptér, normalizaci, skutečné uspořádané kalibrační vstupy a očekávané tenzory. Oddělit původní smoke `66810147` od pozdější revize. Doložit jednotlivé mezivýsledky i akce. Historický [DDP smoke](HPC_EXECUTION.md#leonardo-two-gpu-training-smoke--2026-12-08) ověřil malý trainer.

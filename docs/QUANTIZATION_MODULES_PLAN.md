@@ -6,15 +6,18 @@ Výsledky [revize a oprav z 13. 12. 2026](TRAINING_IMPLEMENTATION_REVIEW.md) pok
 
 Kvantizační metodu má jít vybrat v receptu a propojit s libovolným modelem, jehož plugin deklaruje potřebné schopnosti. První dodávka pokryje RTN a GPTQ ze stávajícího OVLABu, QAT INT3 s pevnými měřítky a přesnou reprodukci leonardských `q4r`, `q4g` a `q4a` na H3‑Q. Ověření na nezávislém malém modelu je součástí akceptace rozhraní.
 
+Ve třetí fázi revize 14. 12. 2026 prošel nezávislý kvantizační modul s vlastním modelem celým lokálním řetězcem PTQ → QAT → načtení. [Výsledky, revize a zbývající kvalifikace](TRAINING_IMPLEMENTATION_REVIEW.md) zahrnují bitovou kontrolu na CPU a RTX 4090.
+
 ## Rozhraní a odpovědnosti
 
 | Vrstva | Co vlastní |
 | --- | --- |
 | **OVLAB** | Registraci `module:quantization`, ověření kompatibility při plánování, uzamčení zdrojů a konfigurace, spuštění v příslušném workeru, ověření a publikaci checkpointu, obnovu tréninku a předání výstupu mezi fázemi. |
-| **Kvantizační modul** | Algoritmus, pravidla zaokrouhlení, formát a verzi payloadu, požadované kalibrační statistiky, numeriku fake kvantizace, kódování i dekódování exportu. |
+| **Kvantizační modul** | Algoritmus, pravidla zaokrouhlení, volbu podporovaného formátu, požadované kalibrační statistiky a numeriku fake kvantizace. |
+| **SDK** | Verzovaná rozhraní, popis symetrického a afinního formátu, geometrii tenzorů, kódování, dekódování a kontrolu exportu bez PyTorch. |
 | **Modelový plugin** | Přístup k parametrům a předzpracování, pořadí a seskupení vrstev se sdílenými vstupy, skutečný forward, případné sloučení adaptéru, aplikaci vah do cílových vrstev a deklaraci podporovaného načítání. U QAT také loss, trénovací smyčku a výběr validačního checkpointu. |
 
-Kontrakt rozšíří `ovlab-policy-sdk` a využije stávající registr a uzamykání verzí rozšíření. Řídicí část popíše API, nastavení algoritmu a požadavky na runtime bez importu PyTorch. Výpočet poběží uvnitř workeru, který už vlastní model a datové prostředky. Modelový plugin bude mít jedno rozhraní ke kvantizaci, společné pro všechny kompatibilní poskytovatele.
+[Rozhraní v SDK](../code/packages/ovlab-policy-sdk/README.md#quantization-providers) využívají stávající registr a uzamykání verzí rozšíření. Řídicí část popisuje API, nastavení algoritmu a požadavky na runtime bez importu PyTorch. Výpočet běží ve workeru s modelem a daty. Modelový plugin vybírá podporované protokoly pro kvantizaci vah, kalibraci modelu a obě varianty QAT.
 
 Výběr v receptu bude explicitní. Navržený zápis pro `q4g` má tuto podobu.
 
