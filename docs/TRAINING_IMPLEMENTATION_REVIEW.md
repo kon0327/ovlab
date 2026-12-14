@@ -2,6 +2,36 @@
 
 12. 12. 2026 · OVLAB `5751927`, OpenVLA support `0e38c20`, QuIC plugin `9a4f3af`, OpenVLA plugin `992af4b`, LIBERO `6f77bac`. Revize pokrývá [původní plán](TRAINING_QUANTIZATION_EVALUATION_PLAN.md), [kvantizační moduly](QUANTIZATION_MODULES_PLAN.md), požadavky F1–F5 z Cineca a podklad GPTQ/QAT z QuIC‑WC. Vztahuje se k lokálním vývojovým checkoutům. Výchozí registr má starší piny.
 
+## Modularizace tréninku a obnovy z 14. 12. 2026
+
+OVLAB `c72933f`, `8055960` a `22998c0`, OpenVLA support `d6fb42a`, OpenVLA `c1c48b8` a QuIC `12b10c5` řeší první oblast z tabulky modularity níže. Prošlo 340 různých cílených testů, z toho 291 v OVLABu včetně samostatně spuštěného testu lokálního HTTP serveru a 49 v knihovně podpory a obou pluginech. [Návod pro pluginy](../code/packages/ovlab-policy-sdk/README.md#optional-indexed-pytorch-recovery) popisuje připojení dalšího modelu.
+
+| Rozhraní | Odpovědnost a ověření |
+| --- | --- |
+| `TorchIndexedRecovery` | SDK obnovuje kurzor, pojmenované parametry, buffery, optimizer a globální RNG Pythonu, NumPy a PyTorch včetně CUDA. Kontroluje pořadí parametrů v každé skupině i nastavení numeriky. Výběr tenzorů, kolátor, ztráta a stav specifický pro model patří pluginu. Import při plánování nepoužívá Torch ani NumPy. |
+| `validate_checkpoint_schedule` | PEFT a obě QAT akceptují interval v krocích, minutách nebo obojí. Ukládají na dokončeném kroku optimizeru. PTQ má pouze finální export. |
+| `BestValidationWeights` | Obě QAT vybírají první minimum včetně kroku 0. Po obnově ověří průběh validace vůči potvrzeným metrikám a u nových stavů i SHA‑256 nejlepších vah. Na malém modelu s maskovanými akcemi prošly u GPTQ i AWQ oba scénáře, výběr změněných kódů i návrat ke kroku 0, se stejnou velikostí tenzorů a shodou mezi fake kvantizací a dekódováním. |
+| Report | `system_metrics.statistics.gradient_clipping` uvádí počet zaznamenaných kroků, počet ořezů, jejich podíl a statistiky norem po skupinách. Chybějící údaje nezapočítává. Při kontrole archivních QAT z 10. 12. vyšel ořez u GPTQ ve 2 ze 3 kroků a u AWQ v 0 ze 3. U obou byla nejlepší počáteční validace. |
+
+### Kontrola numeriky na RTX 4090
+
+Na OpenVLA‑7B s A3, LIBERO‑10 a režimem `sdpa-math` se při seedu 7 shodují všechny tři kroky z předchozího měření níže. Ověřen byl přechod ze stavu uloženého původním kódem (`2f8660f` a support `71ebef6`) po kroku 1 do nového SDK, nový nepřerušený běh i přerušení a obnova v novém SDK. SHA‑256 záznamu vstupů, gradientů a aktualizací i všech tří výstupů jsou stejné jako 13. 12. Menší test na CPU a CUDA navíc ověřil čtení v obou směrech přes hranici epochy. Staré stavy nemají jmenné pořadí optimizeru ani úplná nastavení numeriky. Ověření souborového formátu zachovává požadavek CLI na shodný plán, obraz a runtime.
+
+Původní volba `eager` nezaručovala při načtení OpenVLA v Transformers 4.40.1 použití této implementace. Záznam skutečného backendu odhalil SDPA s povolenými optimalizovanými kernely. Při přímém srovnání původní a nové smyčky se vstupy i počáteční váhy shodovaly. Rozdíl nastal už v gradientech čtyř projekcí před prvním ořezem. Porovnání obou funkcí ořezu nad kopiemi stejných gradientů dalo totožné bajty u všech osmi tenzorů ve všech třech krocích. Historické běhy bez záznamu skutečného backendu nelze považovat za referenci pro `eager`.
+
+Po opravě se explicitní `eager` na malém modelu Llama shodoval s nativní implementací ve výstupech a gradientech. OpenVLA‑7B s touto volbou zaznamenal skutečný backend `eager` a nulovou odchylku po načtení exportu. Tento test nekvalifikuje determinismus `eager` mezi procesy.
+
+V [ukázkovém receptu H3‑Q](../external/ovlab-plugin-openvla-quic/examples/h3-q-workflow.yaml) teď fáze PEFT výslovně používá `sdpa-math` a `torch-dataloader/v1`. Obecné výchozí nastavení pluginu se nezměnilo. Plán obsahuje pět trénovacích a čtyři evaluační fáze. Dvě samostatná spuštění PEFT se seedem 42, konstantním LR 0,0001 a vzorky `[16, 15, 2]` skončila shodným validačním L1 `0.5557606220245361`. Shodné SHA‑256 jsou v tabulce.
+
+| Soubor | SHA‑256 obou běhů receptu |
+| --- | --- |
+| `adapter.safetensors` | `471326457e26e5405ab8011ba034bebebd967323f1b45beb04123f134badf6c7` |
+| `action_head.safetensors` | `484553544afdcc4a141dbb622cc9d7fd0044f5a2356716b8c3cc22c9cae1d17c` |
+| `reload-reference.npy` | `222d3819e5180c55907acf19bda86d07507ab281fa8db0ee33f925ecdbfcb804` |
+| `trace.jsonl` | `20825867a53022a8469e98effa592300ad2a35f008c82fcecdfcb5f87ed57377` |
+
+Lokální podklady jsou v `runs/torch-recovery-local/`, souhrn výsledků v `recipe-evidence.json`. Běhy používají lokální zdroje a procesy na hostiteli. Zůstává celý kontejnerový průchod PEFT → PTQ → QAT → evaluace a kvalifikace na A100 a více GPU.
+
 ## Opravy a ověření z 13. 12. 2026
 
 Šest nálezů z revize bylo opraveno v lokálních checkoutech. Testy používaly lokální registr a trénovací kód přímo v hostitelském prostředí. Zbývá průchod od nově vytrénovaného adaptéru k vyhodnocení změněných vah v jednom produkčním kontejnerovém workflow.
