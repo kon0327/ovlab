@@ -2,6 +2,32 @@
 
 12. 12. 2026 · OVLAB `5751927`, OpenVLA support `0e38c20`, QuIC plugin `9a4f3af`, OpenVLA plugin `992af4b`, LIBERO `6f77bac`. Revize pokrývá [původní plán](TRAINING_QUANTIZATION_EVALUATION_PLAN.md), [kvantizační moduly](QUANTIZATION_MODULES_PLAN.md), požadavky F1–F5 z Cineca a podklad GPTQ/QAT z QuIC‑WC. Vztahuje se k lokálním vývojovým checkoutům. Výchozí registr má starší piny.
 
+## Fáze 4 · Data a offline srovnání · 15. 12. 2026
+
+OVLAB `36808dc`, OpenVLA support `bd27256`, OpenVLA `4be0eb1` a QuIC `7079d7b` řeší oblast dat a offline srovnání v původní tabulce níže. [SDK](../code/packages/ovlab-policy-sdk/README.md#episode-selection-and-offline-comparisons) sdílí rozdělení epizod, ověření proti plánu, výběr snímků, kontrolu průniků a měření. Čtení RLDS, dekódování akcí a načítání modelů patří integracím. Core páruje úplné výstupy a standardní metrický modul vyhodnocuje i akční chunky s maskou.
+
+- Volitelný `test_fraction` rezervuje v každé skupině samostatné epizody pro test. Validace slouží k výběru checkpointu. Bez tohoto pole zůstává původní dělení a ověřil se i starší manifest `episode-partition-b8852b0f8b482f64c1dac4438044c58f`.
+- Kontrola porovnává stabilní ID epizod při shodě otisku surových nebo připravených dat. Hlídá trénink PEFT, fit normalizace, kalibraci PTQ a trénink QAT. Při testu vylučuje také validaci. Identita epizod napříč přípravami závisí na čtečce dat. Starší QuIC PEFT vyžaduje původní ověřený manifest. U sloučené lokální LoRA se evidence přenáší v souboru `episode-usage.json`.
+- [Plán H3‑Q](../external/ovlab-plugin-openvla-quic/examples/h3-q-workflow.yaml) prošel s pěti trénovacími uzly se stejným `test_fraction: 0.15` a čtyřmi evaluačními uzly. V této ukázce se šest vybraných epizod dělí na čtyři trénovací, jednu validační a jednu testovací.
+
+### Lokální ověření na RTX 4090
+
+[Opakovatelný smoke test](../code/tests/manual/README.md#quic-offline-holdout-smoke) používá OpenVLA‑7B, jednu úlohu LIBERO‑10 a PyTorch 2.2.0+cu121. Trénink QuIC PEFT se seedem 42, normalizací `train-q99` a `sdpa-math` použil 16 snímků, 2 141 272 trénovatelných parametrů a tři kroky optimizeru. Manifest `episode-partition-0f3220664c0ffcfab831d17f2f4a4aea` byl základem pro výběr testovací epizody. Při testu se změnil krok vzorkování na 1 a použily se zmrazené trénovací statistiky. Pro ověření celé cesty porovnání jsme zvolili afinní RTN INT4 g128 na 436 vrstvách.
+
+| Výstup | Výsledek |
+| --- | --- |
+| Počátky chunků v testovací epizodě | 0, 8, 249, 254 |
+| Platné kroky | 8 + 8 + 6 + 1 z 32 (71,875 %), 161 souřadnic akcí |
+| INT4 vůči PEFT ve fyzických jednotkách před převodem gripperu | MAE 0,0202171, RMSE 0,0353230, relativní L2 0,1791565 |
+| Velikost tenzorů / souboru vah / vah s manifestem | 3 808 389 184 / 3 808 556 120 / 3 808 722 983 B |
+| Cílové váhy | 7 275 659 264 vah, 4,18754 bitu na váhu včetně režie tenzorů |
+| Špička alokace PyTorch pro PEFT / INT4 | 15 220 485 120 / 15 204 295 680 B |
+| Průměrná latence na vzorek ve třech průchodech pro PEFT / INT4 | 111,27 / 115,29 ms, 172,96 / 156,21 ms, 107,73 / 114,64 ms |
+
+Ve dvou samostatných procesech nad uloženými vstupy byly soubory predikcí každé politiky bajtově shodné. Třetí průchod znovu načetl TFDS a vrátil přesně stejné hodnoty i identity plánu a politik. Výstupy manuálního testu jsou lokálně v `runs/offline-phase4/manual/`. Měření po zahřátí zahrnuje zpracování vstupů a synchronizaci CUDA, načtení modelu proběhlo před měřením. Runtime rekonstruuje husté váhy BF16. Z jedné epizody nelze vyvozovat změnu úspěšnosti ani zrychlení.
+
+Prošlo 452 testů OVLABu včetně samostatného testu HTTP na loopbacku a 84 testů obou pluginů a knihovny podpory. Na lokálním registru prošlo znovu 47 testů checkpointů a QuIC. V této fázi neproběhly nové plné běhy GPTQ, AWQ ani QAT na 7B, ověření v kontejneru či na více GPU A100 ani rollouty. Produkční registr zůstává na starších pinech.
+
 ## Fáze 3 · Rozhraní kvantizace a kontrola formátů · 14. 12. 2026
 
 OVLAB `fb7d6b8`, OpenVLA `bc819e2` a QuIC `9f66406` řeší oblast kvantizace v tabulce modularity. [SDK](../code/packages/ovlab-policy-sdk/README.md#quantization-providers) definuje čtyři verzované protokoly pro sedm standardních providerů. Nové plány vyžadují protokol a obsahují popis uložení vah. Worker a finalizátor porovnávají popis s uloženým modulem. Worker ověřuje i parametry volání. Formáty uložených vah zůstaly ve verzi 1.
