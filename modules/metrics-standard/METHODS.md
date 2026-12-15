@@ -138,3 +138,46 @@ The `task-success` provider exposes the paired method through its optional
 `PairedSuccessModule` hook. `ovlab eval compare` selects the provider explicitly
 and records its source lock and both run-integrity digests. It invokes the
 comparison in the current Python runtime and returns a derived result.
+
+### Planning a follow-up from a paired pilot
+
+Pass `sample_size={"target_delta": 0.05, "power": 0.8, "alpha": 0.05}` in
+the provider settings to add a `sample_size` report. The three values must be
+fractions strictly between zero and one. Power must exceed both 0.5 and alpha.
+Omit the setting to leave the comparison unchanged.
+
+Choose the absolute target difference `d = target_delta` before inspecting the
+pilot effect. The pilot estimates `q = discordant_pairs / pair_count`. This
+planning model assumes independent pairs, the same mixture of tasks, and a
+stable aggregate discordance rate. It treats the pilot estimate as fixed.
+Each pair consists of one episode per policy with matched reset evidence.
+
+- `precision_pairs` estimates the number of pairs for a two-sided normal
+  interval with confidence `1 − alpha` and half-width `d`. A paired difference
+  is −1, 0 or +1. Its variance is at most its second moment `q`, so this
+  criterion uses `n = z(1 − alpha/2)² q / d²`.
+- `power_pairs` uses the [two-sided McNemar normal approximation, equation 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC3842849/).
+  With `z` denoting a standard normal quantile, it estimates
+  `n = ((z(1 − alpha/2) √q + z(power) √(q − d²)) / d)²`.
+  Even complete disagreement in one direction must permit rejection by
+  the exact test, so this estimate has a lower bound of `ceil(1 − log2(alpha))`.
+- Each estimate rounds up to whole blocks preserving the pilot task
+  proportions. A pilot of 25 and 75 pairs per task has a four-pair block
+  with one and three pairs respectively. `recommended_pairs` is the larger
+  total for a fresh follow-up. `recommended_pairs_by_task` provides its
+  allocation. The precision estimate also includes its own allocation.
+
+For example, with `q = 0.32`, the settings above and ten equally weighted tasks,
+the ±5 percentage point precision estimate rounds to 500 pairs. Detecting a
+5 percentage point change at the requested power rounds to 1,010 pairs.
+Each policy needs that many episodes. The planning alpha is separate from the
+bootstrap confidence setting for the observed pilot.
+
+When no discordances were observed, both estimates are null. When `0 < q < d`,
+the proposed effect is impossible under the pilot discordance rate and only
+the precision estimate is available. Both cases report `insufficient_data`
+and a null recommendation. Collect more pilot evidence or reconsider the
+design. Small pilots, few discordances, dependent resets, and heterogeneous
+task effects can make the approximation unreliable. The exact test on the
+completed study remains discrete, so its achieved power can differ from the
+planning target.

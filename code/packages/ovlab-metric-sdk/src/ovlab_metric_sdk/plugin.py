@@ -198,6 +198,8 @@ class PairedSuccessModule(MetricModule):
     supplies the intended pair roster independently of the observed outcomes.
     """
 
+    supports_sample_size = False
+
     @abstractmethod
     def compare_paired_success(self, reference: Mapping, variant: Mapping, *, expected_pairs,
                                settings: Mapping) -> Mapping: ...

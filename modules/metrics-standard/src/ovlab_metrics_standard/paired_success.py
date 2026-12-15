@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+import math
+from statistics import NormalDist
 
 import numpy as np
 
@@ -83,6 +85,82 @@ def _bootstrap_interval(
     return [float(bound) for bound in limits]
 
 
+def _sample_size(settings: Mapping, task_counts: Mapping[str, int], discordant: int) -> dict:
+    """Approximate the size of an independent follow-up at the pilot task mix."""
+    keys = {"target_delta", "power", "alpha"}
+    if not isinstance(settings, Mapping) or set(settings) != keys:
+        raise ValueError("sample_size requires exactly target_delta, power and alpha")
+    for key in sorted(keys):
+        if type(settings[key]) not in (int, float) or not 0 < settings[key] < 1:
+            raise ValueError(f"sample_size {key} must be a fraction strictly between zero and one")
+    delta, power, alpha = settings["target_delta"], settings["power"], settings["alpha"]
+    if power <= max(0.5, alpha):
+        raise ValueError("sample_size power must exceed both 0.5 and alpha")
+    if alpha / 2 == 0:
+        raise ValueError("sample_size alpha is too small for a two-sided test")
+
+    pairs = sum(task_counts.values())
+    q = discordant / pairs
+    result = {
+        "method_id": "task.paired_success.sample_size",
+        "method_version": "1.0.0",
+        "approximation": "two_sided_mcnemar_normal",
+        "allocation": "pilot_task_proportions",
+        "target_delta": delta,
+        "power": power,
+        "alpha": alpha,
+        "precision_half_width": delta,
+        "pilot_pairs": pairs,
+        "pilot_discordant_pairs": discordant,
+        "discordance_rate": q,
+        "status": "insufficient_data",
+        "reason": "no_discordant_pairs",
+        "precision_pairs": None,
+        "precision_pairs_by_task": None,
+        "power_pairs": None,
+        "recommended_pairs": None,
+        "recommended_pairs_by_task": None,
+    }
+    if not discordant:
+        return result
+
+    # Round up to entire blocks of the smallest exact pilot task mix.
+    divisor = math.gcd(*task_counts.values())
+    block_size = pairs // divisor
+
+    def allocate(root_n, minimum=1):
+        estimate = root_n * root_n
+        if not math.isfinite(estimate) or estimate > 2**53 - block_size:
+            raise ValueError("sample_size target_delta requires too many pairs for reliable rounding")
+        blocks = (max(minimum, math.ceil(estimate)) + block_size - 1) // block_size
+        return blocks * block_size, {task: count // divisor * blocks for task, count in task_counts.items()}
+
+    # The paired difference takes values -1, 0, +1. Its second moment is q
+    # and thus bounds its variance even if the future effect is zero.
+    normal = NormalDist()
+    null_term = -normal.inv_cdf(alpha / 2) * math.sqrt(q)
+    precision, precision_by_task = allocate(null_term / delta)
+    result.update(precision_pairs=precision, precision_pairs_by_task=precision_by_task)
+    if delta > q:
+        # A directional difference greater than all discordances is impossible.
+        return {**result, "reason": "discordance_below_target"}
+
+    alternative_term = normal.inv_cdf(power) * math.sqrt(q - delta * delta)
+    # With n pairs, even complete disagreement in one direction gives a
+    # two-sided exact p-value of 2**(1-n). Guard against impossible designs.
+    # frexp gives ceil(1 - log2(alpha)) exactly near powers of two.
+    minimum = 2 - math.frexp(alpha)[1]
+    power_pairs, allocation = allocate((null_term + alternative_term) / delta, minimum)
+    return {
+        **result,
+        "status": "estimated",
+        "reason": None,
+        "power_pairs": power_pairs,
+        "recommended_pairs": max(power_pairs, precision),
+        "recommended_pairs_by_task": allocation if power_pairs >= precision else precision_by_task,
+    }
+
+
 def compare_paired_success(
     reference: Iterable[EpisodeOutcome],
     variant: Iterable[EpisodeOutcome],
@@ -95,6 +173,7 @@ def compare_paired_success(
     confidence_level: float = 0.95,
     bootstrap_replicates: int = 10_000,
     bootstrap_seed: int = 0,
+    sample_size: Mapping | None = None,
 ) -> dict[str, object]:
     """Compare complete, verified run evidence. Rates are fractions and delta is variant minus reference.
 
@@ -150,14 +229,19 @@ def compare_paired_success(
     pairs = len(reference_pairs)
     reference_only, variant_only = totals[True, False], totals[False, True]
     both_success = totals[True, True]
+    task_counts = {task: sum(counts.values()) for task, counts in strata.items()}
+    planning = {} if sample_size is None else {
+        "sample_size": _sample_size(sample_size, task_counts, reference_only + variant_only),
+    }
     return {
+        **planning,
         "method_id": "task.paired_success",
         "method_version": "1.0.0",
         "benchmark_plan_id": reference_benchmark_plan_id,
         "reference_run_id": reference_run_id,
         "variant_run_id": variant_run_id,
         "pair_count": pairs,
-        "pair_counts_by_task": {task: sum(counts.values()) for task, counts in strata.items()},
+        "pair_counts_by_task": task_counts,
         "both_success": both_success,
         "both_failure": totals[False, False],
         "reference_only": reference_only,

@@ -105,3 +105,73 @@ def test_paired_comparison_verifies_planned_seed_even_for_sealed_data(tmp_path):
     (first / "integrity.json").write_text(json.dumps(integrity_document(first)))
     with pytest.raises(ArtifactError, match="episode seed differs from the planned seed"):
         read_rollout_evidence(first)
+
+
+def test_followup_design_and_budget_are_opt_in(tmp_path, monkeypatch, capsys):
+    reference = _run(tmp_path, "left")
+    variant = _run(tmp_path, "right", winning_policy=True)
+    monkeypatch.setenv("OVLAB_ROOT", str(ROOT))
+    monkeypatch.setenv("OVLAB_RUNS_ROOT", str(tmp_path))
+    command = ["eval", "compare", str(reference), str(variant), "--provider", PROVIDER,
+               "--bootstrap-replicates", "100", "--json"]
+
+    def compare(*extra):
+        code = main(command + list(extra))
+        captured = capsys.readouterr()
+        assert code == 0, (captured.err, captured.out)
+        return json.loads(captured.out)["result"]
+
+    plain = compare()
+    assert "sample_size" not in plain and "budget" not in plain
+    planned = compare("--target-delta", "0.1")
+    assert planned["sample_size"]["status"] == "estimated"
+    budget = planned["budget"]
+    assert budget["basis"] == "recommended"
+    assert budget["pairs"] == planned["sample_size"]["recommended_pairs"]
+    assert budget["status"] == "unavailable" and budget["estimated_gpu_hours"] is None
+    for role in ("reference", "variant"):
+        assert budget[role]["source_integrity_sha256"] == plain["source_integrity_sha256"][role]
+        assert budget[role]["reason"] == "no_cuda_policy_evidence"
+    assert {k: planned[k] for k in plain} == plain
+    explicit = compare("--budget-pairs", "22")
+    assert "sample_size" not in explicit
+    assert explicit["budget"]["pairs"] == 22 and explicit["budget"]["basis"] == "explicit"
+
+
+def test_identical_outcomes_need_more_pilot_data_but_can_price_a_fixed_grid(tmp_path):
+    app = OvlabApplication(ROOT, environment={"OVLAB_RUNS_ROOT": str(tmp_path)})
+    paths = [_run(tmp_path, name).name for name in ("left", "right")]
+    settings = {"sample_size": {"target_delta": .05, "power": .9, "alpha": .01}}
+    result = compare_evaluation_runs(app, *paths, provider=PROVIDER, settings=settings)
+    assert result["sample_size"]["reason"] == "no_discordant_pairs"
+    assert "budget" not in result
+    fixed = compare_evaluation_runs(app, *paths, provider=PROVIDER, settings=settings, budget_pairs=17)
+    assert fixed["sample_size"] == result["sample_size"]
+    assert fixed["budget"]["pairs"] == 17
+
+
+@pytest.mark.parametrize("extra", [
+    ["--power", ".9"], ["--alpha", ".01"], ["--budget-pairs", "0"],
+    ["--target-delta", "nan"], ["--target-delta", "5"], ["--target-delta", ".05", "--power", ".5"],
+    ["--target-delta", ".03", "--alpha", "inf"],
+])
+def test_bad_planning_options_are_usage_errors(extra, capsys):
+    code = main(["eval", "compare", "left", "right", "--provider", PROVIDER, "--json", *extra])
+    output = capsys.readouterr()
+    assert code != 0 and "usage_error" in output.out + output.err
+
+
+@pytest.mark.parametrize("field", ["task_id", "rollout_index", "episode_seed", "limit"])
+def test_sealed_runs_cannot_change_worker_horizon_or_reset_inputs(tmp_path, field):
+    app = OvlabApplication(ROOT, environment={"OVLAB_RUNS_ROOT": str(tmp_path)})
+    first, second = _run(tmp_path, "left"), _run(tmp_path, "right")
+    for trace in second.glob("tasks/*/episodes/*/trace.json"):
+        document = json.loads(trace.read_text())
+        if field == "limit":
+            document["metadata"]["task_maximum_steps"] = 20
+        else:
+            document["metadata"]["benchmark_reset"][field] = "different" if field == "task_id" else -1
+        trace.write_text(json.dumps(document))
+    (second / "integrity.json").write_text(json.dumps(integrity_document(second)))
+    with pytest.raises(ArtifactError, match="step limits" if field == "limit" else "benchmark reset"):
+        compare_evaluation_runs(app, first.name, second.name, provider=PROVIDER)

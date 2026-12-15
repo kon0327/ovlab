@@ -42,6 +42,13 @@ rollout. Each outcome also records its seed and initial-state ID. The caller
 supplies the independently verified complete pair roster. The hook returns a
 JSON-compatible derived result with its scientific method identity and settings.
 
+Paired providers may set `supports_sample_size = True` to accept a nested
+`sample_size` setting with `target_delta`, `power` and `alpha` fractions.
+Return a `sample_size` object with status `estimated` and a positive integer
+`recommended_pairs` for the whole follow-up, or `insufficient_data` with
+a null count and reason. Providers own statistical assumptions and task
+allocation. The caller projects GPU time from the two verified runs.
+
 No standard metric implementation lives in this package. Canonical metric result
 types remain owned by `ovlab_metrics`, including unavailable/insufficient/error
 statuses. New module runtime activation and source freezing are orchestrator

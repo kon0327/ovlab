@@ -102,3 +102,84 @@ def test_pair_reset_identity_is_required(change):
 def test_invalid_outcome_values_are_rejected(change, message):
     with pytest.raises(ValueError, match=message):
         replace(_outcomes("task", [True])[0], **change)
+
+
+def _design(**overrides):
+    return {"target_delta": .05, "power": .8, "alpha": .05, **overrides}
+
+
+def test_provider_pilot_distinguishes_precision_from_power_and_preserves_task_mix():
+    from dataclasses import asdict
+    from ovlab_metrics_standard.plugin import task_success
+
+    left = _outcomes("a", [False] * 25) + _outcomes("b", [True] * 75)
+    right = _outcomes("a", [True] * 8 + [False] * 17) + _outcomes("b", [False] * 24 + [True] * 51)
+
+    def inputs(run, rows):
+        return {"run_id": run, "benchmark_plan_id": "benchmark-plan", "outcomes": [asdict(r) for r in rows]}
+
+    result = task_success.compare_paired_success(
+        inputs("ref-run", left), inputs("variant-run", right),
+        expected_pairs=[(r.task_id, r.rollout_index) for r in left],
+        settings={"sample_size": _design(), "bootstrap_seed": 13, "bootstrap_replicates": 2000},
+    )
+    plan = result.pop("sample_size")
+    assert result == _compare(left, right)
+    assert plan["status"] == "estimated" and plan["reason"] is None
+    assert plan["pilot_pairs"] == 100 and plan["pilot_discordant_pairs"] == 32
+    assert plan["discordance_rate"] == .32 and plan["precision_half_width"] == .05
+    # q=.32, z(0.975)=1.95996, z(.8)=.84162 give 491.71 and 1002.30.
+    assert plan["precision_pairs"] == 492
+    assert plan["precision_pairs_by_task"] == {"a": 123, "b": 369}
+    assert plan["power_pairs"] == plan["recommended_pairs"] == 1004
+    assert plan["recommended_pairs_by_task"] == {"a": 251, "b": 753}
+    assert json.loads(json.dumps(plan, allow_nan=False)) == plan
+    swapped = _compare(reversed(right), reversed(left), sample_size=_design(), bootstrap_seed=99)
+    assert plan == swapped["sample_size"]
+
+
+def test_planning_uses_target_magnitude_and_rejects_impossible_exact_test_sizes():
+    left = _outcomes("a", [False] * 100)
+    right = _outcomes("a", [True] * 35 + [False] * 65)
+    plan = _compare(left, right, sample_size=_design(target_delta=.15))["sample_size"]
+    assert plan["power_pairs"] == 120
+    assert plan["precision_pairs"] == 60
+    assert _compare(left, right, sample_size=_design(target_delta=.15, power=.9))["sample_size"]["power_pairs"] > 120
+    assert _compare(left, right, sample_size=_design(target_delta=.15, alpha=.01))["sample_size"]["power_pairs"] > 120
+    reverse_all = _outcomes("a", [True] * 100)
+    plan = _compare(left, reverse_all, sample_size=_design(target_delta=.99))["sample_size"]
+    assert plan["recommended_pairs"] == 6
+    boundary = _design(target_delta=.99, alpha=.031249999999999997)
+    assert _compare(left, reverse_all, sample_size=boundary)["sample_size"]["recommended_pairs"] == 7
+
+
+def test_precision_and_power_for_ten_equally_weighted_tasks():
+    left, right = [], []
+    for task in range(10):
+        left.extend(_outcomes(str(task), [False] * 25))
+        right.extend(_outcomes(str(task), [True] * 8 + [False] * 17))
+    plan = _compare(left, right, sample_size=_design())["sample_size"]
+    assert plan["precision_pairs"] == 500
+    assert plan["recommended_pairs"] == 1010
+    assert set(plan["recommended_pairs_by_task"].values()) == {101}
+
+
+@pytest.mark.parametrize("discordant,reason", [(0, "no_discordant_pairs"), (1, "discordance_below_target")])
+def test_uninformative_pilot_cannot_recommend_followup(discordant, reason):
+    left = _outcomes("a", [False] * 100)
+    right = _outcomes("a", [True] * discordant + [False] * (100 - discordant))
+    plan = _compare(left, right, sample_size=_design())["sample_size"]
+    assert plan["status"] == "insufficient_data" and plan["reason"] == reason
+    assert plan["power_pairs"] is plan["recommended_pairs"] is plan["recommended_pairs_by_task"] is None
+    assert plan["precision_pairs"] == (16 if discordant else None)
+
+
+@pytest.mark.parametrize("settings", [
+    {}, [], _design(other=.1), _design(target_delta=0), _design(target_delta=1),
+    _design(target_delta=True), _design(target_delta=1e-300), _design(target_delta=float("nan")),
+    _design(power=.5), _design(power=.8, alpha=.9), _design(power=float("inf")), _design(alpha="0.05"),
+    _design(alpha=5e-324), _design(alpha=False), _design(alpha=1),
+])
+def test_sample_size_rejects_invalid_design(settings):
+    with pytest.raises(ValueError, match="sample_size"):
+        _compare(_outcomes("task", [True]), _outcomes("task", [False]), sample_size=settings)

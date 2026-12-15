@@ -208,6 +208,36 @@ source lock, along with paired ΔSR, discordant counts, exact McNemar p-value
 and a task-stratified bootstrap interval. Historical runs without state IDs
 are ineligible for paired comparison.
 
+### Plan a paired follow-up
+
+Use the same sealed pilot runs for an independent follow-up at the same
+task mix and horizon. Choose the absolute target difference as a fraction.
+
+```bash
+./ovlab eval compare REFERENCE VARIANT \
+  --provider module:metric:metrics-standard/task-success \
+  --target-delta 0.05 --power 0.8 --alpha 0.05 --json
+```
+
+The [standard method](../../../modules/metrics-standard/METHODS.md#planning-a-follow-up-from-a-paired-pilot)
+uses the observed discordance rate to estimate both precision and statistical
+power. The recommended number of pairs budgets one episode per policy per
+pair. Power defaults to 0.8 and the two-sided significance level to 0.05.
+No observed discordances or a discordance rate below the requested effect
+leaves the recommendation unset. A degenerate bootstrap interval on a tiny
+pilot does not establish equivalence.
+
+Use `--budget-pairs 100` with or without a target to price an explicit grid.
+This option overrides the number used for costing while preserving any
+sample-size estimate. OVLAB rounds up to full task grids and lists tasks
+exceeding their recorded number of initial states. Check this constraint
+before scheduling. The estimate sums mean episode durations per task from
+each policy's verified traces. It assumes one dedicated GPU per worker
+during episodes, with the same checkpoint, action head, hardware, simulator
+and step limits. It excludes model startup, scheduler delays and assembly.
+Missing CUDA evidence or unreliable timings leave the combined estimate
+unavailable. The JSON report preserves the reason for each policy.
+
 See [deployment](../../../DEPLOYMENT.md),
 [environment setup](../../../ENVIRONMENT.md) and
 [plugin architecture](../../../docs/POLICY_PLUGINS.md) for details.
