@@ -10,7 +10,7 @@ from ovlab_metrics import (
     MetricEvaluator, MetricRegistry, MetricStatus, TaskMetricPlugin, aggregate_episode_results,
 )
 
-from .canonical_readers import digest
+from .canonical_readers import digest, plain
 from .connection import connect_components
 from .configuration import RunConfigurationSnapshot
 from .errors import ArtifactError, ConnectionError, ExperimentExecutionError, RunnerError, RunnerLifecycleError
@@ -123,9 +123,16 @@ class ExperimentRunner:
                 if error is not None:
                     raise ExperimentExecutionError(f"episode failed in rollout unit {unit.unit_id}") from error
                 traces.append(trace)
-            completed = (tuple(traces) if unit_store is None
-                         else unit_store.publish(unit, traces, runtime=self._component_runtime(),
-                                                 runtime_identity=worker_identity))
+            completed = tuple(traces)
+            if unit_store is not None:
+                # The assembler can run on a different device from the rollout workers.
+                runtime = self._component_runtime()
+                caps = plain(report.metadata.get("policy_capabilities", {}))
+                provider = caps.get("provider_identity")
+                details = caps.get("runtime") or (provider.get("runtime") if isinstance(provider, dict) else None)
+                if isinstance(details, dict):
+                    runtime["policy_runtime"] = details
+                completed = unit_store.publish(unit, traces, runtime=runtime, runtime_identity=worker_identity)
             self.state = RunnerState.COMPLETED
             return completed
         except BaseException as exc:
@@ -156,7 +163,8 @@ class ExperimentRunner:
             unit_records.append({**record, "runtime_sha256": runtime_id})
         rollout_units = {"execution_sha256": unit_store.execution_sha256, "units": unit_records, "runtimes": runtimes}
         rollout_units["runtime_identity_sha256"] = identities.pop()
-        groups = {index: tuple(group) for index, group in groupby(units, key=lambda unit: unit.task_order_index)}
+        pinned = ((unit, record["manifest_sha256"]) for unit, record in zip(units, unit_records, strict=True))
+        groups = {index: tuple(group) for index, group in groupby(pinned, key=lambda item: item[0].task_order_index)}
         store, postprocessor = self.store, self.postprocessor
         try:
             with store.stage_completed_run(self.plan.run_context.run_id) as stage:
@@ -201,8 +209,8 @@ class ExperimentRunner:
             for rollout_index in range(self.plan.rollout_count_per_task):
                 yield execute_episode(self.plan, task, task_index, rollout_index, self.benchmark, self.policy, self.clock)
             return
-        for unit in unit_groups[task_index]:
-            traces = unit_store.read(unit)
+        for unit, checksum in unit_groups[task_index]:
+            traces = unit_store.read(unit, expected_manifest_sha256=checksum)
             if traces is None:
                 raise ArtifactError(f"rollout unit disappeared during assembly: {unit.unit_id}")
             for trace in traces:

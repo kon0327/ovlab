@@ -144,3 +144,54 @@ def test_assembly_rejects_mixed_checkpoints_with_same_execution_sha(tmp_path):
         runner.run_unit(unit, unit_store=units)
     with pytest.raises(ArtifactError, match="different runtime identities"):
         _runner(plan).run_from_units(units, block_size=1)
+
+
+def test_assembly_pins_each_worker_manifest_before_consuming_traces(tmp_path, monkeypatch):
+    from ovlab_core.artifact_identity import atomic_json
+    from ovlab_runner.canonical_readers import read_json
+
+    plan = runner_plan(rollout_count_per_task=2, enabled_metric_ids=())
+    units = FilesystemRolloutUnitStore(tmp_path / "units", plan, execution_sha256="c" * 64)
+    first, last = plan_rollout_units(plan, block_size=1)
+    for unit in (first, last):
+        _runner(plan).run_unit(unit, unit_store=units)
+
+    assembler = _runner(plan)
+    assembler.store = FilesystemRunArtifactStore(tmp_path / "canonical")
+    evaluate = assembler._evaluate
+
+    def change_next_worker(trace):
+        path = units.root / last.unit_id / "unit.json"
+        # A newly sealed document can verify on its own but differ from the
+        # exact worker evidence already recorded in manifest.started.json.
+        atomic_json(path, dict(read_json(path), runtime={"worker": "new"}), exclusive=False)
+        assert units.verify(last)
+        return evaluate(trace)
+
+    monkeypatch.setattr(assembler, "_evaluate", change_next_worker)
+    with pytest.raises(ArtifactError, match="manifest changed during assembly"):
+        assembler.run_from_units(units, block_size=1)
+    assert list(assembler.store.root.iterdir()) == []
+
+
+def test_unit_requires_typed_identity_and_worker_evidence(tmp_path):
+    from ovlab_core.artifact_identity import atomic_json
+    from ovlab_runner.canonical_readers import read_json
+
+    plan = runner_plan(enabled_metric_ids=())
+    units = FilesystemRolloutUnitStore(tmp_path, plan, execution_sha256="c" * 64)
+    unit, = plan_rollout_units(plan, block_size=1)
+    traces = _runner(plan).run_unit(unit)
+    for runtime in (None, {"elapsed": float("nan")}):
+        with pytest.raises(ArtifactError):
+            units.publish(unit, traces, runtime=runtime, runtime_identity={})
+        assert not units.verify(unit)
+    units.publish(unit, traces, runtime={}, runtime_identity={})
+    path = tmp_path / unit.unit_id / "unit.json"
+    document = read_json(path)
+    atomic_json(path, dict(document, runtime=None), exclusive=False)
+    with pytest.raises(ArtifactError, match="runtime evidence"):
+        units.evidence(unit)
+    atomic_json(path, dict(document, unit=dict(document["unit"], start_index=False)), exclusive=False)
+    with pytest.raises(ArtifactError, match="identity differs"):
+        units.read(unit)

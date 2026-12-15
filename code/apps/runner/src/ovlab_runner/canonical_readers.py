@@ -20,6 +20,18 @@ MAX_TOTAL_BYTES = 1024 ** 4
 MAX_DOCUMENT_BYTES = 64 * 1024 ** 2
 
 
+def episode_duration_ns(metadata: Mapping) -> int | None:
+    """Read elapsed runner time, falling back to paired UTC stamps on older traces."""
+    if "episode_duration_monotonic_ns" in metadata:
+        duration = metadata["episode_duration_monotonic_ns"]
+        return duration if type(duration) is int and duration >= 0 else None
+    start = metadata.get("episode_started_wall_time_utc_ns")
+    end = metadata.get("episode_ended_wall_time_utc_ns")
+    if type(start) is int and type(end) is int and 0 <= start <= end:
+        return end - start
+    return None
+
+
 def plain(value):
     if isinstance(value, Mapping):
         return {key: plain(item) for key, item in value.items()}
@@ -87,17 +99,28 @@ def _load_json(data):
                       parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"non-finite JSON: {value}")))
 
 
-def read_json(path: str | Path, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> dict:
+def _read_document(path: str | Path, *, max_bytes: int) -> tuple[dict, bytes]:
     path = Path(path)
     try:
         if path.is_symlink() or path.stat().st_size > max_bytes:
             raise ValueError("document is a symlink or exceeds its byte limit")
-        value = _load_json(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        value = _load_json(raw.decode("utf-8"))
         if not isinstance(value, dict):
             raise ValueError("document must be an object")
-        return value
+        return value, raw
     except (OSError, UnicodeError, ValueError) as exc:
         raise ArtifactError(f"cannot read canonical JSON document: {path}: {exc}") from exc
+
+
+def read_json(path: str | Path, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> dict:
+    return _read_document(path, max_bytes=max_bytes)[0]
+
+
+def read_json_with_sha256(path: str | Path, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> tuple[dict, str]:
+    """Hash the exact bytes that produced the decoded document."""
+    document, raw = _read_document(path, max_bytes=max_bytes)
+    return document, hashlib.sha256(raw).hexdigest()
 
 
 def read_metrics(path: str | Path, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> list[dict]:

@@ -24,6 +24,7 @@ class EpisodeRecorder:
         self.state = RecorderState.CREATED
         self.context = None
         self.start_timestamp_ns = None
+        self._start_monotonic_ns = None
         self.step_contexts = []
         self.observations = []
         self.instructions = []
@@ -37,7 +38,8 @@ class EpisodeRecorder:
         if self.state is not RecorderState.CREATED:
             raise RecorderError("recorder can start exactly once")
         self.context = context
-        self.start_timestamp_ns = self.clock.monotonic_ns()
+        self._start_monotonic_ns = self.clock.monotonic_ns()
+        self.start_timestamp_ns = self._start_monotonic_ns
         self.metadata = dict(metadata or {})
         self.metadata["recording_policy_hash"] = self.policy.hash
         self.metadata["omitted"] = tuple(self._omissions())
@@ -100,10 +102,14 @@ class EpisodeRecorder:
         event_timestamps = [self.start_timestamp_ns]
         for values in (self.step_contexts, self.observations, self.instructions, self.predictions, self.executed_actions, self.signals):
             event_timestamps.extend(value.timestamp_ns for value in values)
-        end = max(self.clock.monotonic_ns(), *event_timestamps)
-        if end < self.start_timestamp_ns:
+        # Adapter events may use simulated time, UTC or another process's clock.
+        # Measure elapsed time exclusively on the runner's monotonic clock.
+        finished = self.clock.monotonic_ns()
+        if finished < self._start_monotonic_ns:
             raise RecorderError("clock moved backwards")
+        end = max(finished, *event_timestamps)
         self.metadata.update(metadata or {})
+        self.metadata["episode_duration_monotonic_ns"] = finished - self._start_monotonic_ns
         chunk_audit = []
         for prediction in self.predictions:
             executed_offsets = sorted(

@@ -65,3 +65,29 @@ def test_recorder_explicitly_audits_discarded_action_chunk_remainder() -> None:
     assert audit["executed_offsets"] == (0,)
     assert audit["discarded_unexecuted_offsets"] == tuple(range(1, 8))
     assert audit["executed_action_count"] == 1 and audit["discarded_action_count"] == 7
+
+
+def test_duration_uses_only_runner_clock_with_simulation_and_utc_events():
+    from dataclasses import replace
+    from ovlab_runner.canonical_readers import episode_duration_ns
+
+    episode = make_episode_context()
+    benchmark = MockBenchmark()
+    benchmark.initialize(make_run_context())
+    reset = benchmark.reset_episode(episode)
+    elapsed = 71_800_000_000
+    utc = 1_790_000_000_000_000_000
+    clock = DeterministicClock(start=10**15, increment=elapsed)
+    recorder = EpisodeRecorder(TraceRecordingPolicy(), clock)
+    legacy = {"episode_started_wall_time_utc_ns": utc, "episode_ended_wall_time_utc_ns": utc + elapsed}
+    recorder.start(episode, legacy)
+    recorder.record_observation(reset.initial_observation, 0)
+    recorder.record_signals([replace(reset.evaluation_signals[0], timestamp_ns=utc + elapsed)])
+    trace = recorder.finalize(EpisodeTerminalStatus.TIME_LIMIT)
+    assert trace.start_timestamp_ns == 0 and trace.end_timestamp_ns == utc + elapsed
+    assert trace.metadata["episode_duration_monotonic_ns"] == elapsed
+    assert episode_duration_ns(trace.metadata) == episode_duration_ns(legacy) == elapsed
+    assert episode_duration_ns(dict(legacy, episode_duration_monotonic_ns=7)) == 7
+    assert episode_duration_ns(dict(legacy, episode_duration_monotonic_ns=False)) is None
+    assert episode_duration_ns(dict(legacy, episode_ended_wall_time_utc_ns=utc - 1)) is None
+    assert episode_duration_ns({}) is None

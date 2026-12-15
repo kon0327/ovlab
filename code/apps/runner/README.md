@@ -48,6 +48,28 @@ from one runtime identity. It assembles their traces in plan order and runs the
 usual metric and canonical publication stages. The filesystem store stages this
 assembly so an interrupted attempt can be repeated against the same units.
 Per-unit evidence preserves the worker provenance independently of the assembler.
+The runner stores reported policy runtime metadata under `policy_runtime`
+for each unit. Resource estimates for assembled runs require evidence from
+the workers that executed the episodes. Assembly hardware can differ.
+The assembler checks the exact manifest SHA-256 from the initial inventory
+again before consuming each block. A worker that dies before publishing a
+block can leave a hidden temporary directory. Recovery uses only published
+blocks and recomputes the entire unfinished range.
+
+The CPU integration test at `code/tests/integration/test_rollout_recovery.py`
+starts two processes, synchronizes their first inference and interrupts one
+during trace publication. It compares all canonical task artifacts and the
+verified pairing evidence against a serial execution of the same plan.
+
+## Episode duration
+
+The runner records `episode_duration_monotonic_ns` in trace metadata from
+before the adapter resets through episode completion. Use
+`ovlab_runner.canonical_readers.episode_duration_ns(trace["metadata"])`
+for duration estimates. The reader also supports older traces with both
+UTC episode timestamps and returns `None` if timing evidence is missing or
+invalid. The outer trace bounds enclose events that can use simulator,
+worker or UTC clocks. Their difference can span unrelated clock origins.
 
 ## Action chunks
 

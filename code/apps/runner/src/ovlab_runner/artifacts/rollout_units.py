@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from ovlab_core.artifact_identity import SHA256_RE, atomic_json
 from ovlab_core.contracts import EpisodeTerminalStatus, EpisodeTrace
 
-from ..canonical_readers import file_inventory, plain, read_json, sha256, verify_inventory
+from ..canonical_readers import canonical_bytes, file_inventory, plain, read_json_with_sha256, verify_inventory
 from ..errors import ArtifactError
 from ..execution import episode_identifiers
 from .codec import TraceCodec
@@ -15,6 +15,12 @@ from .codec import TraceCodec
 
 _MANIFEST = "unit.json"
 _TERMINAL_OUTCOMES = {EpisodeTerminalStatus.SUCCESS, EpisodeTerminalStatus.FAILURE, EpisodeTerminalStatus.TIME_LIMIT}
+
+
+def _validate_runtime(runtime, identity):
+    if not isinstance(runtime, dict) or not isinstance(identity, dict):
+        raise ArtifactError("rollout unit lacks worker runtime evidence")
+    canonical_bytes((runtime, identity))
 
 
 class FilesystemRolloutUnitStore:
@@ -32,38 +38,41 @@ class FilesystemRolloutUnitStore:
         unit.validate(self.plan)
         return self.root / unit.unit_id
 
-    def _verified_path(self, unit) -> Path | None:
+    def _verified_unit(self, unit, expected_manifest_sha256=None) -> tuple[Path, dict, str] | None:
         path = self._path(unit)
         if path.is_symlink():
             raise ArtifactError("rollout unit must not be a symlink")
         if not path.exists():
             return None
-        manifest = read_json(path / _MANIFEST)
-        if manifest.get("unit") != unit.canonical():
+        manifest, checksum = read_json_with_sha256(path / _MANIFEST)
+        if expected_manifest_sha256 is not None and checksum != expected_manifest_sha256:
+            raise ArtifactError("rollout unit manifest changed during assembly")
+        if canonical_bytes(manifest.get("unit")) != canonical_bytes(unit.canonical()):
             raise ArtifactError("stored rollout unit identity differs from the requested unit")
         if manifest.get("execution_sha256") != self.execution_sha256:
             raise ArtifactError("stored rollout unit belongs to another execution identity")
+        _validate_runtime(manifest.get("runtime"), manifest.get("runtime_identity"))
         verify_inventory(path, manifest.get("files"), exact=True, exclude=(_MANIFEST,))
-        return path
+        return path, manifest, checksum
 
     def verify(self, unit) -> bool:
         """Verify publication and checksums, returning false for missing units."""
-        return self._verified_path(unit) is not None
+        return self._verified_unit(unit) is not None
 
     def evidence(self, unit) -> dict | None:
-        path = self._verified_path(unit)
-        if path is None:
+        verified = self._verified_unit(unit)
+        if verified is None:
             return None
-        manifest = path / _MANIFEST
-        document = read_json(manifest)
-        return {"unit_id": unit.unit_id, "manifest_sha256": sha256(manifest),
+        _, document, checksum = verified
+        return {"unit_id": unit.unit_id, "manifest_sha256": checksum,
                 "task_id": str(unit.task_id), "start_index": unit.start_index, "stop_index": unit.stop_index,
                 "runtime": document["runtime"], "runtime_identity": document["runtime_identity"]}
 
-    def read(self, unit) -> tuple[EpisodeTrace, ...] | None:
-        path = self._verified_path(unit)
-        if path is None:
+    def read(self, unit, *, expected_manifest_sha256=None) -> tuple[EpisodeTrace, ...] | None:
+        verified = self._verified_unit(unit, expected_manifest_sha256)
+        if verified is None:
             return None
+        path, _, _ = verified
         try:
             traces = tuple(self.codec.decode(path / str(index))
                            for index in range(unit.start_index, unit.stop_index))
@@ -79,6 +88,8 @@ class FilesystemRolloutUnitStore:
         existing = self.read(unit)
         if existing is not None:
             return existing
+        runtime, runtime_identity = plain(runtime), plain(runtime_identity)
+        _validate_runtime(runtime, runtime_identity)
         self.root.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=f".{unit.unit_id}.", dir=self.root) as temporary:
             staging = Path(temporary) / "unit"
@@ -92,7 +103,7 @@ class FilesystemRolloutUnitStore:
                 _sync_directory(directory)
             atomic_json(staging / _MANIFEST, {
                 "unit": unit.canonical(), "execution_sha256": self.execution_sha256, "files": files,
-                "runtime": plain(runtime), "runtime_identity": plain(runtime_identity),
+                "runtime": runtime, "runtime_identity": runtime_identity,
             })
             try:
                 staging.rename(path)

@@ -14,6 +14,7 @@ from ..errors import ArtifactError
 from .base import RunArtifactStore
 from .codec import TraceCodec, _plain
 from .layout import run_key, safe_key
+from ..canonical_readers import episode_duration_ns
 from ..permissions import finalize_managed_tree
 from ..historical_metadata import benchmark_family as _benchmark_family, renderer_metadata
 
@@ -198,10 +199,7 @@ class FilesystemRunArtifactStore(RunArtifactStore):
                 "prediction_count": len(trace.policy_predictions),
                 "failure_type": trace.metadata.get("failure_type"),
                 "failure_message": trace.metadata.get("failure_message"),
-                "duration_ns": (
-                    None if trace.end_timestamp_ns is None
-                    else trace.end_timestamp_ns - trace.start_timestamp_ns
-                ),
+                "duration_ns": episode_duration_ns(trace.metadata),
             },
             "artifacts": {
                 "trace": "trace.json",
