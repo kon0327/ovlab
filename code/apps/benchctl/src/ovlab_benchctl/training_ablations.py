@@ -186,7 +186,7 @@ class TrainingAblation:
                 if not manifest_path.is_file():
                     raise TrainingRuntimeError(f"ablation child {variant!r} did not publish data-partition.json")
                 manifest = json.loads(manifest_path.read_text())
-                from .training_data import verify_episode_manifest
+                from ovlab_policy_sdk.episodes import verify_episode_manifest
                 verify_episode_manifest(manifest)
                 if shared is None:
                     shared = manifest

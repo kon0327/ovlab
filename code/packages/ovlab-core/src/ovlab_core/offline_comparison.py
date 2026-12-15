@@ -61,12 +61,28 @@ class OfflinePredictions:
     plan_sha256: str
     policy_sha256: str
     predictions: Iterable[OfflinePrediction]
+    resources: dict | None = None
 
     def __post_init__(self):
         if any(not isinstance(value, str) or not SHA256_RE.fullmatch(value)
                for value in (self.plan_sha256, self.policy_sha256)):
             raise ValueError("offline predictions require plan and policy SHA-256 identities")
         object.__setattr__(self, "predictions", tuple(self.predictions))
+        if self.resources is not None:
+            data = self.resources
+            required = {"device", "sample_count", "elapsed_ns", "peak_allocated_bytes"}
+            if (not isinstance(data, dict) or not required <= data.keys()
+                    or not isinstance(data["device"], str) or not data["device"].strip()
+                    or type(data["sample_count"]) is not int or data["sample_count"] != len(self.predictions)
+                    or not self.predictions or type(data["elapsed_ns"]) is not int or data["elapsed_ns"] <= 0):
+                raise ValueError("invalid offline timing or sample count")
+            peak = data["peak_allocated_bytes"]
+            if peak is not None and (type(peak) is not int or peak < 0):
+                raise ValueError("invalid offline peak allocation")
+            # Resource observations are evidence, never part of the pairing identity.
+            import json
+
+            object.__setattr__(self, "resources", json.loads(canonical_json(data)))
 
 
 def pair_offline_predictions(

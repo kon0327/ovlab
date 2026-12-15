@@ -40,3 +40,27 @@ codes, scales, affine parameters, reconstructions, QAT masters and model
 outputs on seeded synthetic tensors. It also checks fake quantization
 against reload. Full-model calibration and environment rollouts are separate
 experiments.
+
+## QuIC offline holdout smoke
+
+Use a local OpenVLA training environment with TFDS, PyTorch CUDA, the
+OpenVLA support library, the QuIC plugin, the policy SDK and the standard
+metrics provider on the Python path. Use the H3-Q example's six-episode
+LIBERO-10 partition, trained PEFT directory and a derived variant containing
+the same adapter plus an overlay. Supply the verified local OpenVLA-7B
+snapshot, TFDS root and original training partition. Pick an unused output
+directory on each run.
+
+```bash
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 CUBLAS_WORKSPACE_CONFIG=:4096:8 OMP_NUM_THREADS=1
+python code/tests/manual/quic_offline.py \
+    --base "$BASE" --tfds "$TFDS" --partition "$RUN/data-partition.json" \
+    --peft "$PEFT" --variant "$VARIANT" --output "$OUT"
+```
+
+The test reads four chunks from one held-out episode, including two
+truncated tails, and checks predictions against a warm-up pass. Compare
+`peft.json` and `variant.json` separately across repeated runs. The
+`report.json` file also includes timing and memory observations that can
+vary across runs. This fixture checks the pipeline and masking. A larger
+test set and closed-loop trials are needed for quality claims.

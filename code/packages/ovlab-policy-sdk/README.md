@@ -146,3 +146,35 @@ layers that used scaling. Symmetric codes form a continuous bit stream.
 The [independent provider and trainer](../../tests/helpers/foreign_quantization/)
 and [integration test](../../tests/unit/training/test_foreign_quantizer.py)
 show registration, freezing, PTQ publication, QAT initialization and reload.
+
+## Episode selection and offline comparisons
+
+Use `ovlab_policy_sdk.episodes` for whole-episode splits. Pass stable record
+IDs, group names and source frame counts to `build_episode_manifest`. Adding
+`test_fraction` reserves at least one test episode per group. It requires three
+or more selected episodes in each group. Omitting it preserves the two-way
+split. Use validation to select checkpoints. Keep the test split for final
+measurements. Use `sample_indices` on a fixed ordered index for calibration.
+
+Call `verify_episode_manifest` with `expected_partition` and `expected_source`
+when sealing an artifact. Persist `episode_usage(manifest, stage=...)` for
+every fitting stage, including the original normalization fit even when
+training excludes some of those episodes. Use `validate_holdout` for each
+stage and `validate_disjoint` for calibration. Matching either prepared or raw
+content connects partitions. The reader must supply stable episode IDs
+across preparations and trustworthy dataset digests.
+
+Policy plugins bind the ordered samples, input bytes and preprocessing to an
+`OfflineComparisonPlan`. For `ovlab.masked-action-chunks/v1`, each output
+has finite `actions[H,D]`, boolean `valid_mask[H]` and optionally physical
+`dataset_actions[H,D]`. The standard metric provider checks complete
+pairing and matching masks and pools valid coordinates. Label coverage must
+be complete or absent. Use the same action units for both policies and labels.
+
+Wrap an already loaded evaluation returning `OfflinePredictions` in
+`ovlab_policy_sdk.offline.measure_offline`. CUDA synchronizes before and
+after evaluation and resets allocator peak counters. Run one policy per
+worker or release it before loading the next one. `packed_storage` reports
+payload, weights file and weights plus manifest sizes. Effective bits per
+weight include payload overhead and use only targeted matrix weights as
+the denominator. Timing and allocation observations stay outside plan IDs.

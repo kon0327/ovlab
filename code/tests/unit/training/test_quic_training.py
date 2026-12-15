@@ -12,7 +12,7 @@ from ovlab_benchctl.training_errors import CheckpointBundleError, TrainingProfil
 from ovlab_benchctl.training_profiles import TrainingProfile, TrainingPlanner
 from ovlab_benchctl.training_quic import validate_staged_adapter
 from ovlab_benchctl.training_runs import CheckpointBundleStore, TrainingRunContext
-from ovlab_benchctl.training_data import build_episode_manifest
+from ovlab_policy_sdk.episodes import build_episode_manifest, episode_usage
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -61,11 +61,12 @@ def test_invalid_quic_contract_fails_before_runtime_import(mutate, match):
 
 
 def staged(tmp_path, *, fitted=False, names=("linear",), convolution=False):
-    scientific = {"trainer": {"id": "openvla-quic"}, "training": profile()["training"], "dataset": {"dataset_id": "dataset-fixture"},
+    scientific = {"trainer": {"id": "openvla-quic"}, "training": profile()["training"],
+        "dataset": {"dataset_id": "dataset-fixture", "prepared_content_digest": "a" * 64},
         "base_checkpoint": {"resource_id": "base", "revision": "a" * 40, "aggregate_sha256": "b" * 64},
         "output": {"output_kind": "adapter"}}
-    if fitted:
-        scientific["profile"] = {"dataset": {"partition": {"action_normalization": "train-q99"}}}
+    scientific["profile"] = {"dataset": {"partition": {"seed": 42, "validation_fraction": .5,
+        "action_normalization": "train-q99" if fitted else "host"}}}
     context = TrainingRunContext("quic-fixture", tmp_path / "runs/train/quic-fixture", {
         "scientific": scientific, "scientific_training_id": "training-plan-" + "1" * 32,
         "execution_plan_id": "training-execution-" + "2" * 32})
@@ -107,6 +108,7 @@ def staged(tmp_path, *, fitted=False, names=("linear",), convolution=False):
     payload = {**binding, "tensor_sha256": hashlib.sha256(tensor).hexdigest(),
         "metadata": {"base_checkpoint": scientific["base_checkpoint"], "peft": scientific["training"]["peft"],
             "dataset": scientific["dataset"], "normalization_contract": normalization,
+            "episode_usage": episode_usage(partition, stage="peft"),
             "split_manifest_id": partition["manifest_id"], "preprocessing": {"prompt_style": "modern", "center_crop": False}}}
     (weights / "adapter.json").write_text(json.dumps(payload))
     (context.root / "events.jsonl").write_text("")
