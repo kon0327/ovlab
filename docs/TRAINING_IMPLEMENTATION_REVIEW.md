@@ -2,6 +2,44 @@
 
 12. 12. 2026 · OVLAB `5751927`, OpenVLA support `0e38c20`, QuIC plugin `9a4f3af`, OpenVLA plugin `992af4b`, LIBERO `6f77bac`. Revize pokrývá [původní plán](TRAINING_QUANTIZATION_EVALUATION_PLAN.md), [kvantizační moduly](QUANTIZATION_MODULES_PLAN.md), požadavky F1–F5 z Cineca a podklad GPTQ/QAT z QuIC‑WC. Vztahuje se k lokálním vývojovým checkoutům. Výchozí registr má starší piny.
 
+## Fáze 5 · Rollouty a párová statistika · 15. 12. 2026
+
+OVLAB `4487bfc` a `fae5be6` doplňují obnovu a vyhodnocení podle původní tabulky modularity níže. Runner ukládá čas epizody z jediných monotónních hodin a při sestavení znovu kontroluje SHA‑256 každého manifestu. Dříve mohl rozdíl krajních časů událostí kombinovat simulátor a UTC. Starší stopy čteme přes dvojici UTC časů začátku a konce epizody. Archivní soubory zůstaly beze změny.
+
+[Integrační test obnovy](../code/tests/integration/test_rollout_recovery.py) provedl stejný plán šesti epizod ve čtyřech blocích sériově a se dvěma souběžnými procesy na CPU. Po pádu procesu během zápisu druhého bloku tohoto workeru zůstaly tři platné bloky. Obnova znovu spočítala jen dvě epizody neúplného bloku. ID resetů, seedy, výsledky a všechny bajty souborů pod `tasks/` se shodovaly se sériovým během. Test zahrnuje i odmítnutí neúplné agregace. Jednotkové testy ověřují změnu manifestu během sestavení a různé identity checkpointů.
+
+[CLI](../code/apps/benchctl/CLI_README.md#plan-a-paired-follow-up) kontroluje také skutečné limity kroků a záznamy o resetu. [Standardní metrický modul](../modules/metrics-standard/METHODS.md#planning-a-follow-up-from-a-paired-pilot) nabízí volitelný výpočet velikosti vzorku podle nesouhlasných párů. Náklady se počítají po úlohách z ověřených epizod každé politiky. Pro sestavený běh vyžadují důkaz o CUDA u všech vykonávajících workerů. Rozpočet předpokládá jednu vyhrazenou GPU na worker po dobu epizod. Nezahrnuje načtení modelu, čekání ve frontě, opakování neúspěšných bloků ani sestavení.
+
+### Párový pilot na RTX 4090
+
+QuIC PEFT a odvozený afinní RTN INT4 g128 z fáze 4 běžely postupně na stejné GPU. Použili jsme lokální procesy přes Unix socket, LIBERO‑10 s vykreslováním EGL přes llvmpipe, úlohy 0 a 1, dva resety na úlohu, seed 42, deset stabilizačních kroků a limit 16 akcí. V každé epizodě se provedly dva chunky po osmi akcích. Všechny čtyři páry měly shodné seedy a počáteční stavy. Zkontrolovali jsme i shodu monotónních délek s UTC časy epizod a záznamy `metadata.json`.
+
+Obě politiky ukončily všechny epizody časovým limitem. ΔSR je 0, přesná McNemarova p‑hodnota 1 a interval bootstrapu po úlohách při 10 000 replikacích je [0, 0]. Tato degenerace při nulovém počtu neshod nedokládá ekvivalenci. Plánovač vrátil `insufficient_data`. Při explicitním rozpočtu 100 párů se stejným limitem vychází odhad 0,306 GPU h pro PEFT a 0,299 pro RTN, celkem 0,605 GPU h. Tento krátký pilot nelze přenést na běhy s 520 kroky.
+
+Podklady jsou lokálně v `runs/rollouts-phase5/`. Výpočet nad uloženými běhy lze zopakovat příkazem
+
+```bash
+export OVLAB_RUNS_ROOT="$PWD/runs/rollouts-phase5/runs"
+./ovlab eval compare phase5-peft-1e71045d6f4b phase5-rtn-b418bbfdfa11 \
+  --provider module:metric:metrics-standard/task-success \
+  --target-delta 0.05 --power 0.8 --alpha 0.05 --budget-pairs 100 --json
+```
+
+Ověření staršího lokálního pilotu GPTQ a QAT pro 160 kroků dalo z tehdejších časů odhad 3,521 GPU h pro 100 párů. U archivního BF16 sestaveného z bloků chybí informace o GPU jednotlivých workerů. Odhad zůstává nedostupný i při znalosti GPU procesu, který výsledky sestavil.
+
+### Orientační velikost navazující studie
+
+Historické počty z `runs/reproducibility-2026-12-09/archived-outcomes.json` slouží pro scénáře. Tyto archivy nemají kompletní otisky resetů nutné pro nové párování v CLI. Pro deset stejně zastoupených úloh, cílový rozdíl 5 procentních bodů, α = 0,05 a sílu 80 % vychází podle [normální aproximace pro McNemarův test](https://pmc.ncbi.nlm.nih.gov/articles/PMC3842849/) následující počty nezávislých párů.
+
+| Historická dvojice | Neshody | Přesnost ±5 p. b. | Doporučený počet pro obě kritéria |
+| --- | ---: | ---: | ---: |
+| LoRA a QuIC‑PEFT | 163/500 | 510 | 1 030 |
+| ASVD a QuIC‑WC | 209/500 | 650 | 1 310 |
+
+Při 50 výchozích stavech na úlohu má standardní mřížka deseti úloh jen 500 různých kombinací úlohy a stavu. Opakování týchž resetů nezajišťuje nezávislé páry. Pro větší studii je nutné rozšířit sadu nezávislých stavů, případně předem zvolit dosažitelný cíl přesnosti a síly.
+
+Širší kolo mělo 639 úspěšných testů. Druhé kolo se sedmi dalšími kontrolami mělo 325 úspěšných testů v dotčených sadách, dohromady 646 různých testů. Běhy byly lokální. Zbývá ověřit distribuci na víc fyzických GPU, jejich UUID, EGL a obnovu mezi alokacemi. Produkční piny se neměnily.
+
 ## Fáze 4 · Data a offline srovnání · 15. 12. 2026
 
 OVLAB `36808dc`, OpenVLA support `bd27256`, OpenVLA `4be0eb1` a QuIC `7079d7b` řeší oblast dat a offline srovnání v původní tabulce níže. [SDK](../code/packages/ovlab-policy-sdk/README.md#episode-selection-and-offline-comparisons) sdílí rozdělení epizod, ověření proti plánu, výběr snímků, kontrolu průniků a měření. Čtení RLDS, dekódování akcí a načítání modelů patří integracím. Core páruje úplné výstupy a standardní metrický modul vyhodnocuje i akční chunky s maskou.

@@ -2,7 +2,7 @@
 
 Aktuální [revize implementace doplněná 15. 12. 2026](TRAINING_IMPLEMENTATION_REVIEW.md) rozlišuje ověřené části a blokátory další kvalifikace. Starší výsledky níže se vztahují vždy k uvedenému scénáři.
 
-Fáze 4 sjednotila pravidla pro epizody a oddělila výběr checkpointu od testu. [Lokální ověření na RTX 4090](TRAINING_IMPLEMENTATION_REVIEW.md#lokální-ověření-na-rtx-4090) zahrnuje maskované akční chunky QuIC PEFT a RTN INT4. Navazující fáze 5 se věnuje obnovitelným rolloutům a párové statistice.
+Fáze 4 sjednotila pravidla pro epizody a oddělila výběr checkpointu od testu. [Lokální ověření na RTX 4090](TRAINING_IMPLEMENTATION_REVIEW.md#lokální-ověření-na-rtx-4090) zahrnuje maskované akční chunky QuIC PEFT a RTN INT4. [Fáze 5](TRAINING_IMPLEMENTATION_REVIEW.md#párový-pilot-na-rtx-4090) doplnila plán velikosti vzorku a odhad GPU hodin. Obnovu po přerušení jsme ověřili na dvou souběžných procesech na CPU, čtyři páry LIBERO na jedné RTX 4090. Kvalifikace více fyzických GPU zůstává otevřená.
 
 Navazující implementační etapy pro společné kvantizační moduly, reprodukci Leonarda a QAT jsou v [plánu kvantizačních modulů](QUANTIZATION_MODULES_PLAN.md).
 
