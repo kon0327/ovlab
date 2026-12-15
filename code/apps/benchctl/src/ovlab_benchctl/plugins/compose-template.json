@@ -14,7 +14,12 @@
         "/tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700"
       ],
       "restart": "no",
-      "gpus": "all",
+      "gpus": [
+        {
+          "driver": "nvidia",
+          "device_ids": ["${OVLAB_GPU_DEVICE:-0}"]
+        }
+      ],
       "profiles": [
         "@PROFILE@"
       ],
@@ -41,7 +46,7 @@
         "OVLAB_DEPLOYMENT_MANIFEST_SHA256": "${OVLAB_DEPLOYMENT_MANIFEST_SHA256:-unavailable}",
         "OVLAB_CONTAINER_RUNTIME_VERSION": "${OVLAB_CONTAINER_RUNTIME_VERSION:-unavailable}",
         "OVLAB_SERVICE_TOPOLOGY": "@BENCHMARK@--af-unix--@POLICY@",
-        "NVIDIA_VISIBLE_DEVICES": "${OVLAB_GPU_DEVICE:-all}",
+        "NVIDIA_VISIBLE_DEVICES": "${OVLAB_GPU_DEVICE:-0}",
         "HF_HUB_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
         "HF_HOME": "/tmp/ovlab-huggingface",
@@ -99,7 +104,12 @@
         "/tmp:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700"
       ],
       "restart": "no",
-      "gpus": "all",
+      "gpus": [
+        {
+          "driver": "nvidia",
+          "device_ids": ["${OVLAB_GPU_DEVICE:-0}"]
+        }
+      ],
       "profiles": [
         "@PROFILE@"
       ],
@@ -126,7 +136,7 @@
         "OVLAB_DEPLOYMENT_MANIFEST_SHA256": "${OVLAB_DEPLOYMENT_MANIFEST_SHA256:-unavailable}",
         "OVLAB_CONTAINER_RUNTIME_VERSION": "${OVLAB_CONTAINER_RUNTIME_VERSION:-unavailable}",
         "OVLAB_SERVICE_TOPOLOGY": "@BENCHMARK@--af-unix--@POLICY@",
-        "NVIDIA_VISIBLE_DEVICES": "${OVLAB_GPU_DEVICE:-all}",
+        "NVIDIA_VISIBLE_DEVICES": "${OVLAB_GPU_DEVICE:-0}",
         "OVLAB_IMAGE_DIGEST": "${@BENCHMARK_IMAGE_ENV@_DIGEST:-unavailable}",
         "OVLAB_OFFLINE_MODE": "network-none",
         "OVLAB_MOUNT_CONTRACT": "config-bundle-ro,datasets-ro,runs-rw,rpc-rw",

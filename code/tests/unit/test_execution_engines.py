@@ -185,3 +185,12 @@ def test_site_gpu_vendor_file_is_pinned_bound_and_recorded(tmp_path, monkeypatch
     vendor.write_text('changed')
     with pytest.raises(ExecutionCompatibilityError, match='SHA256'):
         bind_job(spec, environment={'OVLAB_LOCAL_PROFILE': str(profile)}, binding=binding)
+
+
+@pytest.mark.parametrize("variable", ["CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES"])
+def test_explicit_gpu_assignment_rejects_environment_override(variable):
+    spec = request(requirements=RuntimeRequirements(gpu=True, environment={variable: "all"}), gpu_device="2")
+    with pytest.raises(ExecutionCompatibilityError, match=variable):
+        DockerEngine().compile(spec)
+    with pytest.raises(ExecutionCompatibilityError, match=variable):
+        ApptainerEngine().compile(replace(spec, artifact=Artifact("sif", "/test.sif", "a" * 64)))

@@ -16,6 +16,7 @@ from .execution_bindings import policy_requirements
 from .execution_jobs import bind_job, run_job
 from .policy_plugins import with_registry
 from .strict_yaml import dumps
+from .rollout_coordinator import RolloutLaunch
 
 
 def _with_policy_service(bundle, document):
@@ -69,13 +70,20 @@ class EngineEvaluation(ComposeDeployment):
         static_mounts=self._runtime_mounts(plan,check_files=not dry_run)
         policy_needs=policy_requirements(self._plugin(plan),self._policy_document(plan),self.repository_root,self.environment,static_mounts)
         _,benchmark_needs=self._benchmark_runtime(plan)
-        if policy_needs.network_isolation or benchmark_needs.network_isolation:
+        if (policy_needs.network_isolation or benchmark_needs.network_isolation
+                or any(binding.get('network') == 'none' for binding in (policy_binding, benchmark_binding))):
             raise ExecutionCompatibilityError('TCP execution cannot satisfy required network isolation')
         if 'tcp' not in policy_needs.transports or 'tcp' not in benchmark_needs.transports:
             raise ExecutionCompatibilityError('plugins must support the selected TCP policy transport')
+        external = policy_binding['engine'] == 'external'
+        rollout = RolloutLaunch.parse(self.environment,
+            managed=None if external else endpoint, external=endpoint if external else None)
+        endpoints = rollout.endpoints if rollout else (endpoint,)
         if dry_run:
             return {**plan.document(side_effects_performed=False),'deployment':'engines','config_bundle':bundle.summary(),
                     'execution':{'policy':policy_binding,'benchmark':benchmark_binding},
+                    **({'rollouts': {'workers': len(endpoints), 'block_size': rollout.block_size,
+                                     'endpoints': [ep.document() for ep in endpoints]}} if rollout else {}),
                     'requires':['immutable role artifacts','verified checkpoint','compatible metric/report locks']}
         self._preflight_bind_sources(plan)
         images=self._preflight_images(plan)
@@ -92,8 +100,16 @@ class EngineEvaluation(ComposeDeployment):
         job_environment = dict(self.environment)
         if plan.local_profile:
             job_environment['OVLAB_LOCAL_PROFILE'] = plan.local_profile
-        selected_gpu = self._environment_value(plan, 'OVLAB_GPU_DEVICE') or '0'
-        with builder.materialize(bundle) as frozen:
+        rollout_env = rollout.container_environment(runs, gpu=benchmark_needs.gpu) if rollout else {}
+        if rollout:
+            self._ensure_scoped_directory(runs, rollout.store)
+        with ExitStack() as gpu_locks, builder.materialize(bundle) as frozen:
+            selected_gpu = gpu_locks.enter_context(self._gpu_lease(
+                plan, policy_needs, benchmark_needs, count=len(endpoints)))
+            devices = selected_gpu.split(',') if selected_gpu else ()
+            if benchmark_needs.gpu and len(devices) > 1 and benchmark_binding['engine'] == 'docker':
+                if any(not item.isdecimal() for item in devices) or sorted(devices, key=int) != devices:
+                    raise ExecutionCompatibilityError('sharded Docker benchmark requires ascending numeric GPU selectors')
             common={'OVLAB_ROOT':'/opt/ovlab','OVLAB_PLUGIN_REGISTRY':'/opt/ovlab/configs/plugins/registry.json',
                 'OVLAB_EXTENSION_REGISTRY':'/opt/ovlab/configs/extensions/registry.json',
                 'OVLAB_LOCAL_PROFILE':'/opt/ovlab/configs/plugins/runtime-profile.yaml',
@@ -119,7 +135,7 @@ class EngineEvaluation(ComposeDeployment):
             benchmark_needs=replace(benchmark_needs,mounts=(*controls,*benchmark_needs.mounts,
                 *(mount for mount in shared if mount.target not in benchmark_targets),RuntimeMount(str(runs),'/var/lib/ovlab/runs',False)))
             output=scope.runs_root(Path('/var/lib/ovlab/runs'),'evaluate') if scope else Path('/var/lib/ovlab/runs/evaluate')
-            benchmark_env={**common,'OVLAB_POLICY_ENDPOINT':json.dumps(endpoint.document()),'OVLAB_POSTPROCESSING_MODE':'external',
+            benchmark_env={**common,**rollout_env,'OVLAB_POLICY_ENDPOINT':json.dumps(endpoint.document()),'OVLAB_POSTPROCESSING_MODE':'external',
                            'OVLAB_ARTIFACT_UMASK':'0007','NVIDIA_DRIVER_CAPABILITIES':'compute,graphics,utility'}
             if scope: benchmark_env.update(OVLAB_EXPERIMENT_ID=scope.experiment_id,OVLAB_EXPERIMENT_NODE=scope.node_path)
             if metrics: benchmark_env.update(OVLAB_METRIC_EXECUTION=json.dumps(metrics),OVLAB_MODULE_ARTIFACT_ROOT='/opt/ovlab/module-artifact')
@@ -134,8 +150,8 @@ class EngineEvaluation(ComposeDeployment):
                     mounts=(*benchmark_needs.mounts,RuntimeMount(str(checkpoint.host_path),checkpoint.container_path))))
             # Compile both roles before starting validation or loading a model.
             bind_job(benchmark_request,environment=job_environment,binding=benchmark_binding)
-            policy_request=None
-            if policy_binding['engine']!='external':
+            policies = []
+            if not external:
                 if policy_binding['engine']=='apptainer' and 'artifact' in policy_binding:
                     policy_artifact=Artifact('sif',policy_binding['artifact'],policy_binding['sha256'])
                     from .execution_backend import preflight_policy
@@ -145,35 +161,50 @@ class EngineEvaluation(ComposeDeployment):
                         self._IMAGE_CONTRACT_LABEL:self._POLICY_CONTRACT})
                 else: policy_artifact=Artifact('oci',images[policy_descriptor['role']])
                 policy_needs=replace(policy_needs,mounts=(*controls,RuntimeMount(str(checkpoint.host_path),checkpoint.container_path),*policy_needs.mounts))
-                policy_request=LaunchRequest('ovlab-policy',policy_artifact,
-                    ('ovlab','deploy','serve','/opt/ovlab/configs/.ovlab-policy-service.yaml',
-                     '--host',endpoint.host,'--port',str(endpoint.port),'--persistent'),policy_needs,common,endpoint,'host',
-                    gpu_device=selected_gpu if policy_needs.gpu else None)
-                engine,policy_request,manager=bind_job(policy_request,environment=job_environment,binding=policy_binding)
+                for rank, peer in enumerate(endpoints):
+                    policy_request=LaunchRequest(f'ovlab-policy-{rank}' if rollout else 'ovlab-policy', policy_artifact,
+                        ('ovlab','deploy','serve','/opt/ovlab/configs/.ovlab-policy-service.yaml',
+                         '--host',peer.host,'--port',str(peer.port),'--persistent'),policy_needs,common,peer,'host',
+                        gpu_device=devices[rank] if policy_needs.gpu else None)
+                    policies.append(bind_job(policy_request, environment=job_environment, binding=policy_binding))
             checked=run_job(validation,environment=job_environment,binding=benchmark_binding,stdout=sys.stderr)
             receipts['compatibility']=checked.receipt
             if checked.returncode: raise ComposeDeploymentError('engine worker compatibility validation failed')
             before=self._run_directories(runs,scope)
             with ExitStack() as stack:
-                if policy_request is not None:
+                services = []
+                if policies:
                     import socket
-                    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
-                        try: probe.bind((endpoint.host,endpoint.port))
-                        except OSError as exc: raise ExecutionCompatibilityError('managed policy endpoint is already in use') from exc
-                    service=stack.enter_context(manager.start(engine,policy_request,stdout=sys.stderr,stderr=sys.stderr))
-                    manager.ready(service,endpoint)
+                    for peer in endpoints:
+                        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+                            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                            try: probe.bind((peer.host,peer.port))
+                            except OSError as exc: raise ExecutionCompatibilityError('managed policy endpoint is already in use') from exc
+                    for engine, request, manager in policies:
+                        services.append(stack.enter_context(manager.start(engine,request,stdout=sys.stderr,stderr=sys.stderr)))
+                    for service, (_, request, manager) in zip(services, policies, strict=True):
+                        manager.ready(service, request.endpoint)
                 else:
                     from .execution_backend import check_endpoint
-                    check_endpoint(endpoint)
+                    for peer in endpoints:
+                        check_endpoint(peer)
                 evaluated=run_job(benchmark_request,environment=job_environment,binding=benchmark_binding,stdout=sys.stderr,stderr=sys.stderr)
                 receipts['benchmark']=evaluated.receipt
-                if policy_request is not None and service.process.poll() is not None:
+                if any(service.process.poll() is not None for service in services):
                     raise ExecutionCompatibilityError('managed policy exited before benchmark completion')
-            if policy_request is not None: receipts['policy']=service.receipt()
+            if services:
+                if rollout:
+                    receipts['policies'] = [service.receipt() for service in services]
+                else:
+                    receipts['policy'] = services[0].receipt()
             if evaluated.returncode: raise ComposeDeploymentError(f'benchmark engine failed with exit code {evaluated.returncode}')
-            new=sorted(self._run_directories(runs,scope)-before)
-            if len(new)!=1: raise ComposeDeploymentError('completed benchmark must create exactly one canonical run')
-            run=new[0]
+            if rollout:
+                run = rollout.completed_run(scope.runs_root(runs, 'evaluate') if scope else runs / 'evaluate')
+            else:
+                new=sorted(self._run_directories(runs,scope)-before)
+                if len(new)!=1: raise ComposeDeploymentError('completed benchmark must create exactly one canonical run')
+                run=new[0]
+            gpu_locks.close()
             from .wandb_tracking import track_run
             tracking=track_run('eval',run,self.environment)
             # Reporting remains a separate immutable batch job; its engine is independently selected.
@@ -191,7 +222,9 @@ class EngineEvaluation(ComposeDeployment):
         from .training_identity import atomic_json
         # Operational receipts are derived artifacts, never additions to canonical runs.
         receipt_root=exports/'execution';receipt_root.mkdir(parents=True,exist_ok=True)
-        atomic_json(receipt_root/(run.name+'.json'),receipts,mode=0o644)
+        receipt = receipt_root / (run.name + '.json')
+        if not (rollout and receipt.exists()):
+            atomic_json(receipt, receipts, mode=0o644)
         return {'deployment':'engines','status':'completed','cleanup':'completed','run_path':str(run),
                 'new_run_paths':[str(run)],'project_name':plan.project_name,'experiment':plan.experiment,
                 'profile':plan.profile,'renderer':plan.renderer,'quantization':plan.quantization,

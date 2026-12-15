@@ -14,7 +14,8 @@ after installing `ovlab-benchctl`. Use `--help` on any command for its options.
 | `plugin` | Register, inspect, check, sync and build plugin projects. |
 | `config` | Validate or resolve composed configurations. |
 | `deploy` | Serve, deploy, connect to, inspect, verify and stop model services. |
-| `run` | Plan, execute or verify training, evaluation and complete workflows. |
+| `run` | Plan, execute, resume or verify training, evaluation and complete workflows. |
+| `slurm submit` | Schedule a bounded chain for a new or interrupted workflow. |
 | `eval compare` | Compare paired successes from two completed canonical evaluations. |
 | `report` | Generate reports/exports, verify reports or recompute recorded metrics. |
 | `dataset` | Resolve, acquire, prepare and verify immutable datasets. |
@@ -120,7 +121,7 @@ cp deploy/compose/.env.example deploy/compose/.env
 `run` accepts explicit YAML, workflow JSON, a plugin configuration reference or
 a unique experiment name. Schema and kind select the phase. `--plan` resolves
 without starting workloads; `--verify` validates a configuration or verifies
-stored experiment/run artifacts. Model, renderer, quantization, scheduling and
+stored experiment/run artifacts. Model, renderer, quantization and
 checkpoint choices belong in configuration.
 
 A workflow can bind evaluation to its finalized training checkpoint. Evaluation
@@ -131,6 +132,53 @@ Evaluation uses a validated, hashed configuration bundle shared by policy and
 benchmark containers. User YAML edits normally do not require rebuilding images;
 packaged code, source revisions and locked dependencies do. Containers and private
 RPC volumes are removed after an evaluation; canonical run data remains.
+
+## Resume a workflow and distribute evaluation
+
+```bash
+./ovlab run --plan --resume EXPERIMENT_ID --json
+./ovlab run --resume EXPERIMENT_ID --gpu-pool 0,1
+./ovlab run configs/evaluate/my-tcp-model.yaml --gpu-pool 0,1 --rollout-workers 2 --rollout-block-size 4
+./ovlab run --resume EXPERIMENT_ID --rollout-workers 1 --gpu-pool 0
+```
+
+Use the experiment ID printed by the launcher or recorded under
+`$OVLAB_RUNS_ROOT/<experiment>/.experiment/result.json`. The preview lists
+`verified_steps`, `pending_steps` and `resume_training`. A resume checks the
+saved graph, phase receipts, artifact integrity and checkpoint bindings under
+an exclusive lock. It can finish a missing export without rerunning training.
+Periodic training reuses its run ID. A failed final-only phase starts over.
+Legacy workflows without a plan digest require a fresh execution. An ambiguous
+completed run without proof of ownership stops recovery to avoid duplicates.
+
+Three settings control different resources.
+
+* Workflow `execution.max_workers` limits concurrent phases.
+* `--gpu-pool` selects ordered indices or UUIDs for GPU phases. Each phase
+  leases the required devices together. CPU phases do not reserve devices.
+  Use the same `OVLAB_DATA_ROOT` across invocations on a host. Leases coordinate
+  participating OVLAB jobs and do not limit VRAM or exclude other applications.
+* `--rollout-workers` opts into 1–64 independent evaluation workers per
+  evaluation phase. Each uses one persistent TCP policy service. Managed
+  services use consecutive ports starting at the configured policy port.
+  External services require `OVLAB_ROLLOUT_ENDPOINTS`, a JSON array of endpoint
+  documents in worker order, with the configured endpoint first. A single
+  external worker may use the configured endpoint directly. Reserve distinct
+  ports for concurrent phases. GPU evaluation uses one leased GPU per worker
+  when a local role requires CUDA. Use ascending numeric indices for multi-GPU
+  Docker benchmarks and numeric device IDs for EGL.
+
+Rollout distribution requires the independent engine backend or native TCP
+execution and a protocol with `episode_errors: stop_run`. Compose supports a
+single evaluation without the rollout flags. The default block is one episode.
+A resume can change worker count and GPU placement. The original block size
+and sharding mode stay fixed. Verified units in
+`.experiment/rollouts/node-*/` survive interruption and feed a single
+canonical evaluation. Keep this directory until the experiment is complete.
+The equivalent environment variables are `OVLAB_GPU_POOL`,
+`OVLAB_ROLLOUT_WORKERS` and `OVLAB_ROLLOUT_BLOCK_SIZE`.
+
+For a shared checkout on a cluster, see [bounded Slurm chains](../../../docs/HPC_EXECUTION.md#bounded-slurm-chains).
 
 ## Deploy and connect
 

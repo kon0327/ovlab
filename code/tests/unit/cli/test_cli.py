@@ -167,8 +167,8 @@ def test_run_execution_scopes_sigint_and_sigterm_handlers(monkeypatch):
     events = []
 
     class Workflow:
-        def __init__(self, root):
-            pass
+        def __init__(self, root, *, environment):
+            assert environment["OVLAB_GPU_POOL"] == "1,0"
         def run(self, config):
             events.append(("run", config))
             return {"status": "completed"}
@@ -185,7 +185,7 @@ def test_run_execution_scopes_sigint_and_sigterm_handlers(monkeypatch):
     )
 
     result, json_mode, render = _dispatch(
-        _parser().parse_args(["run", "examples/experiments/mock-smoke.yaml"])
+        _parser().parse_args(["run", "examples/experiments/mock-smoke.yaml", "--gpu-pool", "1,0"])
     )
 
     assert result == {"status": "completed"}

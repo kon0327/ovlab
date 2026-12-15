@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ovlab-execution-sdk"
 version = "0.2.0"
 description = "Engine-independent execution requirements and endpoints for OVLAB"
+authors = [{ name = "Jiří Konečný" }]
 requires-python = ">=3.10"
 
 [tool.setuptools.packages.find]

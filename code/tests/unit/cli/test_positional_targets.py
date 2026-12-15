@@ -182,7 +182,18 @@ def test_reporting_preserves_host_path_geometry_in_docker(tmp_path):
     binaries.mkdir()
     log = tmp_path / "docker.txt"
     docker = binaries / "docker"
-    docker.write_text('#!/bin/sh\nif [ "${1:-}" = image ]; then echo \'{"Id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Config": {"Labels": {"io.github.ovlab.deployment.contract": "canonical-readonly-reporting-v2"}}}\'; exit 0; fi\nprintf "%s\\n" "$@" > "$OVLAB_FAKE_DOCKER_LOG"\n')
+    # The worker exits with --rm. Simulate the ownership check after it has gone.
+    docker.write_text(
+        '#!/bin/sh\n'
+        'case "$1" in\n'
+        '  image) echo \'{"Id":"sha256:' + 'b' * 64 + '","Config":{"Labels":'
+        '{"io.github.ovlab.deployment.contract":"canonical-readonly-reporting-v2"}}}\' ;;\n'
+        '  run) printf "%s\\n" "$@" > "$OVLAB_FAKE_DOCKER_LOG" ;;\n'
+        '  inspect) exit 1 ;;\n'
+        '  ps) exit 0 ;;\n'
+        '  *) exit 2 ;;\n'
+        'esac\n'
+    )
     docker.chmod(0o755)
     runs = tmp_path / "runs"
     exports = tmp_path / "exports"

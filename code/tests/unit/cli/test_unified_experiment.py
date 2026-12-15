@@ -151,7 +151,9 @@ def test_standalone_execution_has_experiment_metadata_and_scoped_worker(tmp_path
     assert result['status'] == 'completed'
     assert calls == ['_native-run', 'report']
     metadata = tmp_path / 'runs' / result['experiment_id'] / '.experiment'
-    assert {p.name for p in metadata.iterdir()} == {'spec.json', 'spec.yaml', 'plan.json', 'result.json'}
+    assert {p.name for p in metadata.iterdir()} == {'spec.json', 'spec.yaml', 'plan.json', 'result.json', 'receipts'}
+    receipt, = (metadata / 'receipts').glob('evaluate-*.json')
+    assert json.loads(receipt.read_text()) == result['nodes']['']['evaluate']
     plan = json.loads((metadata / 'plan.json').read_text())
     assert plan['steps'] == [{'node': '', 'phase': 'evaluate'}]
     assert json.loads((metadata / 'spec.json').read_text())['kind'] == 'experiment'

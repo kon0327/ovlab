@@ -1,4 +1,5 @@
 """Independent example projects exercise SDKs, public planning and canonical output."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,9 @@ def example_root(tmp_path):
         shutil.copyfile(ROOT / relative, target)
     configure = runpy.run_path(str(root / 'examples/benchmark-plugin/configure.py'))['configure']
     configure(root, data_root=tmp_path / 'data')
-    return root
+    from helpers.example_plugins import isolated_example_plugins
+    with isolated_example_plugins():
+        yield root
 
 
 def environment(root):
@@ -255,3 +258,205 @@ def test_pytest_bootstrap_respects_explicit_cpu_registry(example_root):
     assert str(root / 'examples/policy-plugin/src') in paths
     assert str(root / 'examples/benchmark-plugin/src') in paths
     assert not any('/plugins/.cache/' in path for path in paths)
+
+
+@contextmanager
+def _cpu_peers(config, base):
+    import socket
+    import time
+    from ovlab_benchctl.execution_backend import check_endpoint
+    from ovlab_execution_sdk import Endpoint
+
+    services, peers = [], []
+    try:
+        for index in range(2):
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                endpoint = Endpoint('tcp', *sock.getsockname())
+            backend = json.dumps({'engine': 'external', 'scheduler_gpu': {'selected': str(index)}})
+            service = subprocess.Popen([sys.executable, '-c',
+                'import sys; from ovlab_benchctl.application import OvlabApplication; '
+                'OvlabApplication().serve(sys.argv[1], port=int(sys.argv[2]), persistent=True)',
+                str(config), str(endpoint.port)], env={**base, 'OVLAB_EXECUTION_BACKEND': backend})
+            services.append(service)
+            for _ in range(150):
+                assert service.poll() is None
+                try:
+                    check_endpoint(endpoint)
+                    break
+                except (ConnectionError, OSError, RuntimeError):
+                    time.sleep(.1)
+            else:
+                pytest.fail('example service did not become ready')
+            peers.append(endpoint.document())
+
+        yield peers, backend
+    finally:
+        for service in services:
+            service.terminate()
+            service.wait(timeout=10)
+
+
+def test_spawned_rollout_workers_resume_and_publish_once(example_root, tmp_path, monkeypatch):
+    """Run real example peers and processes, then interrupt the final publication."""
+    from ovlab_benchctl.application import OvlabApplication
+    from ovlab_execution_sdk import ExecutionCompatibilityError
+    from ovlab_runner import ExperimentRunner, verify_run
+
+    base = environment(example_root)
+    config = example_root / 'configs/evaluation/cpu-plugin-example.yaml'
+    store, output = tmp_path / 'staging', tmp_path / 'evaluate'
+    with _cpu_peers(config, base) as (peers, backend):
+        serial = OvlabApplication(example_root, environment={
+            **base, 'OVLAB_POLICY_ENDPOINT': json.dumps(peers[0])}).run(config, output_root=tmp_path / 'serial')
+        env = dict(base, OVLAB_ROLLOUT_WORKERS='2', OVLAB_ROLLOUT_STORE=str(store),
+                   OVLAB_ROLLOUT_ENDPOINTS=json.dumps(peers), OVLAB_EXECUTION_BACKEND=backend)
+        app = OvlabApplication(example_root, environment=env)
+        with monkeypatch.context() as patch:
+            def interrupt(*args, **kwargs):
+                raise InterruptedError('before assembly')
+            patch.setattr(ExperimentRunner, 'run_from_units', interrupt)
+            with pytest.raises(InterruptedError, match='before assembly'):
+                app.run(config, output_root=output)
+        assert not output.exists() or not list(output.iterdir())
+        units = list((store / 'units').iterdir())
+        assert len(units) == 3
+        # Simulate one missing worker publication. The remaining two units are immutable.
+        shutil.rmtree(units[0])
+        before = {p: p.stat().st_mtime_ns for p in (store / 'units').rglob('*')}
+        env.update(OVLAB_ROLLOUT_WORKERS='1', OVLAB_ROLLOUT_ENDPOINTS=json.dumps(peers[1:]),
+                   OVLAB_EXECUTION_BACKEND=json.dumps({'engine': 'external', 'scheduler_gpu': {'selected': '7'}}))
+        resumed = subprocess.run([str(ROOT / 'ovlab'), '_native-run', str(config), '--output-root',
+                                  str(output), '--json'], env=env, capture_output=True, text=True, timeout=60)
+        assert resumed.returncode == 0, (resumed.stderr, resumed.stdout)
+        result = json.loads(resumed.stdout)['result']
+        assert all(p.stat().st_mtime_ns == mtime for p, mtime in before.items())
+        path = Path(result['run_path'])
+        assert verify_run(path)['verified_episode_count'] == 3
+        from ovlab_benchctl.rollout_coordinator import RolloutLaunch
+        assert RolloutLaunch.parse(env).completed_run(output) == path
+        assert result['scientific_config_hash'] == serial['scientific_config_hash']
+
+        def outcomes(run):
+            rows = {}
+            for trace_path in run.glob('tasks/*/episodes/*/trace.json'):
+                context = json.loads(trace_path.read_text())['episode_context']
+                outcome = json.loads(trace_path.with_name('metadata.json').read_text())['result']
+                outcome.pop('duration_ns')
+                rows[context['task_id'], context['rollout_index'], context['seed']] = outcome
+            return rows
+
+        assert outcomes(path) == outcomes(Path(serial['run_path']))
+        evidence = json.loads((path / 'manifest.started.json').read_text())['rollout_units']
+        ports = {row['policy']['remote_policy']['transport']['port'] for row in evidence['runtimes'].values()}
+        assert ports == {peer['port'] for peer in peers}
+        (store / 'completed.json').unlink()  # publication succeeded, process died before its receipt
+        assert app.run(config, output_root=output) == result
+        assert list(output.iterdir()) == [path]
+        env['OVLAB_CHECKPOINT_SHA256'] = 'f' * 64
+        with pytest.raises(ExecutionCompatibilityError, match='identity differs'):
+            app.run(config, output_root=output)
+        del env['OVLAB_CHECKPOINT_SHA256']
+        env['OVLAB_ROLLOUT_BLOCK_SIZE'] = '2'
+        with pytest.raises(ExecutionCompatibilityError, match='identity differs'):
+            app.run(config, output_root=output)
+
+
+def test_engine_rollout_launch_binds_distinct_peers_and_devices(example_root, tmp_path, monkeypatch):
+    """Compile both roles through real Docker launch contracts, stopping before launch."""
+    from collections import defaultdict
+    from types import SimpleNamespace
+    from ovlab_benchctl import evaluation_execution as engines
+    from ovlab_benchctl.strict_yaml import load, dumps
+    from ovlab_execution_sdk import RuntimeRequirements
+
+    config = example_root / 'configs/evaluation/cpu-plugin-example.yaml'
+    doc = load(example_root / 'examples/benchmark-plugin/configs/evaluate.yaml')
+    doc['deployment'].update(backend='engines', execution={
+        'policy': {'engine': 'docker', 'endpoint': {'transport': 'tcp', 'host': '127.0.0.1', 'port': 8040}},
+        'benchmark': {'engine': 'docker'}})
+    config.write_text(dumps(doc))
+    runs = tmp_path / 'runs'
+    env = dict(environment(example_root), OVLAB_ROLLOUT_WORKERS='2', OVLAB_RUNS_ROOT=str(runs),
+               OVLAB_ROLLOUT_STORE=str(runs / 'test' / '.experiment' / 'rollouts' / 'node'),
+               OVLAB_GPU_POOL='2,4')
+    engine = engines.EngineEvaluation(example_root, environment=env)
+    plan = engine.plan(config)
+    dry = engine.run(plan, dry_run=True)
+    assert [ep['port'] for ep in dry['rollouts']['endpoints']] == [8040, 8041]
+    assert not runs.exists()
+    needs = RuntimeRequirements(gpu=True)
+    monkeypatch.setattr(engines, 'policy_requirements', lambda *args: needs)
+    monkeypatch.setattr(engine, '_benchmark_runtime', lambda *args: (None, needs))
+    monkeypatch.setattr(engine, '_preflight_images', lambda plan: defaultdict(lambda: 'sha256:' + 'a' * 64))
+    monkeypatch.setattr(engine, '_prepare_metric_execution', lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, '_prepare_report_execution', lambda *args, **kwargs: None)
+    requests = []
+    bind = engines.bind_job
+
+    def capture(request, **kwargs):
+        requests.append(request)
+        return bind(request, **kwargs)
+
+    monkeypatch.setattr(engines, 'bind_job', capture)
+    monkeypatch.setattr(engines, 'run_job', lambda *args, **kwargs: SimpleNamespace(receipt={}, returncode=1))
+    with pytest.raises(engines.ComposeDeploymentError, match='compatibility validation failed'):
+        engine.run(plan)
+    benchmark, first, second = requests
+    assert benchmark.gpu_device == '2,4'
+    assert benchmark.environment['OVLAB_ROLLOUT_STORE'] == '/var/lib/ovlab/runs/test/.experiment/rollouts/node'
+    assert benchmark.environment['OVLAB_ROLLOUT_DEVICES'] == '0,1'
+    assert [(req.gpu_device, req.endpoint.port) for req in (first, second)] == [('2', 8040), ('4', 8041)]
+    assert all('--persistent' in req.command for req in (first, second))
+
+
+def test_slurm_cli_recovers_native_tcp_graph_after_warning(example_root, tmp_path):
+    """Local scheduler, real CLI sessions, real policy peers and an interrupted graph."""
+    import signal
+    import time
+    from helpers.slurm import scheduler_commands
+    from ovlab_benchctl.strict_yaml import load, dumps
+
+    commands = scheduler_commands(tmp_path)
+    root = example_root
+    (root / 'ovlab').symlink_to(ROOT / 'ovlab')
+    (root / 'code').symlink_to(ROOT / 'code')
+    config = root / 'configs/evaluation/cpu-plugin-example.yaml'
+    document = load(next((root / 'examples/benchmark-plugin').rglob('evaluate.yaml')))
+    del document['deployment']
+    document['reporting']['enabled'] = False
+    config.write_text(dumps(document))
+    data = tmp_path / 'data'
+    env = dict(environment(root), PATH=str(commands) + os.pathsep + os.environ['PATH'],
+               OVLAB_DATA_ROOT=str(data), OVLAB_RUNS_ROOT=str(data / 'runs'), OVLAB_EXPORTS_ROOT=str(data / 'exports'),
+               OVLAB_REPORTING_RUNTIME='host', FAKE_DIR=str(commands))
+    env.pop('SLURM_JOB_ID', None)
+    with _cpu_peers(config, env) as (peers, _):
+        env['OVLAB_ROLLOUT_ENDPOINTS'] = json.dumps(peers)
+        submitted = subprocess.run([str(root / 'ovlab'), 'slurm', 'submit', str(config), '--max-segments', '3',
+            '--time', '01:00:00', '--gpus', '0', '--rollout-workers', '2', '--json'],
+            cwd=root, env=env, text=True, capture_output=True, check=True, timeout=60)
+        chain = Path(json.loads(submitted.stdout)['result']['directory'])
+        with subprocess.Popen(['bash', str(commands / '401')], cwd=root, env=dict(env, SLURM_JOB_ID='401'),
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as first:
+            for _ in range(1200):
+                stores = list((data / 'runs').glob('*/.experiment/rollouts/*/state.json'))
+                if stores or first.poll() is not None:
+                    break
+                time.sleep(.025)
+            first.send_signal(signal.SIGUSR1)
+            out, err = first.communicate(timeout=90)
+            assert first.returncode == 75 and len(stores) == 1, (out, err)
+            assert json.loads(out)['errors'][0]['code'] == 'workflow_paused'
+        state = json.loads((chain / 'state.json').read_text())
+        assert state['expected']['job_id'] == '402'
+        original = stores[0].read_bytes()
+        config.unlink()
+        resumed = subprocess.run(['bash', str(commands / '402')], cwd=root, env=dict(env, SLURM_JOB_ID='402'),
+                                 capture_output=True, text=True, timeout=90)
+        assert resumed.returncode == 0, (resumed.stdout, resumed.stderr)
+        assert stores[0].read_bytes() == original
+        assert (commands / 'log').read_text().endswith('scancel 403\n')
+        verified = subprocess.run([str(root / 'ovlab'), 'run', '--verify', state['experiment_id'], '--json'],
+                                  cwd=root, env=env, text=True, capture_output=True, check=True, timeout=60)
+        assert json.loads(verified.stdout)['result']['status'] == 'verified'

@@ -1,9 +1,8 @@
 # Workflow Studio: build and run experiments from blocks
 
-Status: **plan; nothing implemented.** Baseline: `77d3fb8`, 2026-12-08.
-Decisions and the first-release scope are in section 10. The meaning of
-"workers" is **on hold** until the current OVLAB implementation phase, which
-addresses it, is finished.
+Studio remains a plan. The initial baseline was `77d3fb8` on 2026-12-08.
+As of 2026-12-15 the CLI implements O3, O5b and the TCP path of O7.
+Studio controls for them are pending. See the [CLI guide](../code/apps/benchctl/CLI_README.md#resume-a-workflow-and-distribute-evaluation).
 
 ## 1. Goal
 
@@ -13,7 +12,7 @@ reports. The same experiment stays runnable with `ovlab run` on the command
 line. Where OVLAB cannot yet do what a block promises, OVLAB is extended; the
 editor does not work around it.
 
-## 2. Starting point
+## 2. Starting point on 2026-12-08
 
 | Area | Today | Missing |
 | --- | --- | --- |
@@ -117,8 +116,8 @@ ovlab run experiments/workflows/study.yaml --target workstation
 | --- | --- | --- | --- |
 | Where to run | Engine bindings inside the experiment | Named target (O1); Slurm (O10) | O1 first release, O10 later |
 | VRAM limit | Training preflight estimate (QuIC also checks the measured peak) | Admission check (O5a); enforced cap (O6) | O5a first release, O6 later |
-| Number of GPUs | `resources.gpu_count` for training, one device for evaluation | GPU pool and leases (O5b) | On hold |
-| Workers | `max_workers` without GPU assignment; rollout units in the runner only | Leases (O5b) or sharding (O7) | On hold |
+| Number of GPUs | `resources.gpu_count` for training and one GPU per local GPU rollout worker | Bind the CLI pool in Studio (O5b) | UI pending |
+| Workers | `max_workers` controls concurrent phases and `--rollout-workers` controls evaluation replicas | Expose both controls (O5b, O7) | UI pending |
 
 ## 6. Changes to OVLAB
 
@@ -129,12 +128,12 @@ change**; only the deferred O6 touches it.
 | --- | --- | --- | --- | --- |
 | O1 | Run target document and `--target` | `benchctl` | M | first |
 | O2 | Run lifecycle: events, detach, jobs commands | `benchctl` | M | first |
-| O3 | Workflow resume | `benchctl` | S–M | first |
+| O3 | Workflow resume | `benchctl` | S–M | CLI implemented |
 | O4 | Compatibility preflight in `--plan` | `benchctl` | S | first |
 | O5a | VRAM admission check | `benchctl` | S | first |
-| O5b | GPU leases | `benchctl` | M | on hold |
+| O5b | GPU leases | `benchctl` | M | CLI implemented |
 | O6 | Enforced VRAM limit (core: `ovlab-execution-sdk`) | SDK, plugins | M | later |
-| O7 | Sharded evaluation | `runner`, `benchctl` | L | on hold |
+| O7 | Sharded evaluation | `runner`, `benchctl` | L | TCP implemented |
 | O8 | Reference an existing checkpoint | `benchctl`, plugin trainers | M | first |
 | O9 | Block metadata declared by plugins | manifest schema, plugins, catalog | M | first |
 | O10 | Slurm submission | `benchctl` | L | later |
@@ -186,21 +185,11 @@ Before start, compare the free VRAM of the selected device with
 catches processes OVLAB does not own. It is a check at one moment, not a limit,
 and the UI says so.
 
-Until O5b exists, the Studio runs one job at a time and writes
-`execution.max_workers: 1` into the workflows it creates. The default of 2 has
-no GPU assignment, so two GPU phases can share one card (seen in the code, not
-reproduced).
+### O5b. GPU leases
 
-### O5b. GPU leases (on hold)
-
-Kept as a candidate; revisit together with O7.
-
-- The scheduler assigns devices from the target pool to each GPU phase and sets
-  `OVLAB_GPU_DEVICE` for it. CPU phases need no lease.
-- Leases are file locks under `ovlab-data`, so a terminal run and a Studio run
-  cannot take the same slot.
-- Verify that the Compose path isolates the selected device: its template
-  requests `gpus: all` and narrows only through `NVIDIA_VISIBLE_DEVICES`.
+Training and evaluation acquire cooperative leases per host under the shared
+data root. Compose uses explicit device reservations. Slurm maps logical
+selectors to the allocation. A lease does not enforce a VRAM limit.
 
 ### O6. Enforced VRAM limit (later)
 
@@ -218,19 +207,13 @@ The new fields have defaults, so existing plugins keep working. Plugin source
 pins enter the scientific hash, so runs resolved after a plugin update differ
 in hash from earlier ones even with equal settings.
 
-### O7. Sharded evaluation (on hold)
+### O7. Sharded evaluation
 
-Revisit after the current OVLAB implementation phase; it may change or replace
-this item.
-
-- Worker entry point that runs rollout units into a unit store; assembler entry
-  point that calls `run_from_units`.
-- The coordinator starts one policy and benchmark pair per leased GPU, hands out
-  units, then assembles one canonical run. A restart skips finished units.
-- Align error handling: `run_unit` fails on any episode error, while an ordinary
-  run under `continue_run` records it and goes on.
-- Acceptance: sharded and sequential runs of the CPU example have equal
-  scientific hash and equal per-episode results.
+TCP policy replicas serve independent workers using one verified unit store.
+The coordinator calls `run_from_units` once. The CPU integration test compares
+the scientific hash and per-episode outcomes with sequential execution and
+resumes with fewer workers. The protocol must stop on episode errors.
+Compose sharding and multi-GPU EGL qualification remain open.
 
 ### O8. Existing checkpoint
 
@@ -306,7 +289,7 @@ Comparisons and sweeps run one after another in the first release.
 
 | Item | Changes | Starts when |
 | --- | --- | --- |
-| Workers and multiple GPUs | O5b, O7 | The current OVLAB implementation phase is finished and "workers" is decided |
+| Workers and multiple GPUs | O5b, O7 | Connect UI controls to the CLI and qualify physical multi-GPU placement |
 | Slurm targets | O10 | After the first release |
 | Enforced VRAM limit | O6 | If the admission check proves insufficient |
 
@@ -334,9 +317,9 @@ Taken on 2026-12-08:
 | Slurm (Leonardo) in the first release | Not required |
 | VRAM | Start with a check before start; no enforced cap yet |
 
-Open: does "workers" mean several experiments at once, or splitting one
-evaluation across GPUs? To be answered after the current OVLAB implementation
-phase is finished.
+Workflow concurrency uses `execution.max_workers`. Within one evaluation,
+`--rollout-workers` selects independent workers. Studio should expose these
+as separate controls with an explicit GPU pool.
 
 The Playground ([PLAYGROUND.md](PLAYGROUND.md)) could later share the server and
 the model block; it is not part of this plan.

@@ -204,7 +204,9 @@ def test_gate_i_compose_services_preserve_dataset_training_and_finalization_boun
     training = _service("training-openvla", "checkpoint-finalizer")
     assert "profiles: [training]" in training
     assert "<<: *policy-security" in training
-    assert "gpus: all" in training
+    assert "gpus: all" not in training
+    assert 'device_ids: ["${OVLAB_GPU_DEVICE:-0}"]' in training
+    assert 'NVIDIA_VISIBLE_DEVICES: ${OVLAB_GPU_DEVICE:-0}' in training
     assert "target: /checkpoints/base\n        read_only: true" in training
     assert "target: /datasets/resolved/${OVLAB_TRAINING_DATASET_NAME:-unset}/1.0.0\n        read_only: true" in training
     assert "target: /var/lib/ovlab/training-run" in training

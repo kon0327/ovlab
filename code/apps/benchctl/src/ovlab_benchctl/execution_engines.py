@@ -27,6 +27,15 @@ def _digest(path):
     return value.hexdigest()
 
 
+def _runtime_environment(request):
+    values = {**request.requirements.environment, **request.environment}
+    if request.gpu_device is not None:
+        for key in ('CUDA_VISIBLE_DEVICES', 'NVIDIA_VISIBLE_DEVICES'):
+            if key in values:
+                raise ExecutionCompatibilityError(f'GPU binding overlaps {key}')
+    return values
+
+
 class DockerEngine:
     capabilities = EngineCapabilities('docker', ('oci',), True, True, True)
 
@@ -55,7 +64,7 @@ class DockerEngine:
             if not mount.read_only:
                 binding = binding.removesuffix(',readonly')
             command += ['--mount', binding]
-        for key, value in sorted({**request.requirements.environment, **request.environment}.items()):
+        for key, value in sorted(_runtime_environment(request).items()):
             command += ['--env', f'{key}={value}']
         command += ['--entrypoint', request.command[0], request.artifact.reference, *request.command[1:]]
         return EngineCommand(tuple(command), MappingProxyType({}),
@@ -151,10 +160,8 @@ class ApptainerEngine:
             command += ['--bind', f'{mount.source}:{mount.target}:{"ro" if mount.read_only else "rw"}']
         command += [str(path), *request.command]
         prefix = 'SINGULARITYENV_' if Path(self.executable).name == 'singularity' else 'APPTAINERENV_'
-        selected_environment = {**request.requirements.environment, **request.environment}
+        selected_environment = _runtime_environment(request)
         if request.gpu_device is not None:
-            if 'CUDA_VISIBLE_DEVICES' in selected_environment:
-                raise ExecutionCompatibilityError('GPU binding overlaps CUDA_VISIBLE_DEVICES')
             devices = request.gpu_device.split(',')
             selected_environment['CUDA_VISIBLE_DEVICES'] = ','.join(
                 str(index) if nvccli and device.isdecimal() else device for index, device in enumerate(devices)

@@ -64,7 +64,9 @@ def cpu_root(tmp_path):
         registry['projects'][name]['source']['path'] = str(ROOT / 'modules' / name)
     (tmp_path / 'plugins').mkdir()
     (tmp_path / 'plugins/registry.json').write_text(json.dumps(registry))
-    return tmp_path
+    from helpers.example_plugins import isolated_example_plugins
+    with isolated_example_plugins():
+        yield tmp_path
 
 
 def test_policy_identity_ignores_placement_but_binds_weights_and_plugin_sources(cpu_root):

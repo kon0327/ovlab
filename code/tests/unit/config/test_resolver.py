@@ -474,3 +474,36 @@ def test_independent_service_retains_benchmark_camera_context(workspace, tmp_pat
         assert service.policy_settings.input_image_shape == host.policy_settings.input_image_shape
         assert service.benchmark_context.method_claims == host.benchmark_context.method_claims
         assert service.scientific_config_hash == host.scientific_config_hash
+
+
+def test_rollout_worker_rebinds_libero_renderer_through_plugin(workspace, tmp_path, monkeypatch):
+    import os
+    from ovlab_benchctl.application import OvlabApplication
+    from ovlab_benchctl.benchmark_plugins import worker_runtime, _runtime_identity
+    from ovlab_benchctl.policy_plugins import registry_scope
+    from ovlab_libero.renderer import LiberoRendererRuntime
+
+    experiment = scenario(workspace)
+    machine = profile(tmp_path)
+    base = {'MUJOCO_GL': 'egl', 'MUJOCO_EGL_DEVICE_ID': '0', 'CUDA_VISIBLE_DEVICES': '2,5'}
+    for key, value in base.items():
+        monkeypatch.setenv(key, value)
+    app = OvlabApplication(workspace, environment=base)
+    with registry_scope(workspace, base):
+        prepared = app._prepare_evaluation(experiment, local_profile=machine)
+        for device in ('2', '5'):
+            with worker_runtime(app, prepared, experiment, machine, device) as worker:
+                assert worker.plan.hash == prepared.plan.hash
+                assert worker.resolved.scientific_config_hash == prepared.resolved.scientific_config_hash
+                selected = worker.resolved.benchmark_settings.renderer
+                assert selected.device_id == int(device)
+                renderer = LiberoRendererRuntime(selected)
+                try:
+                    renderer.activate()
+                    assert os.environ['MUJOCO_EGL_DEVICE_ID'] == os.environ['CUDA_VISIBLE_DEVICES'] == device
+                    assert renderer.effective_settings == selected
+                finally:
+                    renderer.close()
+                assert _runtime_identity({'renderer': selected.as_dict()}) == _runtime_identity({
+                    'renderer': prepared.resolved.benchmark_settings.renderer.as_dict()})
+            assert {key: os.environ[key] for key in base} == base

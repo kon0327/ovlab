@@ -4,6 +4,8 @@ Aktuální [revize implementace doplněná 15. 12. 2026](TRAINING_IMPLEMENTATION
 
 Fáze 4 sjednotila pravidla pro epizody a oddělila výběr checkpointu od testu. [Lokální ověření na RTX 4090](TRAINING_IMPLEMENTATION_REVIEW.md#lokální-ověření-na-rtx-4090) zahrnuje maskované akční chunky QuIC PEFT a RTN INT4. [Fáze 5](TRAINING_IMPLEMENTATION_REVIEW.md#párový-pilot-na-rtx-4090) doplnila plán velikosti vzorku a odhad GPU hodin. Obnovu po přerušení jsme ověřili na dvou souběžných procesech na CPU, čtyři páry LIBERO na jedné RTX 4090. Kvalifikace více fyzických GPU zůstává otevřená.
 
+Fáze 6 doplnila obnovení grafu, rezervace GPU, TCP workery a omezené řetězy Slurmu. [Ověření na RTX 4090](TRAINING_IMPLEMENTATION_REVIEW.md#ověření-orchestrace-na-rtx-4090) zahrnulo přerušení a obnovení QuIC‑PEFT na LIBERO‑10 a porovnání 416 souborů NPY s fází 5. Skutečné plánování na clusteru a multi-GPU kvalifikace zůstávají otevřené.
+
 Navazující implementační etapy pro společné kvantizační moduly, reprodukci Leonarda a QAT jsou v [plánu kvantizačních modulů](QUANTIZATION_MODULES_PLAN.md).
 
 Schválený směr z 7. 12. 2026. OpenVLA, QuIC a LIBERO slouží jako první integrace a kvalifikační scénáře. Společná rozhraní ověříme i s nezávislým testovacím pluginem. QuIC‑WC zůstává v `quic-wc-mpv`.

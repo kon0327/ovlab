@@ -117,6 +117,7 @@ def test_training_materializes_hf_blob_links_without_changing_scientific_identit
 @pytest.mark.parametrize("interactive_progress", [False, True])
 def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path, monkeypatch, trainer_status, interactive_progress):
     from ovlab_benchctl import training_deployment
+    from ovlab_benchctl.gpu_leases import lease_gpus
     from ovlab_benchctl.training_errors import TrainingRuntimeError
     from ovlab_policy_sdk.training_resume import TrainingPaused
 
@@ -144,6 +145,12 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
 
     def execute_job(request, **kwargs):
         from ovlab_benchctl.execution_engines import DockerEngine
+        if request.requirements.gpu:
+            with pytest.raises(TimeoutError), lease_gpus(deployment.environment, timeout=0):
+                pytest.fail("training must hold its GPU lease")
+        else:
+            with lease_gpus(deployment.environment, timeout=0):
+                pass  # The CPU finalizer must release the training slot.
         return runner(list(DockerEngine().compile(request).arguments))
     deployment = TrainingDeployment(tmp_path, runner=runner, job_runner=execute_job, environment={"OVLAB_MODEL_DATA_ROOT": str(tmp_path / "data"),
         "OVLAB_REPORT_CONFIG": "module://fixture/report.yaml"})
@@ -162,9 +169,10 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
     monkeypatch.setattr(training_plugins, "backend_for_profile", lambda *args: SimpleNamespace(
         container_resources=lambda *args: {"environment": {}, "mounts": []}))
     monkeypatch.setattr(deployment, "_profile", lambda _: (profile_path, profile))
-    monkeypatch.setattr(deployment, "_gpu", lambda: (1, 24))
+    monkeypatch.setattr(deployment, "_gpu", lambda devices: (len(devices), 24))
     monkeypatch.setattr(deployment, "_docker_image", lambda variable, default, role, **kwargs: (default, "sha256:" + "a" * 64))
-    monkeypatch.setattr(deployment, "_prepare_base_checkpoint", lambda value: value)
+    monkeypatch.setattr(deployment, "_prepare_base_checkpoint", lambda value: {
+        **value, "execution_plan_id": identity("training-execution", value["execution"], 32)})
     monkeypatch.setattr(training_deployment.TrainingPlanner, "plan", lambda *args, **kwargs: plan)
     monkeypatch.setattr(training_deployment.DatasetStore, "inspect", lambda *args: {
         "host_path": str(tmp_path / "dataset"), "source_metadata": {"tfds_name": "fixture"},
@@ -174,6 +182,7 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
             deployment.run(profile_path, interactive_progress=interactive_progress)
         assert not any("finalize" in command for command in commands)
         initial_root, = (tmp_path / "data/runs/train").iterdir()
+        deployment.environment["OVLAB_GPU_POOL"] = "2"
         worker_status = 1
         with pytest.raises(TrainingRuntimeError, match="trainer failed"):
             deployment.run(profile_path, interactive_progress=interactive_progress, resume_run=initial_root.name)
@@ -181,6 +190,11 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
         worker_status = 0
         retry = deployment.run(profile_path, interactive_progress=interactive_progress, resume_run=initial_root.name)
         assert retry["run_id"] == initial_root.name
+        segments = [json.loads(row) for row in (initial_root / "recovery/segments.jsonl").read_text().splitlines()]
+        assert [row["gpu_device"] for row in segments] == ["0", "2", "2"]
+        assert segments[0]["execution_plan_id"] != segments[1]["execution_plan_id"]
+        assert [command[command.index("--gpus") + 1] for command in commands if "train" in command and "--run-root" in command] == [
+            "device=0", "device=2", "device=2"]
         assert any("finalize" in command for command in commands)
     elif trainer_status:
         with pytest.raises(TrainingRuntimeError, match="trainer failed"):
@@ -190,6 +204,7 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
     run_root, = (tmp_path / "data/runs/train").iterdir()
     recorded = json.loads((run_root / 'training-plan.json').read_text())
     assert recorded['execution']['execution_backend']['engine'] == 'docker'
+    assert recorded['execution']['execution_backend']['gpu_device'] == '0'
     assert recorded['execution']['execution_backend']['network'] == 'none'
     trainer_command = next(command for command in commands if "train" in command and "--run-root" in command)
     assert ("--tty" in trainer_command) is interactive_progress

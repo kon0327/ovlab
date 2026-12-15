@@ -56,6 +56,14 @@ def execution_bindings(document):
     return output
 
 
+def evaluation_placement(configured, environment):
+    """Select the same deployment backend for workflow planning and launch."""
+    bindings = execution_bindings(configured.get("execution", {}))
+    independent = (bindings.get("benchmark", {}).get("engine") == "apptainer"
+                   or environment.get("OVLAB_EXECUTION_ARTIFACTS"))
+    return bindings, configured.get("backend") or ("engines" if independent else "compose")
+
+
 def policy_requirements(plugin, document, root, environment, mounts=()):
     """Plugins may supply neutral requirements; old manifests project once here."""
     from .policy_plugins import call_plugin

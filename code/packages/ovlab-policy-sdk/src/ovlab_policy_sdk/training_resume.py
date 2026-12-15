@@ -103,7 +103,9 @@ class TrainingRecovery:
     """Owns durability and scheduling. The trainer owns the state file format."""
 
     def __init__(self, root: Path, contract: Mapping[str, object], *,
-                 every_steps: int | None = None, every_minutes: float | None = None, keep: int = 2):
+                 every_steps: int | None = None, every_minutes: float | None = None, keep: int = 2,
+                 should_stop: Callable[[], bool] | None = None):
+        self._should_stop = should_stop
         options: dict[str, object] = {"keep": keep}
         if every_steps is not None:
             options["every_steps"] = every_steps
@@ -167,6 +169,8 @@ class TrainingRecovery:
         """
         if type(step) is not int or step < 1 or (self.point is not None and step <= self.point.step):
             raise TrainingRuntimeError("recovery steps must advance beyond the last saved step")
+        if self._should_stop is not None and self._should_stop():
+            self.request_stop()
         steps_due = self.every_steps is not None and step % self.every_steps == 0
         time_due = self.every_seconds is not None and time.monotonic() - self._last_save >= self.every_seconds
         if self.stop_requested or steps_due or time_due:

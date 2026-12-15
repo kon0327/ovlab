@@ -30,7 +30,9 @@ def test_plugin_mount_cannot_shadow_module_artifact_or_image_proof(tmp_path, tar
         validate_runtime_mounts([{"source": str(tmp_path), "target": target}], protect_tmp=protect_tmp)
 
 
-@pytest.mark.parametrize("key", (*RESERVED, "OVLAB_ROOT", "OVLAB_EXTENSION_REGISTRY", "OVLAB_CHECKPOINT_SHA256"))
+@pytest.mark.parametrize("key", (*RESERVED, "OVLAB_ROOT", "OVLAB_EXTENSION_REGISTRY", "OVLAB_CHECKPOINT_SHA256",
+                                 "OVLAB_TRAIN_PAUSE_TOKEN", "OVLAB_GPU_POOL", "CUDA_VISIBLE_DEVICES",
+                                 "NVIDIA_VISIBLE_DEVICES", "OVLAB_ROLLOUT_ENDPOINTS", "OVLAB_ROLLOUT_STORE"))
 def test_benchmark_environment_cannot_replace_core_image_environment(key):
     with pytest.raises(ConfigCompatibilityError, match="reserved"):
         validate_runtime_environment({key: "/adapters/spoofed"})

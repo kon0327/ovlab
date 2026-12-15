@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
@@ -181,6 +181,27 @@ class ComposeDeployment:
     def _managed_policy(self, plan):
         return self._execution_binding(plan)['engine'] == 'docker'
 
+    @contextmanager
+    def _gpu_lease(self, plan, policy_needs, benchmark_needs, *, count=1):
+        from .gpu_leases import lease_gpus
+
+        managed_policy = self._execution_binding(plan)["engine"] != "external"
+        if not (benchmark_needs.gpu or (managed_policy and policy_needs.gpu)):
+            yield None
+            return
+        environment = dict(self.environment)
+        if environment.get("SLURM_JOB_ID"):
+            if plan.backend == "compose":
+                raise ComposeDeploymentError("GPU execution inside Slurm requires the Apptainer engine")
+        else:
+            for key in ("OVLAB_GPU_POOL", "OVLAB_GPU_DEVICE"):
+                if (value := self._environment_value(plan, key)) is not None:
+                    environment[key] = value
+        data_root = self._bind_source(plan, "OVLAB_DATA_ROOT") or self._bind_source(plan, "OVLAB_RUNS_ROOT").parent
+        environment["OVLAB_DATA_ROOT"] = str(data_root)
+        with lease_gpus(environment, count=count) as selected:
+            yield ",".join(selected)
+
     def _profile_images(self, plan):
         deploy = self._plugin(plan).descriptor["deployment"]
         benchmark = self._benchmark(plan).descriptor["deployment"]
@@ -253,7 +274,7 @@ class ComposeDeployment:
             Artifact('sif', binding['artifact'], binding['sha256']),
             ('ovlab', 'deploy', 'serve', environment['OVLAB_EXPERIMENT_CONFIG'],
              '--host', endpoint.host, '--port', str(endpoint.port), '--persistent'),
-            needs, values, endpoint, 'host')
+            needs, values, endpoint, 'host', gpu_device=environment.get('OVLAB_GPU_DEVICE', '0') if needs.gpu else None)
 
     @with_registry
     def service_spec(self, plan, mounts=()):
@@ -387,10 +408,8 @@ class ComposeDeployment:
                 "experiment does not declare deployment.profile and deployment.renderer; "
                 "add the portable deployment block"
             )
-        from .execution_bindings import execution_bindings
-        bindings = execution_bindings(configured.get('execution', {}))
-        selected_backend = configured.get("backend") or ("engines" if bindings.get("benchmark", {}).get("engine") == "apptainer"
-            or self.environment.get("OVLAB_EXECUTION_ARTIFACTS") else "compose")
+        from .execution_bindings import evaluation_placement
+        bindings, selected_backend = evaluation_placement(configured, self.environment)
         selected_profile = profile or configured["profile"]
         selected_renderer = renderer or configured.get("renderer", "")
         selected_execution = execution_profile or configured.get("execution_profile")
@@ -871,6 +890,8 @@ class ComposeDeployment:
         if plan.backend == "engines":
             from .evaluation_execution import EngineEvaluation
             return EngineEvaluation(self.repository_root, environment=self.environment).run(plan, dry_run=dry_run)
+        if self.environment.get("OVLAB_ROLLOUT_WORKERS"):
+            raise ComposeDeploymentError("OVLAB_ROLLOUT_WORKERS requires independent execution engines, unsupported in Compose")
         bundle_builder = ConfigBundleBuilder(self.repository_root)
         bundle = bundle_builder.build(
             plan.experiment,
@@ -917,12 +938,15 @@ class ComposeDeployment:
         policy_needs = policy_requirements(self._plugin(plan), self._policy_document(plan), self.repository_root, self.environment, mounts)
         validate_runtime_mounts([{"source": mount.source, "target": mount.target, "required_files": list(mount.required_files)}
                                  for mount in policy_needs.mounts], check_files=True)
+        _, benchmark_needs = self._benchmark_runtime(plan)
         validate_runtime_mounts([{"source": mount.source, "target": mount.target, "required_files": list(mount.required_files)}
-                                 for mount in self._benchmark_control(plan).mounts], check_files=True, protect_tmp=False)
+                                 for mount in benchmark_needs.mounts], check_files=True, protect_tmp=False)
         checkpoint = self._resolve_checkpoint(plan)
-        with bundle_builder.materialize(bundle) as bundle_root, self._compose_spec(plan, mounts):
+        with ExitStack() as gpu_locks, bundle_builder.materialize(bundle) as bundle_root, self._compose_spec(plan, mounts):
+            gpu_device = gpu_locks.enter_context(self._gpu_lease(plan, policy_needs, benchmark_needs))
             environment = {
                 **self.environment,
+                **({"OVLAB_GPU_DEVICE": gpu_device} if gpu_device else {}),
                 "OVLAB_EXPERIMENT_CONFIG": (
                     f"/opt/ovlab/configs/{bundle.experiment}"
                 ),
@@ -1012,6 +1036,7 @@ class ComposeDeployment:
                     f"observed {len(new_runs)} new run directories"
                 )
             run_path = Path(new_runs[0])
+            gpu_locks.close()
             tracking = track_run("eval", run_path, self.environment)
             exports_root = self._bind_source(plan, "OVLAB_EXPORTS_ROOT") or (runs_root.parent / "exports")
             derived_root = exports_root / "evaluate" / "derived" if scope is None else scope.exports_root(exports_root, "evaluate") / "interactive"
@@ -1047,6 +1072,7 @@ class ComposeDeployment:
             "quantization": plan.quantization,
             "quantization_source": plan.quantization_source,
             "project_name": plan.project_name,
+            "gpu_device": gpu_device,
             "status": "completed",
             "cleanup": "completed",
             "runs_root": None if runs_root is None else str(runs_root),

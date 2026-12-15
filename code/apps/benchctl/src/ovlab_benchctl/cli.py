@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -87,6 +87,34 @@ class _RootParser(argparse.ArgumentParser):
                 and arguments[1] not in {"auto", "generate", "publish", "verify", "profiles", "export", "recompute", "overview"}):
             arguments.insert(1, "auto")
         return super().parse_args(arguments, namespace)
+
+
+def _placement_options(parser):
+    parser.add_argument("--gpu-pool", help="ordered GPU indices or UUIDs, comma-separated (logical indices inside Slurm)")
+    parser.add_argument("--rollout-workers", type=int, help="opt in to resumable evaluation with 1–64 workers")
+    parser.add_argument("--rollout-block-size", type=int, help="episodes per rollout unit (default 1)")
+
+
+def _workflow_environment(args):
+    env = dict(os.environ)
+    if args.gpu_pool is not None:
+        env["OVLAB_GPU_POOL"] = args.gpu_pool
+    if "OVLAB_GPU_POOL" in env:
+        from ovlab_execution_sdk.contracts import gpu_device_list
+        try:
+            gpu_device_list(env["OVLAB_GPU_POOL"])
+        except ValueError as exc:
+            raise CliUsageError(str(exc)) from exc
+    for name in ("rollout_workers", "rollout_block_size"):
+        key = "OVLAB_" + name.upper()
+        if getattr(args, name) is not None:
+            env[key] = str(getattr(args, name))
+        if key in env and (not re.fullmatch("[1-9][0-9]*", env[key])
+                           or (name == "rollout_workers" and int(env[key]) > 64)):
+            raise CliUsageError(f"invalid {key}, expected a positive integer (maximum 64 workers)")
+    if "OVLAB_ROLLOUT_BLOCK_SIZE" in env and "OVLAB_ROLLOUT_WORKERS" not in env:
+        raise CliUsageError("--rollout-block-size requires --rollout-workers")
+    return env
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -204,6 +232,7 @@ def _parser() -> argparse.ArgumentParser:
         execution = command.add_mutually_exclusive_group()
         execution.add_argument("--sequential", action="store_true", help="run one phase at a time")
         execution.add_argument("--max-workers", type=int, metavar="N", help="maximum concurrent phases (default: 2; 1–32)")
+        _placement_options(command)
         if operation == "run":
             command.add_argument("--dry-run", action="store_true", help="resolve and validate without writing or starting workloads")
         _output_options(command)
@@ -537,7 +566,30 @@ def _parser() -> argparse.ArgumentParser:
     mode = unified.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="resolve and display the complete plan without starting workloads")
     mode.add_argument("--verify", action="store_true", help="validate a configuration, or verify the canonical artifacts of an existing run or experiment")
+    unified.add_argument("--resume", action="store_true", help="continue an existing experiment ID using its saved graph")
+    _placement_options(unified)
     _output_options(unified)
+
+    slurm = commands.add_parser("slurm", help="schedule a bounded workflow chain from a shared checkout")
+    scheduler = slurm.add_subparsers(dest="slurm_command", required=True)
+    submit = scheduler.add_parser("submit", help="plan and submit the first segment")
+    submit.add_argument("target", metavar="EXPERIMENT")
+    submit.add_argument("--resume", action="store_true", help="schedule an existing experiment ID")
+    for option in ("account", "partition", "qos"):
+        submit.add_argument("--" + option)
+    submit.add_argument("--time", required=True, metavar="HH:MM:SS")
+    submit.add_argument("--gpus", type=int, default=1)
+    submit.add_argument("--cpus-per-task", type=int, default=4)
+    submit.add_argument("--warning-seconds", type=int, default=600)
+    submit.add_argument("--max-segments", type=int, required=True)
+    submit.add_argument("--dry-run", action="store_true")
+    _placement_options(submit)
+    _output_options(submit)
+    segment = scheduler.add_parser("segment", help="execute a scheduled segment inside its allocation")
+    segment.add_argument("directory", type=Path)
+    segment.add_argument("ordinal", type=int)
+    segment.add_argument("digest")
+    _output_options(segment)
     # Phase-specific launchers stay compatible with workers. The evaluation
     # group is public for read-only inspection and comparison.
     commands._choices_actions = [action for action in commands._choices_actions
@@ -557,7 +609,7 @@ def _application():
 def _command_name(args) -> str:
     parts = [args.command]
     for name in (
-        "config_command", "plugin_command", "module_command", "worker_command", "experiment_command", "eval_command", "deploy_command",
+        "slurm_command", "config_command", "plugin_command", "module_command", "worker_command", "experiment_command", "eval_command", "deploy_command",
         "report_command", "export_command",
         "data_command", "dataset_command", "train_command", "ablate_command", "checkpoint_command",
     ):
@@ -967,6 +1019,10 @@ def _compact(command: str, result) -> str:
         if isinstance(result.get("execution"), dict):
             execution = result["execution"]
             lines.append(f"execution   {execution.get('mode', '-')} (max {execution.get('max_workers', '-')} workers)")
+        if rollouts := result.get("rollouts"):
+            lines.append(f"rollouts    {rollouts['workers']} workers, {rollouts['block_size']} episodes per unit")
+        if "pending_steps" in result:
+            lines.append(f"resume      {len(result['pending_steps'])} pending phases")
         for key in ("overview", "runs_root", "exports_root"):
             if key in result:
                 lines.append(f"{key:<11} {result[key]}")
@@ -1097,10 +1153,10 @@ def _classify(exc: BaseException) -> tuple[int, str]:
     module = type(exc).__module__
     if name == "KeyboardInterrupt":
         return ExitCode.INTERRUPTED, "interrupted"
-    if name == "TrainingPaused":
+    if name in {"TrainingPaused", "WorkflowPaused"}:
         from ovlab_policy_sdk.training_resume import PAUSED_EXIT_CODE
 
-        return PAUSED_EXIT_CODE, "training_paused"
+        return PAUSED_EXIT_CODE, "training_paused" if name == "TrainingPaused" else "workflow_paused"
     if name == "CliUsageError":
         return ExitCode.USAGE, "usage_error"
     if name == "WorkflowEditorError":
@@ -1348,22 +1404,33 @@ def _dispatch(args):
         _validate_port(args.port)
         options = {"host": args.host, "port": args.port} if args.port is not None else {}
         return _application().service_health(args.socket, **options), args.json, None
+    if args.command == "slurm":
+        from .workflow_slurm import submit, segment
+        if args.slurm_command == "submit":
+            result = submit(_repository_root(), args, _workflow_environment(args))
+        else:
+            result = segment(_repository_root(), args.directory, args.ordinal, args.digest)
+        return result, args.json, None
     if args.command == "run":
         from .experiment_workflow import ExperimentWorkflow
-        workflow = ExperimentWorkflow(_repository_root())
+        workflow = ExperimentWorkflow(_repository_root(), environment=_workflow_environment(args))
+        if args.verify and args.resume:
+            raise CliUsageError("--verify and --resume are mutually exclusive")
         if args.verify:
             return workflow.verify(args.target), args.json, None
         if args.plan:
+            if args.resume:
+                return workflow.resume(args.target, dry_run=True), args.json, None
             return workflow.plan(args.target), args.json, None
         previous = _install_interrupt_handlers()
         try:
-            result = workflow.run(args.target)
+            result = workflow.resume(args.target) if args.resume else workflow.run(args.target)
         finally:
             _restore_handlers(previous)
         return result, args.json, None
     if args.command == "experiment":
         from .experiment_workflow import ExperimentWorkflow
-        workflow = ExperimentWorkflow(_repository_root())
+        workflow = ExperimentWorkflow(_repository_root(), environment=_workflow_environment(args))
         if args.experiment_command == "plan":
             return workflow.plan(args.spec, node=args.node, node_only=args.node_only,
                                  sequential=args.sequential, max_workers=args.max_workers), args.json, None
@@ -1617,11 +1684,15 @@ def _dispatch(args):
                 plan = app.train_plan(args.target, fit_action_normalization=args.fit_action_normalization)
                 return {**plan, "side_effects_performed": False}, args.json, None
             from .training_deployment import TrainingDeployment
-            return TrainingDeployment(_repository_root()).run(
-                args.target, allow_dataset_download=args.allow_dataset_download,
-                fit_action_normalization=args.fit_action_normalization,
-                interactive_progress=sys.stderr.isatty(), report_config=args.report_config, resume_run=args.resume_run,
-            ), args.json, None
+            previous = _install_interrupt_handlers()
+            try:
+                return TrainingDeployment(_repository_root()).run(
+                    args.target, allow_dataset_download=args.allow_dataset_download,
+                    fit_action_normalization=args.fit_action_normalization,
+                    interactive_progress=sys.stderr.isatty(), report_config=args.report_config, resume_run=args.resume_run,
+                ), args.json, None
+            finally:
+                _restore_handlers(previous)
         if args.train_command in {"status", "inspect", "verify"}:
             if args.target is not None and args.run_id is not None:
                 raise CliUsageError("use TARGET or --run, not both")
@@ -1656,6 +1727,25 @@ def _dispatch(args):
     raise AssertionError("unhandled CLI command")
 
 
+@contextmanager
+def _json_diagnostics(enabled):
+    """Keep plugin prints and inherited child stdout out of the CLI response."""
+    if not enabled:
+        yield
+        return
+    sys.stdout.flush()
+    saved = os.dup(1)
+    try:
+        os.dup2(2, 1)
+        with redirect_stdout(sys.stderr):
+            yield
+    finally:
+        try:
+            os.dup2(saved, 1)
+        finally:
+            os.close(saved)
+
+
 def main(argv=None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -1670,7 +1760,7 @@ def main(argv=None) -> int:
     wants_json = bool(getattr(args, "json", False))
     try:
         from .policy_plugins import registry_scope
-        with _configured_artifact_umask(), registry_scope(_repository_root(), os.environ):
+        with _json_diagnostics(wants_json), _configured_artifact_umask(), registry_scope(_repository_root(), os.environ):
             result, json_mode, render = _dispatch(args)
         diagnosis_failed = command == "doctor" and result["status"] == "error"
         if json_mode:

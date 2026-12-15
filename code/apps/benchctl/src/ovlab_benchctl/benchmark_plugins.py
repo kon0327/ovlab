@@ -1,5 +1,7 @@
 """Typed benchmark discovery and control resolution without simulator imports."""
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+import os
 from pathlib import Path
 
 from ovlab_benchmarks import BenchmarkPlugin
@@ -101,4 +103,70 @@ def create_adapter(owner, settings):
         def runtime_metadata(self):
             metadata = getattr(delegate, 'runtime_metadata', None)
             return metadata() if callable(metadata) else {}
+
+        def rollout_identity(self):
+            identity = getattr(delegate, 'rollout_identity', None)
+            if callable(identity):
+                return identity()
+            return _runtime_identity(self.runtime_metadata())
     return CheckedAdapter()
+
+
+def _runtime_identity(metadata):
+    # The full renderer placement remains in the per-unit runtime evidence.
+    renderer = metadata.get('renderer')
+    if isinstance(renderer, dict) and 'device_id' in renderer:
+        return {**metadata, 'renderer': {k: v for k, v in renderer.items()
+                                         if k not in ('device_id', 'override_source')}}
+    return metadata
+
+
+@contextmanager
+def worker_runtime(app, prepared, config, local_profile, device):
+    """Project the leased GPU through the benchmark's own deployment hook."""
+    if device is None:
+        yield prepared
+        return
+    from ovlab_runner.canonical_readers import plain
+    from .execution_bindings import benchmark_requirements
+    from .strict_yaml import load
+
+    resolved = prepared.resolved
+    document = plain(resolved.scientific_config['components']['benchmark'])
+    owner = benchmark_for_document(document, app.repository_root)
+    execution = plain(resolved.execution_config)
+    local = load(app._local_profile(local_profile))
+    options = dict(execution_profile=execution.get('execution_profile', {}),
+                   local_execution=local.get('execution', {}),
+                   deployment=execution.get('deployment', {}).get('configured', {}))
+    _, original = benchmark_requirements(owner, document, **options, devices=local['devices'],
+                                         environment=app.environment)
+    # The original job environment includes plugin-provided placement overrides.
+    # Let that same plugin translate the new primary GPU into its own variables.
+    inputs = {k: v for k, v in app.environment.items() if k not in original.environment}
+    _, worker = benchmark_requirements(owner, document, **options, environment=inputs,
+        devices={**local['devices'], 'primary_gpu': f'cuda:{device}'})
+    if (set(worker.environment) != set(original.environment)
+            or replace(worker, environment=original.environment) != original):
+        raise ConfigCompatibilityError('GPU placement changed the benchmark deployment requirements')
+    overrides = {**worker.environment, 'CUDA_VISIBLE_DEVICES': device}
+    previous = {key: os.environ.get(key) for key in overrides}
+    try:
+        os.environ.update(overrides)
+        runtime = type(app)(app.repository_root, environment={**app.environment, **overrides})
+        selected = runtime._resolved_experiment(config, local_profile=local_profile)
+        actual = plain(selected.execution_config['benchmark']['runtime'])
+        expected = execution['benchmark']['runtime']
+        if (selected.scientific_config_hash != resolved.scientific_config_hash
+                or _runtime_identity(actual) != _runtime_identity(expected)):
+            raise ConfigCompatibilityError('GPU selection changed the benchmark identity')
+        renderer = actual.get('renderer')
+        if isinstance(renderer, dict) and renderer.get('device_id') is not None and str(renderer['device_id']) != device:
+            raise ConfigCompatibilityError('renderer device conflicts with the leased worker GPU')
+        yield replace(prepared, resolved=replace(resolved, benchmark_settings=selected.benchmark_settings))
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value

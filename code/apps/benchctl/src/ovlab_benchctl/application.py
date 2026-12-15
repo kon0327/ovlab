@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 import hashlib
@@ -30,6 +30,15 @@ from .run_references import (
 
 
 CLI_SCHEMA_VERSION = "ovlab-cli/1.0.0"
+
+
+@dataclass(frozen=True)
+class _Evaluation:
+    plan: object
+    resolved: ResolvedExperimentConfig
+    metric_registry: object
+    root: Path
+    postprocessor: object
 
 
 def _readable_run_id(
@@ -582,15 +591,8 @@ class OvlabApplication:
             raise ConfigCompatibilityError("native execution requires a registered benchmark provider")
         return resolved.benchmark_context.task_set.task_ids
 
-    def run(
-        self, config: str | Path, *, output_root: str | Path | None = None,
-        local_profile: str | Path | None = None,
-    ) -> dict[str, object]:
+    def _prepare_evaluation(self, config, *, output_root=None, local_profile=None):
         from ovlab_core.contracts import RunContext, RunId
-        from ovlab_remote_policy import RemotePolicyAdapter, TcpPolicyClient, UnixPolicyClient
-        from ovlab_runner import (
-            ExperimentRunner, FilesystemRunArtifactStore,
-        )
 
         resolved = self._resolved_experiment(config, local_profile=local_profile)
         self.preflight(resolved)
@@ -636,13 +638,14 @@ class OvlabApplication:
                 "resolved_config_identity": resolved.experiment_id,
                 "scientific_config_hash": resolved.scientific_config_hash,
                 "execution_config_hash": resolved.execution_config_hash,
-                "service_topology": "external-tcp" if self.environment.get("OVLAB_POLICY_ENDPOINT") else "external-af-unix",
+                "service_topology": "external-tcp" if (self.environment.get("OVLAB_POLICY_ENDPOINT")
+                    or self.environment.get("OVLAB_ROLLOUT_ENDPOINTS")) else "external-af-unix",
                 "socket": "machine-local",
                 "output_root_overridden": output_root is not None,
             },
             "deployment": self._deployment_provenance(self.environment),
         })
-        root = resolved.artifact_settings.root if output_root is None else Path(output_root).expanduser().resolve()
+        root = Path(resolved.artifact_settings.root) if output_root is None else Path(output_root).expanduser().resolve()
         if scope is not None and output_root is None:
             root = scope.runs_root(self._data_roots()[0], "evaluate")
         reporting = resolved.reporting_settings
@@ -657,37 +660,63 @@ class OvlabApplication:
         if postprocessing_mode == "internal":
             from .report_services import SelectedRunReporter
             postprocessor = SelectedRunReporter(self, reporting, root)
-        socket = self.default_socket(config)
-        endpoint = self.environment.get("OVLAB_POLICY_ENDPOINT")
-        if endpoint:
+        return _Evaluation(plan, resolved, metric_registry, root, postprocessor)
+
+    def _evaluation_runner(self, prepared, config, *, endpoint=None):
+        from ovlab_remote_policy import RemotePolicyAdapter, UnixPolicyClient
+        from ovlab_runner import ExperimentRunner, FilesystemRunArtifactStore
+
+        resolved = prepared.resolved
+        environment = self.environment
+        if endpoint is not None:
+            environment = {**environment, "OVLAB_POLICY_ENDPOINT": json.dumps(endpoint.document())}
+        if environment.get("OVLAB_POLICY_ENDPOINT"):
             from .execution_backend import remote_policy_adapter
-            policy = remote_policy_adapter(self.repository_root, config, self.environment, config_root=self.config_root)
+            policy = remote_policy_adapter(self.repository_root, config, environment, config_root=self.config_root)
         else:
-            policy = RemotePolicyAdapter(UnixPolicyClient(socket))
+            policy = RemotePolicyAdapter(UnixPolicyClient(self.default_socket(config)))
         from .benchmark_plugins import benchmark_for_document, create_adapter
         benchmark_owner = benchmark_for_document(resolved.scientific_config["components"]["benchmark"], self.repository_root)
-        runner = ExperimentRunner(
-            plan,
+        return ExperimentRunner(
+            prepared.plan,
             create_adapter(benchmark_owner, resolved.benchmark_settings),
             policy,
-            FilesystemRunArtifactStore(root),
-            metric_registry=metric_registry,
+            FilesystemRunArtifactStore(prepared.root),
+            metric_registry=prepared.metric_registry,
             configuration_snapshot=resolved.configuration_snapshot(),
-            postprocessor=postprocessor,
-            postprocessor_failure_policy=reporting.failure_policy,
+            postprocessor=prepared.postprocessor,
+            postprocessor_failure_policy=resolved.reporting_settings.failure_policy,
         )
-        try:
-            report = runner.connect()
-            runner.run()
-        finally:
-            runner.close()
-        run_path = FilesystemRunArtifactStore(root)._run_path(run_id)
+
+    @with_registry
+    def run(
+        self, config: str | Path, *, output_root: str | Path | None = None,
+        local_profile: str | Path | None = None,
+    ) -> dict[str, object]:
+        from ovlab_runner import FilesystemRunArtifactStore
+        from .rollout_coordinator import RolloutLaunch, coordinate
+
+        launch = RolloutLaunch.parse(self.environment)
+        if launch:
+            prepared = coordinate(self, launch, config, output_root, local_profile)
+            compatible = True  # successful assembly requires a compatible connection
+        else:
+            prepared = self._prepare_evaluation(config, output_root=output_root, local_profile=local_profile)
+            runner = self._evaluation_runner(prepared, config)
+            try:
+                report = runner.connect()
+                runner.run()
+                compatible = report.compatibility_report.compatible
+            finally:
+                runner.close()
+        run_id = prepared.plan.run_context.run_id
+        run_path = FilesystemRunArtifactStore(prepared.root)._run_path(run_id)
         return {
             "run_id": str(run_id),
             "run_path": str(run_path),
-            "compatible": report.compatibility_report.compatible,
-            "scientific_config_hash": resolved.scientific_config_hash,
-            "execution_config_hash": resolved.execution_config_hash,
+            "compatible": compatible,
+            "scientific_config_hash": prepared.resolved.scientific_config_hash,
+            "execution_config_hash": prepared.resolved.execution_config_hash,
             "status": "completed",
         }
 

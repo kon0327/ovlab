@@ -167,7 +167,10 @@ def resolved_checkpoint(monkeypatch, tmp_path):
 
 
 def test_openvla_egl_run_preflights_starts_and_reaps_one_project(deployment_environment):
+    from ovlab_benchctl.gpu_leases import lease_gpus
+
     runner = _Runner(0, 0, 0)
+    deployment_environment["OVLAB_GPU_POOL"] = "2,3"
     deployment = ComposeDeployment(REPOSITORY, environment=deployment_environment, runner=runner)
     plan = deployment.plan(
         LORA,
@@ -177,9 +180,17 @@ def test_openvla_egl_run_preflights_starts_and_reaps_one_project(deployment_envi
         project_name="ovlab-test-openvla",
     )
 
-    result = deployment.run(plan)
+    with lease_gpus(deployment_environment) as occupied:
+        assert occupied == ("2",)
+        result = deployment.run(plan)
 
     assert result["status"] == result["cleanup"] == "completed"
+    assert result["gpu_device"] == "3"
+    assert all(call["env"]["OVLAB_GPU_DEVICE"] == "3" for call in runner.calls)
+    for service in deployment.service_spec(plan)["services"].values():
+        if "gpus" in service:
+            assert service["gpus"] == [{"driver": "nvidia", "device_ids": ["${OVLAB_GPU_DEVICE:-0}"]}]
+            assert service["environment"]["NVIDIA_VISIBLE_DEVICES"] == "${OVLAB_GPU_DEVICE:-0}"
     assert len(runner.calls) == 5
     config, up, status, down, publish = (call["command"] for call in runner.calls)
     assert config[-2:] == ["config", "--quiet"]

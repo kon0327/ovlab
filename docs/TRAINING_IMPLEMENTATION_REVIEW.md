@@ -2,6 +2,28 @@
 
 12. 12. 2026 · OVLAB `5751927`, OpenVLA support `0e38c20`, QuIC plugin `9a4f3af`, OpenVLA plugin `992af4b`, LIBERO `6f77bac`. Revize pokrývá [původní plán](TRAINING_QUANTIZATION_EVALUATION_PLAN.md), [kvantizační moduly](QUANTIZATION_MODULES_PLAN.md), požadavky F1–F5 z Cineca a podklad GPTQ/QAT z QuIC‑WC. Vztahuje se k lokálním vývojovým checkoutům. Výchozí registr má starší piny.
 
+## Fáze 6 · Orchestrace · 15. 12. 2026
+
+### Obnova workflow a rozdělení práce
+
+[CLI](../code/apps/benchctl/CLI_README.md#resume-a-workflow-and-distribute-evaluation) odděluje paralelní fáze grafu (`execution.max_workers`), výběr zařízení (`--gpu-pool`) a počet replik pro jednu evaluaci (`--rollout-workers`). Hostitelská vrstva OVLABu spravuje přidělení zařízení, služby a procesy. Benchmark plugin překládá zvolenou GPU do vlastního nastavení rendereru. Runner nadále určuje jednotky, kontroluje jejich integritu a skládá jeden kanonický výsledek.
+
+* `ovlab run --plan --resume ID` zobrazí ověřené a zbývající fáze i navazující tréninky. `ovlab run --resume ID` pracuje pod zámkem se snímkem původního grafu. Kontroluje jeho SHA‑256, uložené výstupy, závislosti a vazby checkpointů. Samostatný záznam každé fáze umožňuje po pádu dokončit chybějící report. Při nejednoznačném vlastnictví hotového výsledku se obnova zastaví. Starší experimenty bez otisku plánu lze ověřovat, automatickou obnovu nepodporují.
+* Periodický trénink obnovuje původní běh. Změna přidělených GPU je povolena při stejném počtu zařízení a shodě ostatních parametrů. Při evaluaci lze změnit počet workerů při zachování velikosti a hranic bloků. Distribuce vyžaduje samostatné persistentní služby přes TCP a režim `stop_run`. Compose podporuje výběr GPU pro jednu evaluaci.
+* [Slurm adaptér](HPC_EXECUTION.md#bounded-slurm-chains) podporuje nový graf i pokračování přes `slurm submit --resume`. Před prací rezervuje jediného následníka přes `afterany`. Při přerušení předá žádost o uložení periodickému trenéru přes sdílený adresář, jedinečný token a obecný callback SDK. Průběh, STOP, omezení délky řetězu a ochranu před souběžným spuštěním spravuje host.
+
+### Ověření orchestrace na RTX 4090
+
+Ve [zkoušce se dvěma CPU službami](../code/tests/integration/test_cpu_extension_examples.py) se sériová a paralelní evaluace shodovaly ve vědeckém otisku a ve výsledcích epizod po odečtení času. Při změně počtu workerů ze dvou na jednoho se dopočítal jediný chybějící blok. [Simulovaný Slurm](../code/tests/unit/test_workflow_slurm.py) ověřil oba signály, předem podaného následníka, náhlé ukončení procesu, STOP, limit a zrušení nepotřebného jobu. Integrační test skutečně spustil vygenerovaný batch skript, poslal SIGUSR1 během evaluace a bez původního YAML dokončil graf v dalším procesu. Lokální GPU test ověřil, že druhý proces s UUID nezíská kartu rezervovanou přes index 0.
+
+Pilot s QuIC‑PEFT na RTX 4090 použil stejný adaptér a čtyři resety LIBERO‑10 z fáze 5, seed 42, deset stabilizačních kroků, limit 16 akcí a softwarové EGL přes llvmpipe. Tentokrát šlo o persistentní TCP službu a jeden rollout worker. Po první epizodě obdržel řídicí proces SIGINT, skončil s kódem 130 a zanechal ověřitelný blok. Obnova ponechala jeho čas zápisu beze změny, dokončila tři epizody a prošla `--verify`. Při prvním pokusu narušil výpis simulátoru JSON odpověď. Po oddělení diagnostiky jsme převzali publikovaný výsledek bez nové inference a celý test ještě zopakovali v čistém adresáři.
+
+U běhu `phase6-rtx-peft_2026-12-15_15-24-43_98d0b4be` se proti `phase5-peft-1e71045d6f4b` podle úlohy, indexu resetu a seedu shodovaly SHA‑256 všech 416 polí v souborech NPY. Jde o 8 predikovaných chunků, 16 polí mezí akcí, 64 požadovaných a 64 aplikovaných akcí a 272 polí signálů. Časy, ID a metadata nasazení se liší. Podklady zůstaly lokálně v `runs/orchestration-phase6/`. Výsledek dokládá reprodukovatelnost krátkého pilotu, úspěšnost na plném horizontu je otevřená.
+
+Široké kolo zahrnulo 1 933 testů. Při prvním průchodu uspělo 1 921, deset selhalo a dva byly přeskočeny. Šest selhání způsobila starší instalace QuIC‑PEFT v prostředí, čtyři souvisela s testovacími náhradami CLI a Dockeru, rozšířením metadat a sdílenou cache importů dočasných pluginů. Závěrečný výběr se zdroji `external/quic-peft-vla/src` a `external/openvla-quic` předřazenými v `PYTHONPATH` zahrnoval všechny původně neúspěšné testy. Prošlo 226 testů, oba přeskočené jsme samostatně ověřili s lokálním pluginem LIBERO a se zapnutým manuálním testem LIBERO‑Spatial s deterministickou testovací politikou. Produkční piny ani nainstalované balíčky se nezměnily.
+
+Více fyzických GPU, skutečný Slurm, přechod mezi uzly a hardwarové EGL na A100 zbývá kvalifikovat v obnovených obrazech. DDP nad jedním modelem vyžaduje podporu konkrétního trenéru a samostatný test obnovy všech ranků. Ovládání v editoru a vzdálený přenos experimentů zůstávají v [plánu Studia](WORKFLOW_STUDIO_PLAN.md).
+
 ## Fáze 5 · Rollouty a párová statistika · 15. 12. 2026
 
 OVLAB `4487bfc` a `fae5be6` doplňují obnovu a vyhodnocení podle původní tabulky modularity níže. Runner ukládá čas epizody z jediných monotónních hodin a při sestavení znovu kontroluje SHA‑256 každého manifestu. Dříve mohl rozdíl krajních časů událostí kombinovat simulátor a UTC. Starší stopy čteme přes dvojici UTC časů začátku a konce epizody. Archivní soubory zůstaly beze změny.

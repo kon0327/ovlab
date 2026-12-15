@@ -4,7 +4,62 @@ The model, benchmark and module selection can stay the same. A container engine
 is only one part of HPC execution: a site profile must also describe the Slurm
 allocation, runtime features, GPU visibility, storage and endpoint placement.
 The current implementation launches Docker/Apptainer jobs, including inside an
-existing Slurm allocation. Site scripts submit the allocation through Slurm.
+existing Slurm allocation. A shared checkout also supports bounded Slurm chains.
+
+## Bounded Slurm chains
+
+Run from the shared checkout on a submission host. The compute nodes must
+see the same absolute paths for OVLAB, Python, data, runs, exports, plugins
+and the prepared execution artifacts. Use a filesystem with cross-node file
+locks and atomic rename. Rebuild training and benchmark images with the
+matching worker code before qualification. The adapter assumes a single node
+per segment and permission to run `sbatch` and `scancel` on compute nodes.
+
+```bash
+./ovlab slurm submit configs/workflows/my-workflow.yaml \
+  --account "$ACCOUNT" --partition "$PARTITION" --time 04:00:00 \
+  --gpus 2 --cpus-per-task 16 --max-segments 4 --warning-seconds 600 \
+  --gpu-pool 0,1 --dry-run --json
+
+./ovlab slurm submit --resume EXPERIMENT_ID \
+  --account "$ACCOUNT" --partition "$PARTITION" --time 04:00:00 \
+  --gpus 2 --cpus-per-task 16 --max-segments 2 --dry-run --json
+```
+
+Review the resolved submission, then remove `--dry-run` to submit. Set
+`--qos` when required by the site. GPU work inside a Slurm allocation requires
+the Apptainer binding. Indices in `--gpu-pool` refer to positions in the
+current `CUDA_VISIBLE_DEVICES`. Changing the allocation keeps the training
+image, scientific inputs and device count fixed. For independent policy
+replicas see [rollout workers](../code/apps/benchctl/CLI_README.md#resume-a-workflow-and-distribute-evaluation).
+The launcher does not enable DDP in a single-rank trainer.
+
+The submission returns the job ID and a chain directory below
+`$OVLAB_RUNS_ROOT/.slurm/`. The immutable `chain.json` pins the planned graph,
+roots and options. The batch script replaces the shell with OVLAB, so the
+[Slurm batch warning](https://slurm.schedmd.com/sbatch.html) reaches the
+foreground driver directly. Each segment validates the expected job and
+ordinal under a lock, submits at most one `afterany` successor before work
+and records its ID in `state.json`. The file also records the experiment ID.
+Inspect `segments.jsonl` for start, finish, recovery, host and device records.
+
+* SIGUSR1 or SIGTERM requests a pause. A periodic trainer checks a per-attempt
+  signal file on the mounted run directory at optimizer boundaries. Keep enough
+  warning time for the current step and checkpoint write. A paused segment
+  exits 75. After a sudden loss of the process the queued successor recovers
+  from the last durable state. Unfinished rollout units run again.
+* Create `STOP` in the chain directory or the experiment root to stop after
+  the current segment. A segment that sees it on entry launches no workload.
+  Completion, STOP and fatal errors end the chain and cancel its successor.
+  A terminal chain is inert even if cancellation fails.
+* At the limit an interrupted chain records `exhausted`. Use a new submission
+  with `--resume` and the saved experiment ID to continue. Remove an experiment
+  STOP file first if it was intentionally set.
+
+The local qualification uses a scheduler double and real process signals.
+Verify site-specific signal timing, cancellation, crash recovery on another
+node and GPU/EGL assignment before a long experiment. Remote staging and
+monitoring remain site operations.
 
 ## Documented site differences
 

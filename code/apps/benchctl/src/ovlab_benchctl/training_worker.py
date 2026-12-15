@@ -120,12 +120,13 @@ def _train(root: Path, *, recovery_options=None) -> int:
             runtime_identity = adapter.recovery_identity(context.plan)
             if not runtime_identity:
                 raise TrainingRuntimeError("resumable trainer must declare its recovery identity")
+            from .training_pause import pause_probe
             context.recovery = TrainingRecovery(root, {
                 "run_id": context.run_id,
                 "scientific": context.plan["scientific"],
                 "image_identity": context.plan.get("execution", {}).get("image_identity"),
                 "runtime": runtime_identity,
-            }, **recovery_options)
+            }, should_stop=pause_probe(root), **recovery_options)
         with _stop_signals(context.recovery):
             adapter.preflight(context.plan)
             store.event(root, "preparing")

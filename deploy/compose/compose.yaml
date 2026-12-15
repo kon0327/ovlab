@@ -93,9 +93,11 @@ services:
       OVLAB_TRAINING_DATASET_NAME: ${OVLAB_TRAINING_DATASET_NAME:-unset}
       OVLAB_MOUNT_CONTRACT: prepared-dataset-ro,base-checkpoint-ro,training-run-rw
       OVLAB_NETWORK_CONTRACT: disabled
-      NVIDIA_VISIBLE_DEVICES: ${OVLAB_GPU_DEVICE:-all}
+      NVIDIA_VISIBLE_DEVICES: ${OVLAB_GPU_DEVICE:-0}
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-    gpus: all
+    gpus:
+      - driver: nvidia
+        device_ids: ["${OVLAB_GPU_DEVICE:-0}"]
     group_add:
       - ${OVLAB_HOST_ARTIFACT_GID:-1000}
     volumes:

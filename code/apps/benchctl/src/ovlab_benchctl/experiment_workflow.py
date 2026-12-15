@@ -293,11 +293,8 @@ def _topological_steps(nodes, selected):
 
 
 def _write_json(path, document):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + f".{uuid.uuid4().hex}.tmp")
-    temporary.write_text(json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temporary.chmod(0o640)
-    os.replace(temporary, path)
+    from ovlab_core.artifact_identity import atomic_json
+    atomic_json(path, document, exclusive=False, mode=0o640)
 
 
 def build_experiment_index(plan, result, export_root: Path, *, repository_root=None, environment=None):
@@ -326,6 +323,9 @@ class ExperimentWorkflow:
         self.config_root = self.repository_root / "configs"
         self.environment = dict(os.environ if environment is None else environment)
         self.runner = runner
+        self.on_created = None
+        self.pause_signal = None
+        self._workflow_lock_fd = None
         self.bundle = ConfigBundleBuilder(self.repository_root, environment=self.environment)
         self._process_lock = threading.Lock()
         self._active_processes: set[subprocess.Popen] = set()
@@ -466,7 +466,9 @@ class ExperimentWorkflow:
                     "field_sources": _field_sources(component_base, component_ref, patches),
                 }
             result["component_documents"] = component_documents
-            # Verify every unpatched reference without requiring runtime resources.
+            # Bind external inputs which are still loaded by reference at execution.
+            references = {}
+            result["reference_hashes"] = references
             for kind, component_ref in document["components"].items():
                 if kind not in component_documents:
                     component = self.bundle.load_component(component_ref, _COMPONENTS[kind], validate_document=False)
@@ -477,7 +479,10 @@ class ExperimentWorkflow:
                             "profile": component_ref, "document": component,
                             "field_sources": _field_sources(component, component_ref, []),
                         }
-            self.bundle.load_component(document["resources"]["registry"], "resource_registry")
+                    else:
+                        references[kind] = _spec_hash(component)
+            registry = self.bundle.load_component(document["resources"]["registry"], "resource_registry")
+            references["registry"] = _spec_hash(registry)
         return result
 
     @with_registry
@@ -525,6 +530,8 @@ class ExperimentWorkflow:
             })
         steps = _topological_steps(nodes, selected)
         by_path = {item["path"]: item for item in nodes}
+        from .workflow_resume import rollout_settings
+        rollouts = rollout_settings(self.environment)
         from .training_plugins import backend_for_profile
         for item in nodes:
             if item["path"] not in selected:
@@ -541,6 +548,14 @@ class ExperimentWorkflow:
                         from .training_quantization import plan_quantizer
                         training["quantizer_selection"] = plan_quantizer(self.repository_root, consumer, backend)
             evaluation = item["configuration"].get("evaluate", {})
+            if rollouts and "evaluate" in item["execute"]:
+                deployment = evaluation["document"].get("deployment")
+                if deployment is not None:
+                    from .execution_bindings import evaluation_placement
+                    bindings, engine = evaluation_placement(deployment, self.environment)
+                    if engine != "engines" or "endpoint" not in bindings.get("policy", {}):
+                        raise ExperimentSpecError(
+                            "distributed rollouts require the engines backend and a TCP policy endpoint")
             if "evaluate" not in item["execute"] or "checkpoint_from" not in evaluation:
                 continue
             training = by_path[evaluation["checkpoint_from"]]["configuration"]["train"]["document"]
@@ -552,6 +567,7 @@ class ExperimentWorkflow:
                 policy = self.bundle.load_component(evaluation["document"]["components"]["policy"], "policy")
             validate_checkpoint_binding(training, policy)
         return {
+            "rollouts": rollouts,
             "schema_version": PLAN_SCHEMA, "spec_schema_version": source.get("schema_version"),
             "source_kind": source.get("kind"),
             "spec": str(spec_path), "spec_hash": spec_hash, "id": root_id,
@@ -600,7 +616,8 @@ class ExperimentWorkflow:
                     raise ExperimentExecutionError("experiment execution was cancelled")
                 process = subprocess.Popen(invocation, cwd=self.repository_root, env=env,
                                            stdout=subprocess.PIPE, stderr=sys.stderr, text=True,
-                                           start_new_session=True)
+                                           start_new_session=True,
+                                           pass_fds=(() if self._workflow_lock_fd is None else (self._workflow_lock_fd,)))
                 self._active_processes.add(process)
             try:
                 stdout, _ = process.communicate()
@@ -615,16 +632,23 @@ class ExperimentWorkflow:
         if completed.returncode != 0 or output.get("status") != "success":
             errors = output.get("errors", [])
             message = "; ".join(str(item.get("message", item)) for item in errors) or f"exit {completed.returncode}"
+            if command[:2] == ["train", "run"] and errors and errors[0].get("code") == "training_paused":
+                from ovlab_policy_sdk.training_resume import PAUSED_EXIT_CODE, TrainingPaused
+                if completed.returncode == PAUSED_EXIT_CODE:
+                    raise TrainingPaused(message)
             raise ExperimentExecutionError(f"{' '.join(command[:2])} failed: {message}")
         return output["result"]
 
     def _cancel_running(self):
+        if self._cancelled.is_set():
+            return
         self._cancelled.set()
         with self._process_lock:
             for process in tuple(self._active_processes):
                 if process.poll() is None:
                     try:
-                        process.send_signal(signal.SIGINT)
+                        relay = self.pause_signal and process.args[1:3] == ["train", "run"]
+                        process.send_signal(signal.SIGTERM if relay else signal.SIGINT)
                     except ProcessLookupError:
                         pass
 
@@ -637,6 +661,9 @@ class ExperimentWorkflow:
                 self.environment, OVLAB_RUNS_ROOT=str(runs_root), OVLAB_EXPORTS_ROOT=str(exports_root),
                 OVLAB_EXPERIMENT_ID=instance, OVLAB_EXPERIMENT_NODE=node_path,
             )
+            if phase == "evaluate" and env.get("OVLAB_ROLLOUT_WORKERS"):
+                from .workflow_resume import rollout_store
+                env["OVLAB_ROLLOUT_STORE"] = str(rollout_store(runs_root / instance, node_path))
             binding = None
             if "checkpoint_from" in configuration:
                 from .workflow_checkpoints import bind_checkpoint_input, bind_training_checkpoint
@@ -660,28 +687,37 @@ class ExperimentWorkflow:
                     env[WORKFLOW_QUANTIZER] = selection_digest(configuration["quantizer_selection"])
                 report_config = configuration["document"].get("reporting", {}).get("config") or item["_reporting"]["config"]
                 command = ["train", "run", str(generated), "--report-config", report_config]
+                if item.get("_resume_run"):
+                    command.extend(["--resume-run", item["_resume_run"]])
             elif "deployment" in configuration["document"]:
                 command = ["eval", "run", str(generated)]
             else:
                 command = ["_native-run", str(generated)]
-            child = self._invoke(command, env)
-            run_path = child.get("host_path") or child.get("run_path")
-            if run_path is None and child.get("new_run_paths"):
-                run_path = child["new_run_paths"][0]
-            if not isinstance(run_path, str):
-                raise ExperimentExecutionError(f"{node_path or '<root>'} {phase} did not return a run path")
-            scope = ExperimentScope(instance, tuple(node_path.split("/")) if node_path else ())
-            expected_parent = scope.runs_root(runs_root, phase).resolve()
-            if Path(run_path).resolve().parent != expected_parent:
-                raise ExperimentExecutionError(
-                    f"{node_path or '<root>'} {phase} returned a run outside {expected_parent}: {run_path}"
-                )
-            run_id = Path(run_path).name
-            record = {"run_id": run_id, "run_path": run_path, "result": child}
-            if binding is not None:
-                record["checkpoint_binding"] = binding
-                if phase == "train":
-                    record["bound_training_profile"] = configuration["document"]
+            from .workflow_resume import record_receipt, evidence_digest
+            record = item.get("_retry_record")
+            if record is None:
+                child = self._invoke(command, env)
+                run_path = child.get("host_path") or child.get("run_path")
+                if run_path is None and child.get("new_run_paths"):
+                    run_path = child["new_run_paths"][0]
+                if not isinstance(run_path, str):
+                    raise ExperimentExecutionError(f"{node_path or '<root>'} {phase} did not return a run path")
+                scope = ExperimentScope(instance, tuple(node_path.split("/")) if node_path else ())
+                expected_parent = scope.runs_root(runs_root, phase).resolve()
+                if Path(run_path).resolve().parent != expected_parent:
+                    raise ExperimentExecutionError(
+                        f"{node_path or '<root>'} {phase} returned a run outside {expected_parent}: {run_path}"
+                    )
+                run_id = Path(run_path).name
+                record = {"run_id": run_id, "run_path": run_path, "result": child}
+                if binding is not None:
+                    record["checkpoint_binding"] = binding
+                    if phase == "train":
+                        record["bound_training_profile"] = configuration["document"]
+                record["evidence_sha256"] = evidence_digest(Path(run_path), phase)
+                record_receipt(runs_root / instance, node_path, phase, record)
+            else:
+                run_id = record["run_id"]
             if phase == "train":
                 record["isolated_export"] = self._invoke([
                     "export", "isolated", "--category", "train", "--run", run_id,
@@ -693,6 +729,7 @@ class ExperimentWorkflow:
                     "report", "publish", "--run", run_id, "--config", reporting["config"],
                     "--report-enabled", "true" if reporting.get("enabled", True) else "false",
                 ], env)
+            record_receipt(runs_root / instance, node_path, phase, record)
             return record
         except BaseException as exc:
             raise _StepFailure(exc, record) from exc
@@ -702,7 +739,11 @@ class ExperimentWorkflow:
         _, dependencies = _dependency_graph(plan["nodes"], set(plan["selected_nodes"]))
         order = [(step["node"], step["phase"]) for step in plan["steps"]]
         order_index = {key: index for index, key in enumerate(order)}
-        pending, completed, active = set(order), set(), {}
+        from .workflow_resume import needs_report
+        completed = {(node, phase) for node, phase in order
+                     if (record := result["nodes"].get(node, {}).get(phase)) is not None
+                     and not needs_report(nodes[node]["configuration"][phase], phase, record)}
+        pending, active = set(order) - completed, {}
         first_error = None
         workers = plan["execution"]["max_workers"]
 
@@ -734,6 +775,8 @@ class ExperimentWorkflow:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ovlab-experiment") as executor:
             try:
                 while pending or active:
+                    if self.pause_signal:
+                        raise KeyboardInterrupt("scheduler requested pause")
                     if first_error is None:
                         for key in order:
                             if len(active) >= workers:
@@ -743,6 +786,11 @@ class ExperimentWorkflow:
                                 node_path, phase = key
                                 item = deepcopy(nodes[node_path])
                                 item["_reporting"] = plan["reporting"]
+                                prior = result["nodes"].get(node_path, {}).get(phase)
+                                if prior is not None:
+                                    item["_retry_record"] = deepcopy(prior)
+                                elif phase == "train":
+                                    item["_resume_run"] = result.get("resume_training", {}).get(node_path)
                                 configuration = item["configuration"][phase]
                                 if "checkpoint_from" in configuration:
                                     source = configuration["checkpoint_from"]
@@ -757,7 +805,7 @@ class ExperimentWorkflow:
                         if first_error is not None:
                             raise first_error
                         raise ExperimentExecutionError("experiment scheduler has no runnable phase")
-                    finished, _ = wait(active, return_when=FIRST_COMPLETED)
+                    finished, _ = wait(active, timeout=0.25, return_when=FIRST_COMPLETED)
                     for future in sorted(finished, key=lambda item: order_index[active[item]]):
                         key = active.pop(future)
                         collect(future, key)
@@ -836,23 +884,14 @@ class ExperimentWorkflow:
             return {"schema_version": "ovlab.experiment-verification/v1", "status": "verified",
                     "source_type": "run", "id": run.run_id, "verified_runs": [checked],
                     "side_effects_performed": False}
-        documents = {}
-        for name in ("spec", "plan", "result"):
-            path = experiment / ".experiment" / (name + ".json")
-            if path.is_symlink() or not path.is_file():
-                raise ExperimentIntegrityError(f"experiment metadata is unavailable or a symbolic link: {path}")
-            try:
-                document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_object_pairs)
-            except (OSError, ValueError, ExperimentSpecError) as exc:
-                raise ExperimentIntegrityError(f"cannot read experiment metadata: {path}") from exc
-            if not isinstance(document, dict):
-                raise ExperimentIntegrityError(f"experiment metadata must be an object: {path}")
-            documents[name] = document
-        spec, plan, result = (documents[name] for name in ("spec", "plan", "result"))
+        from .workflow_resume import snapshots
+        spec, plan, result = snapshots(experiment)
         migrated = plan.get("migration_only") is True
         if (plan.get("schema_version") != PLAN_SCHEMA or result.get("schema_version") != RESULT_SCHEMA or
                 plan.get("experiment_id") != experiment.name or result.get("experiment_id") != experiment.name):
             raise ExperimentIntegrityError("experiment metadata identity or specification hash does not match")
+        if "plan_sha256" in result and result["plan_sha256"] != _spec_hash(plan):
+            raise ExperimentIntegrityError("experiment plan digest does not match")
         if migrated:
             path = experiment / ".experiment" / "migration.json"
             if path.is_symlink() or not path.is_file():
@@ -874,6 +913,12 @@ class ExperimentWorkflow:
             steps = plan.get("steps")
         if result.get("status") != ("migrated" if migrated else "completed"):
             raise ExperimentIntegrityError(f"experiment {experiment.name!r} is not completed ({result.get('status', 'unknown')})")
+        return self._verify_records(experiment, spec, plan, result, steps, migration if migrated else None)
+
+    def _verify_records(self, experiment, spec, plan, result, steps, migration=None):
+        from .run_references import resolve_run_reference_tree
+        runs_root = experiment.parent
+        migrated = migration is not None
         if not isinstance(steps, list) or not steps or not isinstance(result.get("nodes"), dict):
             raise ExperimentIntegrityError("experiment has no valid phase inventory")
         checked, expected = [], set()
@@ -963,8 +1008,10 @@ class ExperimentWorkflow:
                 "spec_hash": _spec_hash(spec), "verified_runs": checked, "side_effects_performed": False}
 
     def run(self, spec: str | Path, *, node: str | None = None, node_only=False,
-            dry_run=False, sequential=False, max_workers=None):
+            dry_run=False, sequential=False, max_workers=None, expected_plan_sha256=None):
         plan = self.plan(spec, node=node, node_only=node_only, sequential=sequential, max_workers=max_workers)
+        if expected_plan_sha256 and _spec_hash(plan) != expected_plan_sha256:
+            raise ExperimentIntegrityError("workflow plan changed since submission")
         if dry_run:
             return plan
         if not plan["steps"]:
@@ -1000,16 +1047,35 @@ class ExperimentWorkflow:
             original = manifest / "spec.yaml"
             original.write_bytes(source_bytes)
             original.chmod(0o640)
-        _write_json(manifest / "plan.json", {**plan, "experiment_id": instance})
+        from .workflow_resume import workflow_lock
+        stored_plan = {**plan, "experiment_id": instance}
+        _write_json(manifest / "plan.json", stored_plan)
         result = {
             "schema_version": RESULT_SCHEMA, "experiment_id": instance,
             "spec_hash": plan["spec_hash"], "status": "running", "nodes": {},
+            "plan_sha256": _spec_hash(stored_plan), "rollouts": plan["rollouts"],
             "grouped": {}, "runs_root": str(experiment_root), "exports_root": str(export_root),
             "overview": str(export_root / "index.html"),
             "execution": plan["execution"],
         }
+        with workflow_lock(self, manifest):
+            return self._run_instance(plan, result, manifest, export_root, fresh=True)
+
+    @with_registry
+    def resume(self, reference: str | Path, *, dry_run=False, sequential=False, max_workers=None,
+               expected_plan_sha256=None):
+        """Verify a saved graph and continue its unfinished phases in the same instance."""
+        from .workflow_resume import resume_workflow
+        return resume_workflow(self, reference, dry_run=dry_run, sequential=sequential, max_workers=max_workers,
+                               expected_plan_sha256=expected_plan_sha256)
+
+    def _run_instance(self, plan, result, manifest, export_root, *, fresh=False):
+        instance = result["experiment_id"]
+        runs_root, exports_root = manifest.parent.parent, export_root.parent
         _write_json(manifest / "result.json", result)
         try:
+            if fresh and self.on_created is not None:
+                self.on_created(instance)
             self._publish_overview(plan, result, export_root)
             self._execute_steps(plan, result, manifest, export_root, runs_root, exports_root)
             result["grouped"] = self._grouped(plan, result, dict(
@@ -1021,7 +1087,8 @@ class ExperimentWorkflow:
             self._publish_overview(plan, result, export_root)
             return result
         except BaseException as exc:
-            result["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
+            from ovlab_policy_sdk.training_resume import TrainingPaused
+            result["status"] = "interrupted" if isinstance(exc, (KeyboardInterrupt, TrainingPaused)) else "failed"
             result["failure"] = {"type": type(exc).__name__, "message": str(exc)}
             _write_json(manifest / "result.json", result)
             try:

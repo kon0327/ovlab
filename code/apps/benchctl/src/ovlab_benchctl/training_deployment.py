@@ -20,6 +20,7 @@ from ovlab_policy_sdk.training_support import TrainingRunContext, append_jsonl, 
 from .policy_plugins import with_registry
 from .application import OvlabApplication
 from .datasets import DatasetRequest, DatasetStore
+from .gpu_leases import lease_gpus, resolve_devices, slurm_allocation
 from .image_metadata import IMAGE_CONTRACT_LABEL
 from .strict_yaml import load
 from .training_errors import DatasetUnavailableError, TrainingRuntimeError
@@ -28,6 +29,29 @@ from .training_runs import TrainingRunStore
 from .training_identity import atomic_json, canonical_json, identity
 from .versioning import repository_revision, repository_dirty
 from .wandb_tracking import track_run
+
+
+def _same_resume_plan(saved, requested):
+    """Only placement may change. The original plan remains the worker's recovery anchor."""
+    from ovlab_execution_sdk.contracts import gpu_device_list
+
+    if canonical_json(saved) == canonical_json(requested):
+        return True
+    try:
+        original = saved["execution"]["execution_backend"]["gpu_device"]
+        execution = requested["execution"]
+        backend = execution["execution_backend"]
+        if len(gpu_device_list(original)) != len(gpu_device_list(backend["gpu_device"])):
+            return False
+        for plan in (saved, requested):
+            if identity("training-execution", plan["execution"], 32) != plan["execution_plan_id"]:
+                return False
+    except (KeyError, TypeError, ValueError):
+        return False
+    restored = {**execution, "execution_backend": {**backend, "gpu_device": original}}
+    return canonical_json(saved) == canonical_json({
+        **requested, "execution": restored, "execution_plan_id": saved["execution_plan_id"],
+    })
 
 
 class TrainingDeployment:
@@ -58,15 +82,17 @@ class TrainingDeployment:
         from .training_ablations import load_training_profile
         return path.resolve(), load_training_profile(path.resolve(), config_root=(self.repository_root / "experiments" if path.resolve().is_relative_to(self.repository_root / "experiments") else self.repository_root / "configs"))
 
-    def _gpu(self) -> tuple[int, float]:
-        completed = self.runner(
-            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, check=False,
-        )
-        if completed.returncode != 0:
-            return 0, 0.0
-        values = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-        return len(values), max((float(value) / 1024.0 for value in values), default=0.0)
+    def _gpu(self, devices) -> tuple[int, float]:
+        values = []
+        for device in resolve_devices(devices, slurm_allocation(self.environment)):
+            completed = self.runner(
+                ["nvidia-smi", f"--id={device}", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, check=False,
+            )
+            if completed.returncode != 0 or not completed.stdout.strip().isdecimal():
+                raise TrainingRuntimeError(f"cannot determine VRAM for selected GPU {device}")
+            values.append(int(completed.stdout.strip()) / 1024.0)
+        return len(values), min(values, default=0.0)
 
     def _docker_image(self, variable: str, default: str, expected_contract: str, *, plugin_role=None) -> tuple[str, str]:
         image = self.environment.get(variable, default)
@@ -270,7 +296,14 @@ class TrainingDeployment:
                 _, dataset_digest = self._docker_image(acquisition["image_env"], acquisition["image"],
                     "dataset-write-only-or-finalizer-v1", plugin_role=acquisition["role"])
                 self._explicit_dataset_acquisition(profile, dataset_digest)
-        gpu_count, vram_gib = self._gpu() if selected_image.get("gpu", True) else (0, 0.0)
+        gpu = selected_image.get("gpu", True)
+        requested = profile.document.get("resources", {}).get("gpu_count", 1) if gpu else 0
+        if gpu and requested == 0:
+            raise TrainingRuntimeError("GPU training requires at least one device")
+        gpu_locks = stack.enter_context(ExitStack())
+        devices = gpu_locks.enter_context(lease_gpus(self.environment, count=requested, data_root=self.runs_root.parent))
+        gpu_device = ",".join(devices) or None
+        gpu_count, vram_gib = self._gpu(devices) if gpu else (0, 0.0)
         plan = TrainingPlanner(self.repository_root, self.model_data_root).plan(
             profile,
             available_gpu_count=gpu_count,
@@ -300,7 +333,7 @@ class TrainingDeployment:
         placement = {'engine': 'apptainer' if artifacts else 'docker', 'origin_image_id': training_digest,
             'artifact_catalog_sha256': artifacts.sha256 if artifacts else None,
             'network': 'host' if requested_network == 'host' else 'none',
-            'gpu_device': self.environment.get('OVLAB_GPU_DEVICE', '0') if selected_image.get('gpu', True) else None}
+            'gpu_device': gpu_device}
         if artifacts:
             artifact = artifacts.artifact(training_digest)
             placement['artifact'] = {'kind': artifact.kind, 'reference': artifact.reference, 'sha256': artifact.sha256}
@@ -329,13 +362,14 @@ class TrainingDeployment:
             root = Path(store.inspect(resume_run)["host_path"])
             stack.enter_context(recovery_lock(root, deployment=True))
             saved = store.inspect(resume_run)
-            if canonical_json(saved["plan"]) != canonical_json(plan):
+            if not _same_resume_plan(saved["plan"], plan):
                 raise TrainingRuntimeError("cannot resume training with a different execution or scientific plan")
             provenance = json.loads((root / "provenance.json").read_text(encoding="utf-8"))
             if provenance.get("finalizer_image", {}).get("digest") != finalizer_digest:
                 raise TrainingRuntimeError("cannot resume training with a different finalizer image")
             context = TrainingRunContext(root.name, root, saved["plan"])
             if (root / "manifest.json").is_file():
+                gpu_locks.close()
                 store.verify(root.name)
                 return self._publish_report(context, store, scope, selected_report, report_execution,
                                             reporting_digest, report_reference)
@@ -372,15 +406,17 @@ class TrainingDeployment:
         controls={"OVLAB_TRAINING_RUNTIME":"isolated-container","HF_HUB_OFFLINE":"1", "TRANSFORMERS_OFFLINE":"1",
             "WANDB_MODE":"offline","OVLAB_PROGRESS":self.environment.get('OVLAB_PROGRESS','auto'),
             "OVLAB_TRAINING_BASE_CHECKPOINT":"/checkpoints/base"}
+        from .training_pause import PAUSE_TOKEN, forward_pause
+        if recovery_options is not None and self.environment.get("SLURM_JOB_ID"):
+            controls[PAUSE_TOKEN] = uuid.uuid4().hex
         if interactive_progress: controls['OVLAB_TERMINAL_COLUMNS']=str(shutil.get_terminal_size((80,24)).columns or 80)
-        gpu=selected_image.get('gpu',True)
         training_request=LaunchRequest(container_name,Artifact('oci',training_digest),
             ('python','-m','ovlab_benchctl.training_worker','train','--run-root',container_run_root),
             RuntimeRequirements(gpu=gpu,temporary_exec=True,network_isolation=placement['network']=='none',environment=worker_environment,
                 mounts=(RuntimeMount(str(base_path),'/checkpoints/base'),*worker_mounts,*quantizer_mounts,
                         RuntimeMount(str(context.root),container_run_root,False))),
             controls,network=placement['network'],groups=groups,scratch_memory_mb=4096,
-            gpu_device=self.environment.get('OVLAB_GPU_DEVICE','0') if gpu else None,interactive=interactive_progress)
+            gpu_device=gpu_device,interactive=interactive_progress)
         receipts={}
         result_path = context.root / "result.json"
         previous_inode = result_path.stat().st_ino if result_path.is_file() else None
@@ -394,11 +430,15 @@ class TrainingDeployment:
             command=list(manager.engines.get(engine).compile(request).arguments)
             atomic_json(context.root / 'container-commands.json',{'training':command,'record_type':'planned'},
                         exclusive=resume_run is None,mode=0o644)
-            completed=self._execute_job(training_request,stdout=sys.stderr)
+            with forward_pause(context.root, controls.get(PAUSE_TOKEN)):
+                completed=self._execute_job(training_request,stdout=sys.stderr)
+            gpu_locks.close()
             receipts['training']=getattr(completed,'receipt',{})
             if started is not None:
                 append_jsonl(context.root / "recovery" / "segments.jsonl", {
                     "started_at": started, "finished_at": utc_now(), "exit_code": completed.returncode,
+                    "execution_plan_id": plan["execution_plan_id"],
+                    "requested_gpu_device": gpu_device, "gpu_device": request.gpu_device,
                     "slurm_job_id": self.environment.get("SLURM_JOB_ID"), "receipt": receipts["training"],
                 })
         except BaseException as exc:
