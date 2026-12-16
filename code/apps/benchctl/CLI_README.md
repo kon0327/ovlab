@@ -168,6 +168,12 @@ Three settings control different resources.
   when a local role requires CUDA. Use ascending numeric indices for multi-GPU
   Docker benchmarks and numeric device IDs for EGL.
 
+For multi-GPU LIBERO with EGL, keep `devices.primary_gpu: cuda:0` as the
+default and omit `execution.libero.renderer.device_id` from both the local
+and execution profiles. Leave `MUJOCO_EGL_DEVICE_ID` unset at launch.
+The plugin derives the renderer index from each worker's assigned GPU.
+A fixed renderer index can conflict with the second worker and stop the run.
+
 Rollout distribution requires the independent engine backend or native TCP
 execution and a protocol with `episode_errors: stop_run`. Compose supports a
 single evaluation without the rollout flags. The default block is one episode.

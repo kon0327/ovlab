@@ -22,7 +22,15 @@ U běhu `phase6-rtx-peft_2026-12-15_15-24-43_98d0b4be` se proti `phase5-peft-1e7
 
 Široké kolo zahrnulo 1 933 testů. Při prvním průchodu uspělo 1 921, deset selhalo a dva byly přeskočeny. Šest selhání způsobila starší instalace QuIC‑PEFT v prostředí, čtyři souvisela s testovacími náhradami CLI a Dockeru, rozšířením metadat a sdílenou cache importů dočasných pluginů. Závěrečný výběr se zdroji `external/quic-peft-vla/src` a `external/openvla-quic` předřazenými v `PYTHONPATH` zahrnoval všechny původně neúspěšné testy. Prošlo 226 testů, oba přeskočené jsme samostatně ověřili s lokálním pluginem LIBERO a se zapnutým manuálním testem LIBERO‑Spatial s deterministickou testovací politikou. Produkční piny ani nainstalované balíčky se nezměnily.
 
-Více fyzických GPU, skutečný Slurm, přechod mezi uzly a hardwarové EGL na A100 zbývá kvalifikovat v obnovených obrazech. DDP nad jedním modelem vyžaduje podporu konkrétního trenéru a samostatný test obnovy všech ranků. Ovládání v editoru a vzdálený přenos experimentů zůstávají v [plánu Studia](WORKFLOW_STUDIO_PLAN.md).
+### Leonardo Booster · 16. 12. 2026
+
+[Kvalifikace orchestrace](HPC_EXECUTION.md#leonardo-orchestration-checks) s OVLABem `f49910f` proběhla v samostatném adresáři se stávajícími obrazy připojenými pouze pro čtení.
+
+* **Dvě A100 a obnova DDP.** Joby `85754` a `85756` ověřily výhradní rezervaci obou zařízení a přechod mezi dvěma uzly po čtvrtém kroku. U syntetického tréninku se bitově shodovaly metriky všech osmi kroků i finální váhy. V šestém kroku jsme porovnali i stav optimalizátoru, generátorů náhodných čísel obou ranků a pozici v datech.
+* **Signál plánovače a obnova grafu.** Při čekání před první CPU epizodou převzal job `86485` signál SIGUSR1 a skončil očekávaným kódem 75. Následník `86533` provedl tři epizody. Po doplnění Matplotlibu do soukromého prostředí dokončil job `86866` publikaci nad stejným během. Místní `ovlab run --verify` potvrdilo integritu všech 57 kontrolovaných souborů.
+* **OpenVLA a LIBERO na dvou A100.** Job `87134` uložil čtyři epizody se sloučenou LoRA v BF16. Každý worker měl vlastní službu a hardwarové EGL na příslušné GPU. Skutečný SIGUSR1 přerušil sestavení výsledku. Job `87565` po `slurm submit --resume` na stejném uzlu znovu načetl obě služby a dokončil sestavení a report ze čtyř původních bloků. Kontrola potvrdila integritu 342 souborů a bitovou shodu všech 304 polí NPY s původními bloky. U dvou resetů společných s referencí `66767906` se shodovalo všech 152 porovnaných polí NPY za prvních osm akcí. Krátký horizont slouží ke kontrole reprodukovatelnosti.
+
+Test použil vlastní spouštěcí skript pro nativní TCP a rozhraní OVLABu pro správu kontejnerů. Trénink OpenVLA přes DDP, pád jednotlivého ranku a nové produkční obrazy vyžadují samostatnou kvalifikaci. Ovládání v editoru a vzdálený přenos experimentů zůstávají v [plánu Studia](WORKFLOW_STUDIO_PLAN.md).
 
 ## Fáze 5 · Rollouty a párová statistika · 15. 12. 2026
 

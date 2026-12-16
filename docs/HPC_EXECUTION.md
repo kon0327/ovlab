@@ -57,9 +57,107 @@ Inspect `segments.jsonl` for start, finish, recovery, host and device records.
   STOP file first if it was intentionally set.
 
 The local qualification uses a scheduler double and real process signals.
-Verify site-specific signal timing, cancellation, crash recovery on another
-node and GPU/EGL assignment before a long experiment. Remote staging and
-monitoring remain site operations.
+The Leonardo tests below also cover scheduler warnings and GPU/EGL assignment.
+Verify cancellation and recovery from abrupt node loss before a long
+experiment. Remote staging and monitoring remain site operations.
+
+## Leonardo orchestration checks
+
+These debug jobs on 2026-12-16 used OVLAB `f49910f` in a private scratch directory on
+Leonardo Booster. Existing OVLAB SIFs and checkpoint files were read-only.
+Each GPU allocation supplied two A100-SXM 64 GB cards on one node.
+
+### Two-rank recovery across allocations
+
+The [DDP smoke](../deploy/scripts/leonardo-training-smoke.py) used the
+training SIF from the December 8 test and source manifest SHA-256
+`1f0fec702f3d3828595db6916849640a84a2ca132818fad9bbacb64409bf592a`.
+Before training, a probe leased both allocation slots, checked for distinct
+GPU UUIDs and confirmed that a second lease under the same data root timed
+out. Both Slurm jobs completed with exit code zero.
+
+| Job | Node | Work |
+| --- | --- | --- |
+| `85754` | `lrdn0518` | Eight uninterrupted steps, then a second run with rank zero raising SIGUSR1 after step four |
+| `85756` | `lrdn0082` | An `afterok` successor restored both ranks on different GPUs and ran steps five through eight |
+
+Both metric streams had SHA-256
+`aa47f3ca39a72c29344ce478c6ed6d721abac6eca9976c551b4af48972b44276`,
+matching the earlier Leonardo reference. This covers batch indices by rank,
+losses, both learning rates with warmup and cosine decay, group norms,
+clipping and parameter digests. Both final weight digests were
+`940c7abd5dc3382ee0fa5a9e93cc14be8a336380dfcf0ad14129040be5a5f45c`.
+An independent comparison of the step-six checkpoints found equal model,
+optimizer, Python and CUDA RNG state for both ranks, step and data cursor.
+The trainer uses synthetic data. Multi-rank OpenVLA training requires its
+own qualification.
+
+### Slurm warning and workflow recovery
+
+The CPU example used two persistent loopback TCP services and two workers.
+The first invocation deliberately waited at the entry to evaluation so
+the scheduler could interrupt it. The CLI submitted a three-minute allocation
+with `--warning-seconds 95 --max-segments 2` and no GPU request.
+
+* `86485` recorded `paused` on Slurm's SIGUSR1. Slurm reported `FAILED 75:0`,
+  the expected pause exit code. The pre-submitted `afterany` job was eligible.
+* `86533` resumed the same experiment and completed all three episodes.
+  Host report publication then failed because Matplotlib was missing.
+* `86866` used `slurm submit --resume` with the same experiment ID and
+  private Python 3.11 reporting dependencies. It completed the graph on
+  another node using the existing evaluation receipt. A local
+  `ovlab run --verify` checked 57 files and three episodes in one run.
+
+Provision reporting dependencies on compute nodes even when the experiment
+disables automatic reports. This native workflow invokes report publication
+after evaluation. The scheduler test exercised a clean pause before the
+first episode. The separate DDP test raised its signal inside the trainer.
+
+### Two OpenVLA services and two LIBERO workers
+
+The test used the native TCP workflow with `--gpus 2 --gpu-pool 0,1
+--rollout-workers 2` and one episode per unit. A site-specific test launcher
+leased both slots, started one persistent loopback service per GPU and passed
+both endpoints to the benchmark. It used OVLAB's managed Singularity API
+with read-only source mounts for the current CLI, OpenVLA plugin `4be0eb1`,
+support `bd27256` and LIBERO plugin `6f77bac` over existing SIFs. This
+qualifies that combination. Rebuilt images and a complete managed deployment
+profile still need testing.
+
+| Role | SIF SHA-256 from the OVLAB catalog |
+| --- | --- |
+| OpenVLA | `e25758f924f51de93f631ab5efe769d361ecb491b77cb4f5554be9347dc1a0be` |
+| LIBERO | `ab810e445ef84a48353cf993b113a800ce5673742bf4d26f7c90df08425a5d80` |
+
+Two setup errors were caught during qualification. Job `86739` rejected a
+catalog object key supplied as the SIF digest. Read the `sha256` field of
+the catalog entry. Job `86852` rejected a fixed EGL device 0 for worker 1.
+Leave `execution.libero.renderer.device_id` unset for this configuration.
+The plugin derives the EGL device from the worker placement.
+
+Job `87134` ran merged LoRA in BF16 with eager attention on LIBERO-10 tasks
+0 and 1, two resets per task, base seed 42, ten settling steps and a limit
+of eight actions. Each worker completed two units. In all four units the
+selected policy GPU matched the EGL device, and NVIDIA reported an A100
+renderer. The Slurm warning interrupted assembly after all units had been
+saved. The one-segment chain recorded `exhausted` and exited 75.
+
+Job `87565` resumed the experiment on the same node with a longer wall
+time. Both policy services loaded again. Assembly checks the active
+runtime identity against the saved units. All four original unit manifest
+digests, directory inodes and modification times were unchanged after
+assembly. The job completed with exit code zero. A local `ovlab run --verify`
+checked 342 files across four episodes. The final manifest referenced the
+four original unit hashes and all 304 NPY files were byte-identical to the
+copies saved before resuming. The canonical `integrity.json` SHA-256 was
+`0658c0e3d5f100a6f6c45a9b811f2e3650c2281935b6e32f4d449bebc82e6ab5`.
+
+For rollout 0 of each task, the reset metadata matched job `66767906`'s
+BF16 reference. All 152 compared NPY files were byte-identical across the
+two eight-action prefixes, including 16 predictions, 32 action bounds,
+16 requested and 16 applied actions and 72 signal arrays. The reference
+has no second reset for either task. All four short episodes reached the
+configured limit. They cannot establish full-horizon success rates.
 
 ## Documented site differences
 
