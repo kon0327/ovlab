@@ -1,0 +1,7 @@
+reference,variant,pair_count,both_success,both_failure,reference_only,variant_only,discordant_pairs,delta_success_rate,mcnemar_exact_p_value,interval_low,interval_high,sample_size
+bf16,gptq,4,4,0,0,0,0,0.0,1.0,0.0,0.0,insufficient_data
+bf16,qat,4,4,0,0,0,0,0.0,1.0,0.0,0.0,insufficient_data
+bf16,rtn,4,4,0,0,0,0,0.0,1.0,0.0,0.0,insufficient_data
+gptq,qat,4,4,0,0,0,0,0.0,1.0,0.0,0.0,insufficient_data
+gptq,rtn,4,4,0,0,0,0,0.0,1.0,0.0,0.0,insufficient_data
+qat,rtn,4,4,0,0,0,0,0.0,1.0,0.0,0.0,insufficient_data

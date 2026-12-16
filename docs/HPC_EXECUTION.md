@@ -190,6 +190,56 @@ two eight-action prefixes, including 16 predictions, 32 action bounds,
 has no second reset for either task. All four short episodes reached the
 configured limit. They cannot establish full-horizon success rates.
 
+### Paired full-horizon pilot on two A100s
+
+Job `92568` on `lrdn0119` used OVLAB `06dcf67`, LIBERO `392fd06`,
+OpenVLA `4be0eb1` and support `bd27256`. A site launcher mounted the
+current packages over the two verified SIFs listed above. It started one
+persistent OpenVLA TCP service per GPU. Both services used the same
+node-local policy SIF. The benchmark SIF stayed on WORK. The local profile
+retained `device_id: 0` to exercise the worker placement override. Work
+directories on tmpfs were archived to shared scratch after each variant.
+This pilot did not test recovery after node loss.
+
+The merged LoRA checkpoint was `openvla/openvla-7b-finetuned-libero-10`
+at `80970322773f81baa2e22fe495d0487b93a05cfa` with eager attention.
+All four variants used BF16 computation. The three historical overlays
+from job `66767906` each replace **one** linear layer,
+`vision_backbone.featurizer.blocks.0.mlp.fc1`, with group size 128.
+The policy verifies the overlay against the base checkpoint and restores
+dequantized BF16 weights. These results do not establish whole-model
+quantization quality, low-bit kernel speed or memory use.
+
+Each variant ran LIBERO-10 tasks 0 and 1, initial states 0 and 1,
+base seed 42, ten settling steps, one action per inference and a limit of
+520 actions. The [episode records](measurements/leonardo-92568-episodes.csv)
+include GPU, seed, reset identity, terminal status, action count and NPY
+comparison counts. The earlier reference used initial state 0 only.
+
+| Method | Successes | Actions on task 0 | Actions on task 1 | NPY matches against the two archived episodes |
+| --- | ---: | ---: | ---: | ---: |
+| BF16 | 4/4 | 278, 323 | 223, 254 | 4,517/4,517 |
+| GPTQ 3-bit | 4/4 | 255, 236 | 251, 253 | 4,562/4,562 |
+| QAT 3-bit from GPTQ | 4/4 | 257, 281 | 239, 360 | 4,472/4,472 |
+| RTN 4-bit | 4/4 | 273, 305 | 285, 272 | 5,030/5,030 |
+
+Slurm reported `COMPLETED 0:0` in 18 min 12 s. Both workers rendered on
+their assigned A100. All four `run --verify` checks passed. The host
+published nine SVG figures per variant. Across the 16 episodes all
+39,169 NPY payloads in packed units matched their canonical copies.
+For the eight episodes shared with the archive, all 18,581 payloads
+matched the corresponding earlier variant. The scope of bitwise comparison
+is the saved NPY arrays. Timing metadata and run IDs differ.
+The [run identities](measurements/leonardo-92568-identities.csv) list
+overlay manifest digests and SHA-256 of each canonical `integrity.json`.
+
+Each of the [six paired comparisons](measurements/leonardo-92568-comparisons.csv)
+used the same four seeds and reset fingerprints. All had zero discordant
+pairs, zero success-rate difference and exact McNemar p = 1. The 10,000
+task-stratified bootstrap replicates gave a degenerate [0, 0] interval.
+The sample-size planner returned `insufficient_data`. The two tasks and
+two resets each cannot establish equivalence or rank the methods.
+
 ## Documented site differences
 
 | Property | Karolina A100 partition | Leonardo Booster |
