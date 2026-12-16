@@ -84,11 +84,12 @@ experiment. Remote staging and monitoring remain site operations.
   [CLI guide](../code/apps/benchctl/CLI_README.md#resume-a-workflow-and-distribute-evaluation)
   for compatibility with the earlier plugin.
 
-Local checks using the four saved Leonardo units reduced staged files from
-316 to 8. Separate-file and packed offline assembly each reproduced all 304
-canonical NPY files byte for byte. No new episodes were executed. These
-counts measure file layout and correctness. Cluster startup time and shared
-filesystem throughput with the changes remain unmeasured.
+The [Leonardo I/O measurements](HPC_STAGING.md#leonardo-booster-io-measurements-2026-12-16)
+cover the four saved units, host imports and a managed LIBERO image.
+Packing reduced the temporary file count from 316 to 8. All six offline
+assemblies reproduced all 304 canonical NPY files byte for byte. The largest
+time savings occurred during temporary publication. Final assembly still
+writes the canonical files individually. No new episodes were executed.
 
 ## Leonardo orchestration checks
 
