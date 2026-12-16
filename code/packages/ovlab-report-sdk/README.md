@@ -14,6 +14,13 @@ or class implementing provider API `"1"`:
    `ReportFile` declarations with normalized relative POSIX paths. Core verifies
    those files, creates checksums and atomically publishes the output.
 
+Providers with optional rendering dependencies may implement
+`resolve_render_config(request)`. The publisher calls this runtime hook
+before looking up the build, normalizes changed settings and includes the
+effective configuration in the build identity. Return the original
+`request.config` to keep the default behavior. The hook must leave staging
+and canonical storage untouched.
+
 Runtime DTOs are available lazily from `ovlab_report_sdk.runtime`. Immutable
 `CanonicalRunView` metadata includes recorded results, not executable metric
 objects. `read_bytes(relative_path)` rejects traversal and symlink escape from

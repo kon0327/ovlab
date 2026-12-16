@@ -148,6 +148,14 @@ class BenchmarkPlugin(ABC):
     def execution_metadata(self, settings: BenchmarkPluginSettings) -> dict:
         return {}
 
+    def worker_environment(self, settings: BenchmarkPluginSettings, *, device: str) -> Mapping[str, str] | None:
+        """Override declared benchmark variables for one assigned GPU.
+
+        The selector is the worker's entry in the visible CUDA device list.
+        Returning None preserves deployment resolution via devices.primary_gpu.
+        """
+        return None
+
     def method_claims(self, settings: BenchmarkPluginSettings) -> dict:
         return {}
 

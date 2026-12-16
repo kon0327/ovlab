@@ -39,6 +39,7 @@ class _Evaluation:
     metric_registry: object
     root: Path
     postprocessor: object
+    declaration: object
 
 
 def _readable_run_id(
@@ -595,7 +596,7 @@ class OvlabApplication:
         from ovlab_core.contracts import RunContext, RunId
 
         resolved = self._resolved_experiment(config, local_profile=local_profile)
-        self.preflight(resolved)
+        declaration = self.preflight(resolved)
         scope = ExperimentScope.from_environment(self.environment)
         created_wall_time_utc_ns = time.time_ns()
         run_id = RunId(_readable_run_id(
@@ -638,7 +639,8 @@ class OvlabApplication:
                 "resolved_config_identity": resolved.experiment_id,
                 "scientific_config_hash": resolved.scientific_config_hash,
                 "execution_config_hash": resolved.execution_config_hash,
-                "service_topology": "external-tcp" if (self.environment.get("OVLAB_POLICY_ENDPOINT")
+                "service_topology": "external-tcp" if (self.environment.get("OVLAB_ROLLOUT_WORKERS")
+                    or self.environment.get("OVLAB_POLICY_ENDPOINT")
                     or self.environment.get("OVLAB_ROLLOUT_ENDPOINTS")) else "external-af-unix",
                 "socket": "machine-local",
                 "output_root_overridden": output_root is not None,
@@ -660,7 +662,7 @@ class OvlabApplication:
         if postprocessing_mode == "internal":
             from .report_services import SelectedRunReporter
             postprocessor = SelectedRunReporter(self, reporting, root)
-        return _Evaluation(plan, resolved, metric_registry, root, postprocessor)
+        return _Evaluation(plan, resolved, metric_registry, root, postprocessor, declaration)
 
     def _evaluation_runner(self, prepared, config, *, endpoint=None):
         from ovlab_remote_policy import RemotePolicyAdapter, UnixPolicyClient

@@ -1,5 +1,6 @@
 """Execution engines compile neutral requests; they never inspect model types."""
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -121,7 +122,6 @@ class ApptainerEngine:
 
     def capabilities_for(self, requirements):
         if requirements.gpu and wsl_gpu_runtime():
-            from dataclasses import replace
             # nvidia-container-cli requires a private writable root overlay.
             return replace(self.capabilities, read_only_root=False)
         return self.capabilities
@@ -216,19 +216,37 @@ class ExecutionEngines:
 
     def run(self, name, request, *, environment=None, runner=subprocess.run):
         engine = self.get(name)
-        command = engine.compile(request)
-        if not engine.available():
-            raise ExecutionCompatibilityError(f'execution engine {name} is unavailable')
-        if hasattr(engine, 'verify_artifact'):
-            engine.verify_artifact(request.artifact)
-        if hasattr(engine, 'verify_runtime'):
-            engine.verify_runtime(request)
         values = dict(os.environ if environment is None else environment)
-        if name == 'apptainer':
-            values = {key: value for key, value in values.items()
-                      if not key.startswith(('APPTAINER_', 'APPTAINERENV_', 'SINGULARITY_', 'SINGULARITYENV_'))}
-        values.update(command.environment)
-        result = runner(command.arguments, env=values, text=True, check=False)
+        with verified_command(name, engine, request, values) as command:
+            if name == 'apptainer':
+                values = {key: value for key, value in values.items()
+                          if not key.startswith(('APPTAINER_', 'APPTAINERENV_', 'SINGULARITY_', 'SINGULARITYENV_'))}
+            values.update(command.environment)
+            return runner(command.arguments, env=values, text=True, check=False)
+
+
+@contextmanager
+def verified_command(name, engine, request, environment):
+    """Keep provenance tied to the submitted artifact even when the runtime path is local."""
+    command = engine.compile(request)
+    if not engine.available():
+        raise ExecutionCompatibilityError(f'execution engine {name} is unavailable')
+    artifact = request.artifact
+    check_source = None
+    if isinstance(engine, ApptainerEngine) and environment.get('OVLAB_SIF_CACHE'):
+        from .sif_staging import stage_sif
+        artifact, check_source = stage_sif(request, environment)
+        command = engine.compile(replace(request, artifact=artifact))
+    if hasattr(engine, 'verify_artifact'):
+        engine.verify_artifact(artifact)
+    if check_source:
+        check_source()
+    if hasattr(engine, 'verify_runtime'):
+        engine.verify_runtime(request)
+    try:
+        yield command
+    finally:
         if hasattr(engine, 'verify_artifact'):
-            engine.verify_artifact(request.artifact)
-        return result
+            engine.verify_artifact(artifact)
+        if check_source:
+            check_source()

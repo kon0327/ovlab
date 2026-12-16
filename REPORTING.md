@@ -101,6 +101,21 @@ native runner compatibility; the external container handoff publishes only
 after canonical run finalization. A publication failure is reported separately
 with the completed canonical run path and cannot change its status or contents.
 
+With `OVLAB_REPORTING_RUNTIME=host`, the standard report module can publish
+evaluation exports without Matplotlib. The default `auto` mode selects the
+compact SVG renderer when Matplotlib is absent. It keeps the offline index,
+CSV tables and recorded measurements. Isolated exports include inference
+latency, action series for up to seven components, and a run outcome chart.
+Comparable grouped exports include outcomes for each run on the selected
+tasks. Extended plots and PNG/PDF downloads require Matplotlib.
+
+Set `settings.figure_backend` in the selected standard report configuration
+to `svg` for compact exports on every host, or `matplotlib` to require the
+full plots. A broken installed Matplotlib still raises a rendering error.
+The effective backend appears in the export metadata and build identity.
+Publishing again with the full backend creates a separate build from the
+same canonical data. The pinned reporting image includes Matplotlib.
+
 Use the normal deployment command; no separate reporting command is required:
 
 ```bash
@@ -489,7 +504,7 @@ recorded values remain readable. Figure previews support keyboard activation,
 Escape to close and focus restoration. Short browser views include an explicit
 return to the experiment and local copies of referenced canonical videos.
 
-Exports contain ordinary CSV tables, PNG/PDF figures, and a readable
+Evaluation exports contain CSV tables, PNG/PDF or compact SVG figures, and a readable
 `metadata.json`. Isolated exports also have an offline `index.html` for
 browsing figures, tables and metadata directly in a browser. They never scrape
 report HTML and never modify their canonical run sources.

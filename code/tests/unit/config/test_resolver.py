@@ -507,3 +507,52 @@ def test_rollout_worker_rebinds_libero_renderer_through_plugin(workspace, tmp_pa
                 assert _runtime_identity({'renderer': selected.as_dict()}) == _runtime_identity({
                     'renderer': prepared.resolved.benchmark_settings.renderer.as_dict()})
             assert {key: os.environ[key] for key in base} == base
+
+
+def test_worker_environment_can_override_only_declared_placement(workspace, tmp_path, monkeypatch):
+    import os
+    from ovlab_benchctl.application import OvlabApplication
+    from ovlab_benchctl.benchmark_plugins import worker_runtime
+    from ovlab_benchctl.policy_plugins import registry_scope
+    from ovlab_libero.plugin import LiberoPlugin
+
+    experiment = scenario(workspace)
+    machine = profile(tmp_path)
+    update(machine, lambda doc: doc.update(execution={'libero': {'renderer': {'device_id': 0}}}))
+    machine_bytes = machine.read_bytes()
+    base = {'MUJOCO_GL': 'egl', 'MUJOCO_EGL_DEVICE_ID': '0', 'CUDA_VISIBLE_DEVICES': '2,5'}
+    for key, value in base.items():
+        monkeypatch.setenv(key, value)
+    app = OvlabApplication(workspace, environment=base)
+    with registry_scope(workspace, base):
+        prepared = app._prepare_evaluation(experiment, local_profile=machine)
+        assert prepared.resolved.benchmark_settings.renderer.device_id == 0
+        with worker_runtime(app, prepared, experiment, machine, None) as unassigned:
+            assert unassigned is prepared
+
+        # A legacy plugin with a conflicting fixed renderer must still fail closed.
+        monkeypatch.setattr(LiberoPlugin, 'worker_environment', lambda self, settings, *, device: None)
+        with pytest.raises(ConfigCompatibilityError, match='conflicts with the leased worker'):
+            with worker_runtime(app, prepared, experiment, machine, '5'):
+                pytest.fail('conflicting renderer accepted')
+
+        def place(self, settings, *, device):
+            assert settings.renderer.device_id == 0
+            return {'MUJOCO_EGL_DEVICE_ID': device}
+
+        monkeypatch.setattr(LiberoPlugin, 'worker_environment', place)
+        for device in ('2', '5'):
+            with worker_runtime(app, prepared, experiment, machine, device) as worker:
+                assert worker.resolved.benchmark_settings.renderer.device_id == int(device)
+                assert os.environ['MUJOCO_EGL_DEVICE_ID'] == os.environ['CUDA_VISIBLE_DEVICES'] == device
+                assert worker.plan.hash == prepared.plan.hash
+            assert {key: os.environ[key] for key in base} == base
+
+        for variable in ('OVLAB_ROOT', 'CUDA_VISIBLE_DEVICES', 'UNDECLARED_RENDERER'):
+            monkeypatch.setattr(LiberoPlugin, 'worker_environment',
+                                lambda self, settings, *, device: {variable: device})
+            with pytest.raises(ConfigCompatibilityError, match='reserved|declared benchmark'):
+                with worker_runtime(app, prepared, experiment, machine, '5'):
+                    pytest.fail('invalid worker variable accepted')
+    assert machine.read_bytes() == machine_bytes
+    assert {key: os.environ[key] for key in base} == base

@@ -53,6 +53,14 @@ implementation during declaration-only discovery.
 | `task_catalog(settings)` / `select_tasks(settings, catalog)` | Describe authoritative tasks and the exact selected order. |
 | `create_adapter(settings)` | Return a `BenchmarkAdapter` in `CREATED` state. |
 | `resolve_deployment(...)` | Describe image, build role, environment, GPU and mounts using lightweight control imports. |
+| `worker_environment(settings, *, device)` | Optionally map an assigned GPU selector to overrides of already declared benchmark variables. |
+
+OVLAB calls `worker_environment` in the worker before loading native libraries.
+The selector is the entry in the enclosing benchmark's visible CUDA device list.
+The hook must leave process state untouched and return only string overrides.
+OVLAB owns CUDA visibility, applies the overrides and checks the resulting
+benchmark identity. Returning `None` keeps the default behavior of resolving
+deployment requirements with the worker's `devices.primary_gpu`.
 
 Optional hooks describe execution profiles, additional bounded config
 references, asset requirements, execution metadata, methodological claims and

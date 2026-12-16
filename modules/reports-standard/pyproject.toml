@@ -9,7 +9,10 @@ description = "Independent standard reports over recorded OVLAB scientific evide
 readme = "README.md"
 authors = [{ name = "Jiří Konečný" }]
 requires-python = ">=3.10"
-dependencies = ["ovlab-report-sdk>=0.2.0", "ovlab-runner>=0.2.0", "numpy>=1.24", "Jinja2>=3.1,<4", "matplotlib>=3.10,<4"]
+dependencies = ["ovlab-report-sdk>=0.2.0", "ovlab-runner>=0.2.0", "numpy>=1.24", "Jinja2>=3.1,<4"]
+
+[project.optional-dependencies]
+figures = ["matplotlib>=3.10,<4"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

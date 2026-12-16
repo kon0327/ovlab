@@ -16,7 +16,23 @@ from .execution_bindings import policy_requirements
 from .execution_jobs import bind_job, run_job
 from .policy_plugins import with_registry
 from .strict_yaml import dumps
-from .rollout_coordinator import RolloutLaunch
+from .rollout_coordinator import RolloutLaunch, RolloutWorkersRequired, storage_mode
+
+
+def _try_assembly(rollout, request, policies, environment, binding):
+    """Only the benchmark container can resolve the full plan and verify the store."""
+    if rollout is None or not (rollout.store / 'state.json').is_file():
+        return None
+    controls = dict(request.environment, OVLAB_ROLLOUT_ASSEMBLY_ONLY='1')
+    if policies:
+        controls['OVLAB_ROLLOUT_POLICY_BACKEND'] = policies[0][1].environment['OVLAB_EXECUTION_BACKEND']
+    result = run_job(replace(request, environment=controls), environment=environment, binding=binding,
+                     stdout=sys.stderr, stderr=sys.stderr)
+    if result.returncode == RolloutWorkersRequired.exit_code:
+        return None
+    if result.returncode:
+        raise ComposeDeploymentError(f'offline rollout assembly failed with exit code {result.returncode}')
+    return result
 
 
 def _with_policy_service(bundle, document):
@@ -102,6 +118,7 @@ class EngineEvaluation(ComposeDeployment):
             job_environment['OVLAB_LOCAL_PROFILE'] = plan.local_profile
         rollout_env = rollout.container_environment(runs, gpu=benchmark_needs.gpu) if rollout else {}
         if rollout:
+            rollout_env['OVLAB_ROLLOUT_STORAGE'] = storage_mode(self.environment)
             self._ensure_scoped_directory(runs, rollout.store)
         with ExitStack() as gpu_locks, builder.materialize(bundle) as frozen:
             selected_gpu = gpu_locks.enter_context(self._gpu_lease(
@@ -171,9 +188,12 @@ class EngineEvaluation(ComposeDeployment):
             receipts['compatibility']=checked.receipt
             if checked.returncode: raise ComposeDeploymentError('engine worker compatibility validation failed')
             before=self._run_directories(runs,scope)
+            evaluated = _try_assembly(rollout, benchmark_request, policies, job_environment, benchmark_binding)
             with ExitStack() as stack:
                 services = []
-                if policies:
+                if evaluated is not None:
+                    receipts['offline_assembly'] = True
+                elif policies:
                     import socket
                     for peer in endpoints:
                         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
@@ -188,7 +208,8 @@ class EngineEvaluation(ComposeDeployment):
                     from .execution_backend import check_endpoint
                     for peer in endpoints:
                         check_endpoint(peer)
-                evaluated=run_job(benchmark_request,environment=job_environment,binding=benchmark_binding,stdout=sys.stderr,stderr=sys.stderr)
+                if evaluated is None:
+                    evaluated=run_job(benchmark_request,environment=job_environment,binding=benchmark_binding,stdout=sys.stderr,stderr=sys.stderr)
                 receipts['benchmark']=evaluated.receipt
                 if any(service.process.poll() is not None for service in services):
                     raise ExecutionCompatibilityError('managed policy exited before benchmark completion')

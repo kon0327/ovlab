@@ -24,6 +24,7 @@ _BUILDERS = (
     "vram_timeseries", "estimated_compute_timeseries",
 )
 _OPTIONS = ("show_units", "show_unavailable", "include_raw_provenance")
+_FIGURE_BACKENDS = ("auto", "matplotlib", "svg")
 _PRESENTATION = {
     "schema_version": "ovlab.report-profile/v1",
     "id": "standard",
@@ -198,6 +199,7 @@ class StandardReportModule(ReportModule):
                     "episode_id": {"type": ["string", "null"], "maxLength": 512},
                     "group_name": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
                     "comparison_mode": {"enum": ["experiment", "standalone"]},
+                    "figure_backend": {"enum": list(_FIGURE_BACKENDS)},
                     "presentation": {"type": "object"},
                     "training_key_parameters": {"type": ["object", "null"]},
                 },
@@ -205,14 +207,17 @@ class StandardReportModule(ReportModule):
         )
 
     def normalize_config(self, document, path):
-        allowed = {"task_id", "episode_id", "group_name", "comparison_mode", "presentation", "training_key_parameters"}
+        allowed = {"task_id", "episode_id", "group_name", "comparison_mode", "presentation", "training_key_parameters", "figure_backend"}
         if not isinstance(document, Mapping) or set(document) - allowed:
             _error(path, "contains unsupported report settings")
         mode = document.get("comparison_mode", "experiment")
         if not isinstance(mode, str) or mode not in {"experiment", "standalone"}:
             _error(f"{path}.comparison_mode", "must be experiment or standalone")
         training = document.get("training_key_parameters")
+        if document.get("figure_backend", "auto") not in _FIGURE_BACKENDS:
+            _error(f"{path}.figure_backend", "must be auto, matplotlib or svg")
         return {
+            **({"figure_backend": document["figure_backend"]} if "figure_backend" in document else {}),
             "task_id": _optional_text(document.get("task_id"), f"{path}.task_id"),
             "episode_id": _optional_text(document.get("episode_id"), f"{path}.episode_id"),
             "group_name": _optional_text(document.get("group_name"), f"{path}.group_name", identifier=True),
@@ -220,6 +225,14 @@ class StandardReportModule(ReportModule):
             "presentation": _presentation(document.get("presentation", {}), f"{path}.presentation"),
             "training_key_parameters": (None if training is None else _key_parameters(training, "train", f"{path}.training_key_parameters")),
         }
+
+    def resolve_render_config(self, request):
+        if (request.config.get("figure_backend", "auto") != "auto"
+                or not {"isolated", "grouped"}.intersection(request.output_kinds)
+                or not any(view.category == "evaluate" for view in request.runs)):
+            return request.config
+        from .exports import figure_backend
+        return {**request.config, "figure_backend": figure_backend("auto")}
 
     def render(self, request):
         from .runtime import render_standard

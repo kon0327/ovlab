@@ -1,6 +1,7 @@
 """Safe JSON/JSONL/NPY codec for immutable EpisodeTrace artifacts."""
 
 import hashlib
+import io
 import json
 from pathlib import Path
 
@@ -20,23 +21,32 @@ from ..errors import ArtifactError
 class TraceCodec:
     schema_version = "1.0.0"
 
-    def encode(self, trace: EpisodeTrace, directory: Path) -> None:
-        directory.mkdir(parents=True, exist_ok=False)
-        arrays = directory / "arrays"
-        arrays.mkdir()
+    def encode(self, trace: EpisodeTrace, directory: Path, *, archive=None) -> None:
+        if archive is None:
+            directory.mkdir(parents=True, exist_ok=False)
+            (directory / "arrays").mkdir()
+
+        def write(relative, data):
+            if archive is None:
+                (directory / relative).write_bytes(data)
+            else:
+                archive.writestr((directory / relative).as_posix(), data)
+
         counter = [0]
 
         def array(value, label):
             index = counter[0]
             counter[0] += 1
             relative = f"arrays/{index:06d}-{label}.npy"
-            path = directory / relative
-            np.save(path, np.asarray(value), allow_pickle=False)
-            checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+            with io.BytesIO() as stream:
+                np.save(stream, np.asarray(value), allow_pickle=False)
+                data = stream.getvalue()
+            write(relative, data)
+            checksum = hashlib.sha256(data).hexdigest()
             return {"$array": relative, "sha256": checksum, "dtype": str(value.dtype), "shape": list(value.shape)}
 
         payload = self._encode_trace(trace, array)
-        self._write_json(directory / "trace.json", payload)
+        write("trace.json", json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())
         events = []
         collections = (
             ("step_context", trace.step_contexts), ("observation", trace.observations),
@@ -46,33 +56,35 @@ class TraceCodec:
         for kind, values in collections:
             for index, value in enumerate(values):
                 events.append((value.timestamp_ns, kind, index))
-        with (directory / "events.jsonl").open("x", encoding="utf-8") as stream:
-            for timestamp, kind, index in sorted(events):
-                stream.write(json.dumps({"timestamp_ns": timestamp, "type": kind, "index": index}, sort_keys=True) + "\n")
+        write("events.jsonl", b"".join(
+            (json.dumps({"timestamp_ns": timestamp, "type": kind, "index": index}, sort_keys=True) + "\n").encode()
+            for timestamp, kind, index in sorted(events)))
 
-    def decode(self, directory: Path) -> EpisodeTrace:
-        payload = json.loads((directory / "trace.json").read_text(encoding="utf-8"))
+    def decode(self, directory: Path, *, archive=None) -> EpisodeTrace:
+        def read(relative):
+            target = directory / relative
+            if archive is not None:
+                return archive.read(target.as_posix())
+            if not target.is_file():
+                raise ArtifactError(f"referenced array is missing: {relative}")
+            return target.read_bytes()
+
+        payload = json.loads(read("trace.json"))
 
         def array(reference):
             relative = reference["$array"]
             path = Path(relative)
             if path.is_absolute() or ".." in path.parts:
                 raise ArtifactError("array reference is not a safe relative path")
-            target = directory / path
-            if not target.is_file():
-                raise ArtifactError(f"referenced array is missing: {relative}")
-            if hashlib.sha256(target.read_bytes()).hexdigest() != reference["sha256"]:
+            data = read(path)
+            if hashlib.sha256(data).hexdigest() != reference["sha256"]:
                 raise ArtifactError(f"array checksum mismatch: {relative}")
-            value = np.load(target, allow_pickle=False)
+            value = np.load(io.BytesIO(data), allow_pickle=False)
             if str(value.dtype) != reference["dtype"] or list(value.shape) != reference["shape"]:
                 raise ArtifactError(f"array dtype or shape mismatch: {relative}")
             return value
 
         return self._decode_trace(payload, array)
-
-    @staticmethod
-    def _write_json(path, value):
-        path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")), encoding="utf-8")
 
     def _encode_trace(self, trace, array):
         return {

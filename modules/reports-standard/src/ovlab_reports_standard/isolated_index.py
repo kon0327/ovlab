@@ -121,7 +121,7 @@ def render_isolated_index(root: Path, *, category: str, metadata: dict[str, obje
     omitted = metadata.get("omitted_figures", [])
     omitted_html = ""
     if isinstance(omitted, list) and omitted:
-        omitted_html = '<section class="recording-gaps"><h2>Unavailable figures</h2><p>These figures could not be produced from the recorded data. The available measurements below remain accessible.</p><ul>' + ''.join(f'<li>{_escape(item)}</li>' for item in omitted) + '</ul></section>'
+        omitted_html = '<section class="recording-gaps"><h2>Unavailable figures</h2><p>The available measurements below remain accessible.</p><ul>' + ''.join(f'<li>{_escape(item)}</li>' for item in omitted) + '</ul></section>'
     metadata_html = _escape(json.dumps({key: value for key, value in metadata.items() if key != "files"}, ensure_ascii=False, indent=2, sort_keys=True))
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

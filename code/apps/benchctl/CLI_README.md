@@ -168,11 +168,13 @@ Three settings control different resources.
   when a local role requires CUDA. Use ascending numeric indices for multi-GPU
   Docker benchmarks and numeric device IDs for EGL.
 
-For multi-GPU LIBERO with EGL, keep `devices.primary_gpu: cuda:0` as the
-default and omit `execution.libero.renderer.device_id` from both the local
-and execution profiles. Leave `MUJOCO_EGL_DEVICE_ID` unset at launch.
-The plugin derives the renderer index from each worker's assigned GPU.
-A fixed renderer index can conflict with the second worker and stop the run.
+For multi-GPU LIBERO with EGL, use numeric GPU selectors and a LIBERO plugin
+with the `worker_environment` hook (commit `392fd06`). Its EGL renderer follows the assigned GPU
+even when the local or execution profile specifies a fixed `device_id`.
+Unsharded runs retain their configured renderer. The registry pin `23c0665`
+predates this hook. With that version, omit `execution.libero.renderer.device_id`
+from both profiles and leave `MUJOCO_EGL_DEVICE_ID` unset. OVLAB rejects
+renderer assignments that conflict with an allocated worker GPU.
 
 Rollout distribution requires the independent engine backend or native TCP
 execution and a protocol with `episode_errors: stop_run`. Compose supports a
@@ -183,6 +185,13 @@ and sharding mode stay fixed. Verified units in
 canonical evaluation. Keep this directory until the experiment is complete.
 The equivalent environment variables are `OVLAB_GPU_POOL`,
 `OVLAB_ROLLOUT_WORKERS` and `OVLAB_ROLLOUT_BLOCK_SIZE`.
+
+When all units are present, resume can publish them without live TCP peers.
+The benchmark checks the plan, stored policy handshake, task catalog, unit
+manifests and trace checksums. Missing units require live services. A
+checksum failure stops recovery. Set `OVLAB_ROLLOUT_STORAGE=packed` to write
+two files per staging unit or `files` for the individual trace files.
+Slurm defaults to `packed`. Both formats remain readable in the same store.
 
 For a shared checkout on a cluster, see [bounded Slurm chains](../../../docs/HPC_EXECUTION.md#bounded-slurm-chains).
 

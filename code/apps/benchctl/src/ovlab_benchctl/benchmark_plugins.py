@@ -141,14 +141,24 @@ def worker_runtime(app, prepared, config, local_profile, device):
                    deployment=execution.get('deployment', {}).get('configured', {}))
     _, original = benchmark_requirements(owner, document, **options, devices=local['devices'],
                                          environment=app.environment)
-    # The original job environment includes plugin-provided placement overrides.
-    # Let that same plugin translate the new primary GPU into its own variables.
-    inputs = {k: v for k, v in app.environment.items() if k not in original.environment}
+    placement = call_benchmark(owner, 'worker_environment', resolved.benchmark_settings, device=device)
+    if placement is None:
+        # Older plugins derive placement from primary_gpu once their original
+        # deployment variables are removed from the worker's inputs.
+        inputs = {k: v for k, v in app.environment.items() if k not in original.environment}
+    else:
+        from .plugin_mounts import validate_runtime_environment
+        placement = validate_runtime_environment(placement)
+        if placement.keys() - original.environment.keys():
+            raise ConfigCompatibilityError('worker placement may only override declared benchmark variables')
+        inputs = {**app.environment, **original.environment, **placement}
     _, worker = benchmark_requirements(owner, document, **options, environment=inputs,
         devices={**local['devices'], 'primary_gpu': f'cuda:{device}'})
     if (set(worker.environment) != set(original.environment)
             or replace(worker, environment=original.environment) != original):
         raise ConfigCompatibilityError('GPU placement changed the benchmark deployment requirements')
+    if placement is not None and not placement.items() <= worker.environment.items():
+        raise ConfigCompatibilityError('benchmark deployment ignored the requested worker placement')
     overrides = {**worker.environment, 'CUDA_VISIBLE_DEVICES': device}
     previous = {key: os.environ.get(key) for key in overrides}
     try:

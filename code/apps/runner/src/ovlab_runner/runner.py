@@ -57,10 +57,17 @@ class ExperimentRunner:
     def connect(self):
         return self._connect()
 
-    def _connect(self, *, rollout_units=None):
-        report = self._connect_components()
-        if rollout_units is not None and digest(self._rollout_identity(report)) != rollout_units["runtime_identity_sha256"]:
-            raise ArtifactError("assembler runtime identity differs from rollout workers")
+    def _connect(self, *, rollout_units=None, recorded_report=None):
+        if recorded_report is None:
+            report = self._connect_components()
+            if rollout_units is not None and digest(self._rollout_identity(report)) != rollout_units["runtime_identity_sha256"]:
+                raise ArtifactError("assembler runtime identity differs from rollout workers")
+        else:
+            report = recorded_report
+            if (report.plan_hash != self.plan.hash or not report.compatibility_report.compatible
+                    or tuple(task.task_id for task in report.selected_tasks) != self.plan.selected_task_ids):
+                raise ArtifactError("recorded connection differs from the assembly plan")
+            self.connection_report = report
         started = {
             "run_id": str(self.plan.run_context.run_id), "plan_hash": self.plan.hash,
             "contract_version": self.plan.run_context.contract_version, "runner_version": self.version,
@@ -127,6 +134,7 @@ class ExperimentRunner:
             if unit_store is not None:
                 # The assembler can run on a different device from the rollout workers.
                 runtime = self._component_runtime()
+                runtime["connection_metadata"] = plain(report.metadata)
                 caps = plain(report.metadata.get("policy_capabilities", {}))
                 provider = caps.get("provider_identity")
                 details = caps.get("runtime") or (provider.get("runtime") if isinstance(provider, dict) else None)
@@ -144,7 +152,7 @@ class ExperimentRunner:
     def run(self):
         return self._run()
 
-    def run_from_units(self, unit_store, *, block_size: int):
+    def run_from_units(self, unit_store, *, block_size: int, connection_from_evidence=None):
         """Publish the canonical evaluation from a complete, verified unit set."""
         self._require(RunnerState.CREATED)
         units = plan_rollout_units(self.plan, block_size=block_size)
@@ -152,6 +160,7 @@ class ExperimentRunner:
         missing = [unit.unit_id for unit, record in zip(units, evidence) if record is None]
         if missing:
             raise ArtifactError(f"cannot assemble evaluation: {len(missing)} rollout units missing (first: {missing[0]})")
+        identity = evidence[0]["runtime_identity"]
         identities = {digest(record.pop("runtime_identity")) for record in evidence}
         if len(identities) != 1:
             raise ArtifactError("cannot assemble rollout units from different runtime identities")
@@ -163,13 +172,19 @@ class ExperimentRunner:
             unit_records.append({**record, "runtime_sha256": runtime_id})
         rollout_units = {"execution_sha256": unit_store.execution_sha256, "units": unit_records, "runtimes": runtimes}
         rollout_units["runtime_identity_sha256"] = identities.pop()
+        recorded_report = None
+        if connection_from_evidence is not None:
+            if self.policy is not None or self.benchmark is not None:
+                raise ArtifactError("offline assembly cannot replace a live runtime identity")
+            recorded_report = connection_from_evidence(identity, tuple(runtimes.values()))
+            rollout_units["assembly"] = "offline"
         pinned = ((unit, record["manifest_sha256"]) for unit, record in zip(units, unit_records, strict=True))
         groups = {index: tuple(group) for index, group in groupby(pinned, key=lambda item: item[0].task_order_index)}
         store, postprocessor = self.store, self.postprocessor
         try:
             with store.stage_completed_run(self.plan.run_context.run_id) as stage:
                 self.store, self.postprocessor = stage, None
-                self._connect(rollout_units=rollout_units)
+                self._connect(rollout_units=rollout_units, recorded_report=recorded_report)
                 results = self._run(unit_store=unit_store, unit_groups=groups)
         except BaseException as exc:
             self.state = RunnerState.ABORTED if isinstance(exc, KeyboardInterrupt) else RunnerState.FAILED
@@ -316,8 +331,12 @@ class ExperimentRunner:
 
     def _close_resources(self):
         if self._resources_closed: return
-        try: self.policy.close()
-        finally: self.benchmark.close()
+        try:
+            if self.policy is not None:
+                self.policy.close()
+        finally:
+            if self.benchmark is not None:
+                self.benchmark.close()
         self._resources_closed = True
 
     def _postprocess(self, scope, value):

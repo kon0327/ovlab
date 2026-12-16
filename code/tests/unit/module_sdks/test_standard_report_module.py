@@ -132,6 +132,7 @@ assert plugin.normalize_config({{}}, 'settings')['presentation']['id'] == 'stand
 
 
 @pytest.mark.parametrize("settings", [
+    {"figure_backend": "unsupported"},
     {"unknown": True}, {"group_name": "../escape"}, {"presentation": {"template": "../arbitrary"}},
     {"presentation": {"charts": [{"id": "chart", "builder": "exec"}]}},
     {"training_key_parameters": {"file": "/etc/passwd"}},
@@ -139,6 +140,51 @@ assert plugin.normalize_config({{}}, 'settings')['presentation']['id'] == 'stand
 def test_control_rejects_unsafe_or_unsupported_settings(settings):
     with pytest.raises(ReportModuleValidationError):
         _module().normalize_config(settings, "settings")
+
+
+def test_missing_matplotlib_uses_svg_and_preserves_tables(tmp_path, monkeypatch):
+    from xml.etree import ElementTree
+
+    module = _module()
+    from ovlab_reports_standard import exports
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    monkeypatch.setattr(exports, "_plot_backend", lambda: pytest.fail("unexpected Matplotlib import"))
+    request = SimpleNamespace(config={}, output_kinds=("isolated",), runs=[SimpleNamespace(category="evaluate")])
+    assert module.resolve_render_config(request) == {"figure_backend": "svg"}
+    request.config = {"figure_backend": "matplotlib"}
+    assert module.resolve_render_config(request) == request.config
+    request.config = {}
+    request.output_kinds = ("html",)
+    assert module.resolve_render_config(request) == {}
+    record = {
+        "run_id": "example", "model": {"tasks": []}, "integrity_sha256": "a" * 64,
+        "identity": {"experiment": {}, "model": {}, "checkpoint": {}},
+        "configuration": {}, "created_at_utc": None, "suite": "fixture",
+    }
+
+    def recorded_rows(source, episode_id=None):
+        return [{"run_id": source["run_id"], "task_id": "task", "episode_id": "ep", "episode_key": "ep",
+                 "rollout_index": 0, "seed": 1, "success": True, "terminal_status": "success",
+                 "instruction": "fixture", "metrics": [], "action_spec": None, "actions": [[1], [2]],
+                 "requested_actions": [], "inference_ms": [2, 3], "rpc_ms": [], "closed_loop_ms": [],
+                 "eef_positions": [], **exports._model_columns(source)}]
+
+    monkeypatch.setattr(exports, "_episode_data", recorded_rows)
+    target = tmp_path / "isolated"
+    exports.render_isolated(record, target)
+    assert len(list(target.rglob("*.svg"))) == 3
+    assert (target / "episodes/tables/ep__timeseries.csv").read_text().splitlines()[1:] == ["0,1,2", "1,2,3"]
+    grouped = tmp_path / "grouped"
+    exports.render_grouped([record, dict(record, run_id="second")], grouped, group_name="comparison")
+    assert len(list(grouped.rglob("*.svg"))) == 2
+    for directory in (target, grouped):
+        metadata = json.loads((directory / "metadata.json").read_text())
+        assert metadata["figure_backend"] == "svg"
+        assert "compact SVG" in metadata["omitted_figures"][0]
+        page = (directory / "index.html").read_text()
+        for path in directory.rglob("*.svg"):
+            assert ElementTree.parse(path).getroot().tag == "{http://www.w3.org/2000/svg}svg"
+            assert path.name in page
 
 
 def test_relocated_statistical_bodies_keep_their_recorded_numerical_methods():

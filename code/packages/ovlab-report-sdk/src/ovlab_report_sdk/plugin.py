@@ -154,7 +154,7 @@ class ReportModule(ABC):
     """Read recorded results; render into core-owned staging; never select metrics.
 
     Control hooks must not import plotting/model/native implementations or acquire
-    resources. ``render`` may import selected presentation dependencies. Core owns
+    resources. Runtime hooks may import selected presentation dependencies. Core owns
     compatibility checks, read-only mounts, checksums and atomic publication.
     """
 
@@ -165,6 +165,14 @@ class ReportModule(ABC):
 
     @abstractmethod
     def normalize_config(self, document: Mapping, path: str) -> Mapping: ...
+
+    def resolve_render_config(self, request: ReportRequest) -> Mapping:
+        """Resolve runtime choices before cache lookup, without writing any files.
+
+        The publisher records this configuration in the build identity and
+        passes it to render. Providers without optional backends need no changes.
+        """
+        return request.config
 
     @abstractmethod
     def render(self, request: ReportRequest) -> ReportOutput: ...

@@ -7,6 +7,7 @@ import csv
 from datetime import datetime, timezone
 
 import hashlib
+import importlib.util
 
 import io
 
@@ -28,7 +29,7 @@ from ovlab_runner.artifacts.codec import TraceCodec
 
 from ovlab_runner.artifacts.layout import safe_key
 
-from .derived import _canonical_bytes, _descriptive_statistics, _json, _sha256, build_report_model
+from .derived import _canonical_bytes, _chart_svg, _descriptive_statistics, _json, _sha256, build_report_model
 
 from ovlab_runner.errors import ArtifactError
 
@@ -51,6 +52,9 @@ LEGACY_EXPORT_SPEC_SCHEMA = "ovlab.export-spec/v1"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 _FIGURE_FORMATS = ("png", "pdf")
+
+_SVG_NOTE = ("The compact SVG renderer omits PNG, PDF and extended plots. "
+             "The full numerical tables are available as CSV.")
 
 _ACTION_METRICS = (
     ("action.variance", "Action variance"),
@@ -101,6 +105,34 @@ def _csv_bytes(rows: list[dict[str, object]]) -> bytes:
 def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(_csv_bytes(rows))
+
+def figure_backend(requested):
+    """Resolve once per publication. Installed renderer failures remain visible."""
+    if requested == "auto":
+        return "matplotlib" if importlib.util.find_spec("matplotlib") is not None else "svg"
+    if requested not in ("matplotlib", "svg"):
+        raise ArtifactError("unknown export figure backend")
+    return requested
+
+
+def _svg_chart(root, name, title, builder, episodes):
+    root.mkdir(parents=True, exist_ok=True)
+    model = {"tasks": [{"episodes": episodes}]}
+    (root / f"{name}.svg").write_text(_chart_svg(title, builder, model), encoding="utf-8")
+
+
+def _episode_svg(episode, root):
+    prefix = episode["episode_key"]
+    view = {"action_series": episode["actions"], "action_spec": episode["action_spec"],
+            "inference_latency_ms": episode["inference_ms"]}
+    selected = [{"trace_view": view}]
+    _svg_chart(root, f"{prefix}__inference-latency", "Policy inference", "latency_distribution", selected)
+    # The standard SVG chart has seven series colours. Never truncate a larger vector.
+    if any(len(row) > 7 for row in episode["actions"]):
+        return [f"{episode['episode_id']} has more than seven action components. See the time series CSV."]
+    _svg_chart(root, f"{prefix}__actions-over-time", "Applied actions", "action_timeseries", selected)
+    return []
+
 
 def _plot_backend():
     try:
@@ -879,9 +911,10 @@ def _group_figures(records, episode_map, run_rows, root: Path) -> list[str]:
     return omitted
 
 
-def render_isolated(record, stage: Path, *, episode_id=None):
+def render_isolated(record, stage: Path, *, episode_id=None, backend="auto"):
+    backend = figure_backend(backend)
     episodes = _episode_data(record, episode_id)
-    omitted = []
+    omitted = [_SVG_NOTE] if backend == "svg" else []
     template = ISOLATED_TEMPLATE
     episode_tables = stage / 'episodes' / 'tables'
     episode_figures = stage / 'episodes' / 'figures'
@@ -890,8 +923,11 @@ def render_isolated(record, stage: Path, *, episode_id=None):
         _write_csv(episode_tables / f'{key}__statistics.csv', _episode_statistics(episode))
         _write_csv(episode_tables / f'{key}__timeseries.csv', _episode_timeseries(episode))
         _write_csv(episode_tables / f'{key}__action-metrics.csv', _action_metric_rows([episode]))
-        omitted.extend((f"{episode['episode_id']}: {value}" for value in _episode_figures(episode, episode_figures)))
-        _episode_action_metric_figure(episode, episode_figures)
+        if backend == "svg":
+            omitted.extend(_episode_svg(episode, episode_figures))
+        else:
+            omitted.extend((f"{episode['episode_id']}: {value}" for value in _episode_figures(episode, episode_figures)))
+            _episode_action_metric_figure(episode, episode_figures)
     if episode_id is None:
         overview_tables = stage / 'overview' / 'tables'
         overview_figures = stage / 'overview' / 'figures'
@@ -903,15 +939,20 @@ def render_isolated(record, stage: Path, *, episode_id=None):
         action_metric_summary = _action_metric_summary(action_metric_rows, scope='run', group_fields=('run_id', 'model_key', 'model_label', 'checkpoint'))
         action_metric_summary.extend(_action_metric_summary(action_metric_rows, scope='task', group_fields=('run_id', 'model_key', 'model_label', 'checkpoint', 'task_id')))
         _write_csv(overview_tables / 'action-metrics-summary.csv', action_metric_summary)
-        omitted.extend(_run_overview_figures(record, episodes, overview_figures))
+        if backend == "svg":
+            _svg_chart(overview_figures, "episode-outcomes", "Episode outcomes", "episode_outcomes", episodes)
+        else:
+            omitted.extend(_run_overview_figures(record, episodes, overview_figures))
     metadata = {'schema_version': EXPORT_METADATA_SCHEMA, 'export_type': 'isolated', 'source': {'run': record['run_id'], 'episodes': [item['episode_id'] for item in episodes], 'scope': 'episode' if episode_id is not None else 'run', 'canonical_integrity_sha256': record['integrity_sha256']}, 'experiment': record['identity']['experiment'], 'model': record['identity']['model'], 'checkpoint': record['identity']['checkpoint'], 'config': record['configuration'], 'template': {'id': template, 'engine_version': EXPORT_ENGINE_VERSION}, 'datetime': {'source_run_created_utc': record['created_at_utc'], 'exported_at_utc': _utc_now()}, 'omitted_figures': omitted}
+    metadata["figure_backend"] = backend
     _write_csv(stage / 'recorded-metrics.csv', _recorded_metric_rows([record]))
     metadata['metric_compatibility'] = record.get('metric_compatibility', [])
     (stage / 'index.html').write_text(render_isolated_index(stage, category='evaluate', metadata=metadata), encoding='utf-8')
     _atomic_json(stage / 'metadata.json', metadata)
 
 
-def render_grouped(records, stage: Path, *, group_name, experiment_scope=True):
+def render_grouped(records, stage: Path, *, group_name, experiment_scope=True, backend="auto"):
+    backend = figure_backend(backend)
     template = GROUPED_TEMPLATE
     selection = {'mode': 'manual', 'run_ids': [record['run_id'] for record in records]}
     episode_map = {record['run_id']: _episode_data(record) for record in records}
@@ -950,7 +991,15 @@ def render_grouped(records, stage: Path, *, group_name, experiment_scope=True):
     action_metric_summary.extend(_action_metric_summary(comparable_action_rows, scope='model', group_fields=('model_key', 'model_label', 'checkpoint')))
     action_metric_summary.extend(_action_metric_summary(comparable_action_rows, scope='group'))
     _write_csv(tables / 'action-metrics-summary.csv', action_metric_summary)
-    omitted = _group_figures(records, comparison_map, _run_summary(records, comparison_map), figures) if comparison_status == 'comparable' else [f'comparison figures omitted: {comparison_status}']
+    if comparison_status != "comparable":
+        omitted = [f"comparison figures omitted: {comparison_status}"]
+    elif backend == "svg":
+        omitted = [_SVG_NOTE]
+        for run_id, episodes in comparison_map.items():
+            _svg_chart(figures, f"{safe_key(run_id)}__episode-outcomes",
+                       f"Outcomes · {run_id[-16:]}", "episode_outcomes", episodes)
+    else:
+        omitted = _group_figures(records, comparison_map, _run_summary(records, comparison_map), figures)
     model_identities = []
     checkpoint_identities = []
     for record in records:
@@ -959,6 +1008,7 @@ def render_grouped(records, stage: Path, *, group_name, experiment_scope=True):
         if record['identity']['checkpoint'] not in checkpoint_identities:
             checkpoint_identities.append(record['identity']['checkpoint'])
     metadata = {'schema_version': EXPORT_METADATA_SCHEMA, 'export_type': 'grouped', 'source': {'group': group_name, 'runs': [record['run_id'] for record in records], 'selection': selection, 'canonical_integrity': {record['run_id']: record['integrity_sha256'] for record in records}}, 'experiment': [record['identity']['experiment'] for record in records], 'model': model_identities, 'checkpoint': checkpoint_identities, 'comparison': {'status': comparison_status, 'shared_task_ids': sorted(shared_tasks), 'compared_task_ids': comparison_tasks, 'task_ids_by_run': {run_id: sorted(tasks) for run_id, tasks in task_sets.items()}, 'incompatible_metric_ids': metric_conflicts, 'benchmark_suites': suites, 'comparison_basis': 'shared task IDs and compatible metric schemas'}, 'config': {'selection': selection, 'sources': {record['run_id']: record['configuration'] for record in records}}, 'template': {'id': template, 'engine_version': EXPORT_ENGINE_VERSION}, 'datetime': {'exported_at_utc': _utc_now()}, 'omitted_figures': omitted}
+    metadata["figure_backend"] = backend
     _write_csv(stage / 'recorded-metrics.csv', _recorded_metric_rows(records))
     metadata['metric_compatibility'] = {record['run_id']: record.get('metric_compatibility', []) for record in records}
     summary = build_evaluation_comparison(stage, metadata, models={record['run_id']: record['model'] for record in records}, labels={record['run_id']: _model_columns(record)['model_label'] for record in records})

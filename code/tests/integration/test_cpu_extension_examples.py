@@ -409,6 +409,33 @@ def test_engine_rollout_launch_binds_distinct_peers_and_devices(example_root, tm
     assert [(req.gpu_device, req.endpoint.port) for req in (first, second)] == [('2', 8040), ('4', 8041)]
     assert all('--persistent' in req.command for req in (first, second))
 
+    # A previous allocation left a store. Only the benchmark checks its
+    # contents. Exercise the managed path up to publication without services.
+    store = Path(env['OVLAB_ROLLOUT_STORE'])
+    (store / 'state.json').write_text('{}')
+    invocations = []
+
+    def offline_job(request, **kwargs):
+        invocations.append(request)
+        return SimpleNamespace(receipt={}, returncode=0)
+
+    class PublicationReached(Exception):
+        pass
+
+    def completed_run(self, root):
+        raise PublicationReached
+
+    from ovlab_benchctl.managed_jobs import ManagedJobs
+    monkeypatch.setattr(ManagedJobs, 'start', lambda *a, **k: pytest.fail('unexpected live policy'))
+    monkeypatch.setattr(engines, 'run_job', offline_job)
+    monkeypatch.setattr(engines.RolloutLaunch, 'completed_run', completed_run)
+    with pytest.raises(PublicationReached):
+        engine.run(plan)
+    validation, assembly = invocations
+    assert validation.name == 'ovlab-compatibility'
+    assert assembly.environment['OVLAB_ROLLOUT_ASSEMBLY_ONLY'] == '1'
+    assert json.loads(assembly.environment['OVLAB_ROLLOUT_POLICY_BACKEND'])['engine'] == 'docker'
+
 
 def test_slurm_cli_recovers_native_tcp_graph_after_warning(example_root, tmp_path):
     """Local scheduler, real CLI sessions, real policy peers and an interrupted graph."""

@@ -107,6 +107,26 @@ def _selection(**kwargs):
             "dependency_lock_sha256": "2" * 64, "image": "sha256:" + "3" * 64, **kwargs}
 
 
+def test_optional_runtime_configuration_participates_in_cache_identity(tmp_path):
+    class Adaptive(Module):
+        def resolve_render_config(self, request):
+            return {**request.config, "label": self.backend}
+
+    module = Adaptive()
+    request = _request(_evaluation(tmp_path / "runs/example"))
+    publisher = ReportPublisher(tmp_path / "exports")
+    outputs = []
+    for module.backend in ("compact", "extended", "compact"):
+        result = publisher.publish(module, request, selection=_selection())
+        outputs.append(result["build_id"])
+        target = Path(result["output"])
+        assert read_json(target / "manifest.json")["identity_inputs"]["config"]["label"] == module.backend
+        assert (target / "index.html").read_text() == module.backend
+        assert verify_report_bundle(target)["integrity"] == "verified"
+    assert outputs[0] == outputs[2] != outputs[1]
+    assert module.calls == 2
+
+
 def test_publisher_immutable_cache_identity_and_portable_locations(tmp_path):
     run = _training(tmp_path / "runs/train/fixture")
     before = file_inventory(run.root)

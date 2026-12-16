@@ -9,7 +9,7 @@ import time
 import uuid
 
 from ovlab_execution_sdk import ExecutionCompatibilityError
-from .execution_engines import ExecutionEngines
+from .execution_engines import ExecutionEngines, verified_command
 
 
 def engine_environment(engine_name, base, extra):
@@ -80,13 +80,6 @@ class ManagedJobs:
         token = uuid.uuid4().hex
         request = replace(request, name=request.name + '-' + token[:12], owner_token=token)
         engine = self.engines.get(engine_name)
-        command = engine.compile(request)
-        if not engine.available():
-            raise ExecutionCompatibilityError(f'execution engine {engine_name} is unavailable')
-        if hasattr(engine, 'verify_artifact'):
-            engine.verify_artifact(request.artifact)
-        if hasattr(engine, 'verify_runtime'):
-            engine.verify_runtime(request)
         from .site_execution import verify_site_mounts
         provenance = json.loads(request.environment.get('OVLAB_EXECUTION_BACKEND', '{}'))
         verify_site_mounts(provenance.get('site'))
@@ -96,21 +89,20 @@ class ManagedJobs:
             if not source.exists() or any(not (source / name).is_file() or
                     not (source / name).resolve().is_relative_to(source.resolve()) for name in mount.required_files):
                 raise ExecutionCompatibilityError(f'required execution resource is missing: {source}')
-        values = engine_environment(engine_name, self.environment, command.environment)
-        process = self.popen(command.arguments, env=values, start_new_session=True, stdout=stdout, stderr=stderr, text=True)
-        job = ManagedJob(engine_name, engine, request, process, command, time.time_ns())
-        try:
-            yield job
-        finally:
+        with verified_command(engine_name, engine, request, self.environment) as command:
+            values = engine_environment(engine_name, self.environment, command.environment)
+            process = self.popen(command.arguments, env=values, start_new_session=True, stdout=stdout, stderr=stderr, text=True)
+            job = ManagedJob(engine_name, engine, request, process, command, time.time_ns())
             try:
-                if hasattr(engine, 'cleanup'):
-                    engine.cleanup(request, environment=values, runner=self.runner)
+                yield job
             finally:
-                _terminate(process)
-                job.finished_ns = time.time_ns()
-                if hasattr(engine, 'verify_artifact'):
-                    engine.verify_artifact(request.artifact)
-                verify_site_mounts(provenance.get('site'))
+                try:
+                    if hasattr(engine, 'cleanup'):
+                        engine.cleanup(request, environment=values, runner=self.runner)
+                finally:
+                    _terminate(process)
+                    job.finished_ns = time.time_ns()
+                    verify_site_mounts(provenance.get('site'))
 
     def run(self, engine_name, request, *, stdout=None, stderr=None, timeout=None):
         captured = {}

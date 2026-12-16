@@ -61,6 +61,35 @@ The Leonardo tests below also cover scheduler warnings and GPU/EGL assignment.
 Verify cancellation and recovery from abrupt node loss before a long
 experiment. Remote staging and monitoring remain site operations.
 
+## Reducing startup and recovery I/O
+
+* The [node-local staging guide](HPC_STAGING.md) covers the optional
+  `OVLAB_SIF_CACHE=job` setting and an example for staging Python packages.
+  Keep the canonical run, unit store, recovery state and locks on shared storage.
+* On Slurm, OVLAB writes each new rollout unit as a manifest and an uncompressed
+  ZIP containing JSON, JSONL and NPY entries. Outside Slurm, separate files
+  remain the default. Set `OVLAB_ROLLOUT_STORAGE=files` or `packed` to choose
+  explicitly. A store can contain both formats. The canonical evaluation
+  layout stays the same. Upgrade all readers before enabling packed units.
+* On resume, the independent engine asks the benchmark worker to verify and
+  assemble the store before starting policy services. It starts services
+  only if units are missing. Corrupt evidence or a changed execution identity
+  stops the operation. Native TCP can assemble a complete store without
+  endpoints. Custom launch scripts that start models in advance must defer
+  that step to benefit. The managed path still reserves its requested GPUs,
+  checks the execution artifacts and runs the benchmark container.
+* For multi-GPU EGL, LIBERO plugin `392fd06` and the matching benchmark SDK
+  use the worker allocation even with a fixed renderer default. The
+  [local registry](../plugins/README.md) can select this checkout. See the
+  [CLI guide](../code/apps/benchctl/CLI_README.md#resume-a-workflow-and-distribute-evaluation)
+  for compatibility with the earlier plugin.
+
+Local checks using the four saved Leonardo units reduced staged files from
+316 to 8. Separate-file and packed offline assembly each reproduced all 304
+canonical NPY files byte for byte. No new episodes were executed. These
+counts measure file layout and correctness. Cluster startup time and shared
+filesystem throughput with the changes remain unmeasured.
+
 ## Leonardo orchestration checks
 
 These debug jobs on 2026-12-16 used OVLAB `f49910f` in a private scratch directory on
@@ -108,10 +137,11 @@ with `--warning-seconds 95 --max-segments 2` and no GPU request.
   another node using the existing evaluation receipt. A local
   `ovlab run --verify` checked 57 files and three episodes in one run.
 
-Provision reporting dependencies on compute nodes even when the experiment
-disables automatic reports. This native workflow invokes report publication
-after evaluation. The scheduler test exercised a clean pause before the
-first episode. The separate DDP test raised its signal inside the trainer.
+The native workflow publishes an isolated export even with automatic HTML
+reports disabled. The updated [standard module](../REPORTING.md) supports
+compact SVG output when Matplotlib is absent. The scheduler test exercised
+a clean pause before the first episode. The separate DDP test raised its
+signal inside the trainer.
 
 ### Two OpenVLA services and two LIBERO workers
 

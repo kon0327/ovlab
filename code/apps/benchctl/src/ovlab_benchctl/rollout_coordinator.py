@@ -16,6 +16,19 @@ from ovlab_execution_sdk import Endpoint, ExecutionCompatibilityError
 from .policy_plugins import with_registry
 
 
+class RolloutWorkersRequired(RuntimeError):
+    """A managed assembly-only invocation found unfinished units."""
+
+    exit_code = 76
+
+
+def storage_mode(environment):
+    mode = environment.get("OVLAB_ROLLOUT_STORAGE", "packed" if environment.get("SLURM_JOB_ID") else "files")
+    if mode not in ("packed", "files"):
+        raise ExecutionCompatibilityError("OVLAB_ROLLOUT_STORAGE must be files or packed")
+    return mode
+
+
 def _count(environment, key, *, default=None, maximum=None):
     value = environment.get(key, default)
     if (not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,8}", value)
@@ -36,6 +49,7 @@ class RolloutLaunch:
         """For managed peers, allocate successive ports from the policy binding."""
         if "OVLAB_ROLLOUT_WORKERS" not in environment:
             return None
+        storage_mode(environment)
         count = _count(environment, "OVLAB_ROLLOUT_WORKERS", maximum=64)
         block = _count(environment, "OVLAB_ROLLOUT_BLOCK_SIZE", default="1")
         store = Path(environment.get("OVLAB_ROLLOUT_STORE", ""))
@@ -60,6 +74,8 @@ class RolloutLaunch:
                 endpoints = ()
         except (ValueError, TypeError) as exc:
             raise ExecutionCompatibilityError(f"invalid rollout endpoints: {exc}") from exc
+        if not endpoints and not peers and (store / "state.json").is_file():
+            return cls(store, block, (), ())
         if (len(endpoints) != count or any(ep.transport != "tcp" or ep.host in {"0.0.0.0", "::"}
                                           or ep.protocol != "ovlab-policy-rpc/2.0.0"
                                           for ep in endpoints)):
@@ -129,6 +145,14 @@ def stable_backend(value):
     return json.dumps(backend, sort_keys=True, separators=(",", ":"))
 
 
+def stable_handshake(handshake):
+    """Keep live and recorded TCP identities independent of scheduler placement."""
+    versions = dict(handshake["runtime_versions"])
+    if backend := versions.get("deployment_execution_backend"):
+        versions["deployment_execution_backend"] = stable_backend(backend)
+    return {**handshake, "runtime_versions": versions}
+
+
 def _bind_state(app, config, launch, prepared, *, initialize=False):
     from ovlab_core.contracts import RunId
     from ovlab_runner import FilesystemRolloutUnitStore, plan_rollout_units
@@ -162,8 +186,9 @@ def _bind_state(app, config, launch, prepared, *, initialize=False):
     units = plan_rollout_units(plan, block_size=launch.block_size)
     if (launch.store / "units").is_symlink():
         raise ExecutionCompatibilityError("rollout units directory cannot be a symlink")
-    store = FilesystemRolloutUnitStore(launch.store / "units", plan, execution_sha256=digest(state))
-    return prepared, units, store
+    store = FilesystemRolloutUnitStore(launch.store / "units", plan, execution_sha256=digest(state),
+                                       storage=storage_mode(app.environment))
+    return prepared, units, store, state["policy_sha256"]
 
 
 def _worker_device(index, environment):
@@ -185,7 +210,7 @@ def _run_worker(app, launch, config, output_root, local_profile, rank, indices):
     from .benchmark_plugins import worker_runtime
 
     prepared = app._prepare_evaluation(config, output_root=output_root, local_profile=local_profile)
-    prepared, units, store = _bind_state(app, config, launch, prepared)
+    prepared, units, store, _ = _bind_state(app, config, launch, prepared)
     device = _worker_device(launch.devices[rank], app.environment) if launch.devices else None
     with worker_runtime(app, prepared, config, local_profile, device) as worker:
         for index in indices:
@@ -247,23 +272,31 @@ def coordinate(app, launch, config, output_root, local_profile):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ExecutionCompatibilityError("another rollout coordinator owns this store") from exc
-        prepared, units, store = _bind_state(app, config, launch, prepared, initialize=True)
+        prepared, units, store, policy_sha = _bind_state(app, config, launch, prepared, initialize=True)
         run = FilesystemRunArtifactStore(prepared.root)._run_path(prepared.plan.run_context.run_id)
         marker = launch.store / "completed.json"
         if run.is_symlink() or marker.is_symlink() or (marker.exists() and not run.is_dir()):
             raise ExecutionCompatibilityError("invalid completed rollout location")
         if not run.exists():
-            launch.check_peer_aliases()
             pending = [i for i, unit in enumerate(units) if not store.verify(unit)]
-            _dispatch(app, launch, config, output_root, local_profile, pending)
-            from .benchmark_plugins import worker_runtime
-            device = _worker_device(launch.devices[0], app.environment) if launch.devices else None
-            with worker_runtime(app, prepared, config, local_profile, device) as assembler:
-                runner = app._evaluation_runner(assembler, config, endpoint=launch.endpoints[0])
-                try:
-                    runner.run_from_units(store, block_size=launch.block_size)
-                finally:
-                    runner.close()
+            if not pending:
+                from .rollout_assembly import assemble
+                assemble(prepared, store, launch, policy_sha, app.environment.get("OVLAB_ROLLOUT_POLICY_BACKEND"))
+            else:
+                if app.environment.get("OVLAB_ROLLOUT_ASSEMBLY_ONLY") == "1":
+                    raise RolloutWorkersRequired("unfinished rollout units require live policy services")
+                if not launch.endpoints:
+                    raise ExecutionCompatibilityError("unfinished rollout units require TCP policy endpoints")
+                launch.check_peer_aliases()
+                _dispatch(app, launch, config, output_root, local_profile, pending)
+                from .benchmark_plugins import worker_runtime
+                device = _worker_device(launch.devices[0], app.environment) if launch.devices else None
+                with worker_runtime(app, prepared, config, local_profile, device) as assembler:
+                    runner = app._evaluation_runner(assembler, config, endpoint=launch.endpoints[0])
+                    try:
+                        runner.run_from_units(store, block_size=launch.block_size)
+                    finally:
+                        runner.close()
         manifest = verify_evaluation_run(run)
         if (manifest["status"] != "completed" or manifest.get("plan_hash") != prepared.plan.hash
                 or manifest.get("rollout_units", {}).get("execution_sha256") != store.execution_sha256):

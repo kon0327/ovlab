@@ -32,8 +32,15 @@ recomputes a missing metric.
 | `episode_id` | Select one evaluation episode for an isolated export. |
 | `group_name` | Name a grouped export using a portable identifier. |
 | `comparison_mode` | Preserve experiment-scoped shared-task comparison or strict standalone compatibility. |
+| `figure_backend` | Select `auto` (default), `svg` or `matplotlib` for evaluation exports. |
 | `presentation` | Override packaged report sections, chart builders, boolean display options and evaluation key-parameter lookups. |
 | `training_key_parameters` | Supply declarative training key-parameter lookups, or retain the packaged defaults. |
+
+Automatic mode uses the compact SVG charts if Matplotlib is absent. Both
+backends publish the same numerical tables. The package extra `figures`
+provides full PNG/PDF plots. The selected backend participates in the
+derived build identity. Training exports and workflow overviews keep their
+own rendering paths.
 
 Presentation overrides retain profile `standard` and the packaged
 `benchmark/task-v1` template. Local template paths, imports and executable

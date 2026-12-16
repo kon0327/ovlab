@@ -7,6 +7,7 @@ mounted read-only by the worker; before/after checks also detect accidental writ
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 import fcntl
 import os
 from pathlib import Path
@@ -170,6 +171,11 @@ class ReportPublisher:
                 prepared = ReportRequest(**args)
                 definition = module.describe()
                 _check_compatibility(definition, prepared.runs, prepared.profile_id, prepared.output_kinds)
+                resolve = getattr(module, "resolve_render_config", None)
+                if resolve is not None:
+                    effective = resolve(prepared)
+                    if effective is not prepared.config:
+                        prepared = replace(prepared, config=module.normalize_config(effective, "report.config"))
                 sources, source_count, source_bytes = [], 0, 0
                 for run in prepared.runs:
                     actual = (open_training_run(run.root) if run.category == "train"

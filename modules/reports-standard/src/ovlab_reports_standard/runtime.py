@@ -88,9 +88,11 @@ def _render_one(kind, views, stage, settings, context, *, artifact_prefix=""):
                     if metric.get("scope") == "episode" and metric.get("episode_id") == settings["episode_id"]]
             record["metric_compatibility"] = _metric_compatibility(record["recorded_metric_results"])
         if kind == "isolated":
-            render_isolated(records[0], stage, episode_id=settings["episode_id"])
+            render_isolated(records[0], stage, episode_id=settings["episode_id"],
+                            backend=settings.get("figure_backend", "auto"))
         else:
             render_grouped(records, stage, group_name=settings["group_name"] or "comparison",
+                           backend=settings.get("figure_backend", "auto"),
                            experiment_scope=settings["comparison_mode"] == "experiment")
     overview_href = context.get("overview_href")
     if overview_href is not None:

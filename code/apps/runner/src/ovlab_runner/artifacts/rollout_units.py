@@ -1,8 +1,10 @@
 """Atomic, checked storage for completed rollout units outside canonical runs."""
 
+from contextlib import nullcontext
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZIP_STORED, ZipFile
 
 from ovlab_core.artifact_identity import SHA256_RE, atomic_json
 from ovlab_core.contracts import EpisodeTerminalStatus, EpisodeTrace
@@ -14,6 +16,7 @@ from .codec import TraceCodec
 
 
 _MANIFEST = "unit.json"
+_ARCHIVE = "traces.zip"
 _TERMINAL_OUTCOMES = {EpisodeTerminalStatus.SUCCESS, EpisodeTerminalStatus.FAILURE, EpisodeTerminalStatus.TIME_LIMIT}
 
 
@@ -26,7 +29,10 @@ def _validate_runtime(runtime, identity):
 class FilesystemRolloutUnitStore:
     """Use a separate staging root and the same immutable plan for every worker."""
 
-    def __init__(self, root, plan, *, execution_sha256: str):
+    def __init__(self, root, plan, *, execution_sha256: str, storage="files"):
+        if storage not in ("files", "packed"):
+            raise ArtifactError("rollout storage must be files or packed")
+        self.storage = storage
         if not isinstance(execution_sha256, str) or not SHA256_RE.fullmatch(execution_sha256):
             raise ArtifactError("rollout units require a verified execution SHA-256 identity")
         self.root = Path(root)
@@ -53,6 +59,11 @@ class FilesystemRolloutUnitStore:
             raise ArtifactError("stored rollout unit belongs to another execution identity")
         _validate_runtime(manifest.get("runtime"), manifest.get("runtime_identity"))
         verify_inventory(path, manifest.get("files"), exact=True, exclude=(_MANIFEST,))
+        storage = manifest.get("storage", "files")
+        packed = storage == "packed"
+        if (storage not in ("files", "packed") or packed != (path / _ARCHIVE).is_file()
+                or (packed and len(manifest["files"]) != 1)):
+            raise ArtifactError("rollout unit storage differs from its manifest")
         return path, manifest, checksum
 
     def verify(self, unit) -> bool:
@@ -72,10 +83,21 @@ class FilesystemRolloutUnitStore:
         verified = self._verified_unit(unit, expected_manifest_sha256)
         if verified is None:
             return None
-        path, _, _ = verified
+        path, manifest, _ = verified
+        packed = manifest.get("storage") == "packed"
         try:
-            traces = tuple(self.codec.decode(path / str(index))
-                           for index in range(unit.start_index, unit.stop_index))
+            with ZipFile(path / _ARCHIVE) if packed else nullcontext() as archive:
+                if packed:
+                    # Read only streams by name. Never extract worker-controlled paths.
+                    names = archive.namelist()
+                    if len(names) != len(set(names)) or any(
+                            member.compress_type != ZIP_STORED or member.file_size != member.compress_size
+                            or member.flag_bits & 1 or Path(member.filename).is_absolute()
+                            or ".." in Path(member.filename).parts for member in archive.infolist()):
+                        raise ArtifactError("invalid packed rollout entries")
+                base = Path() if packed else path
+                traces = tuple(self.codec.decode(base / str(index), archive=archive)
+                               for index in range(unit.start_index, unit.stop_index))
         except Exception as exc:
             raise ArtifactError("cannot decode stored rollout unit traces") from exc
         self._validate_traces(unit, traces)
@@ -93,8 +115,12 @@ class FilesystemRolloutUnitStore:
         self.root.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=f".{unit.unit_id}.", dir=self.root) as temporary:
             staging = Path(temporary) / "unit"
-            for trace in traces:
-                self.codec.encode(trace, staging / str(trace.episode_context.rollout_index))
+            staging.mkdir()
+            packed = self.storage == "packed"
+            with ZipFile(staging / _ARCHIVE, "x") if packed else nullcontext() as archive:
+                base = Path() if packed else staging
+                for trace in traces:
+                    self.codec.encode(trace, base / str(trace.episode_context.rollout_index), archive=archive)
             files = file_inventory(staging)
             for record in files:
                 with (staging / record["path"]).open("rb") as stream:
@@ -102,6 +128,7 @@ class FilesystemRolloutUnitStore:
             for directory in sorted((path for path in staging.rglob("*") if path.is_dir()), reverse=True):
                 _sync_directory(directory)
             atomic_json(staging / _MANIFEST, {
+                **({"storage": "packed"} if packed else {}),
                 "unit": unit.canonical(), "execution_sha256": self.execution_sha256, "files": files,
                 "runtime": runtime, "runtime_identity": runtime_identity,
             })
