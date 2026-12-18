@@ -30,7 +30,7 @@ from .registry import with_registry
 from .workflow_plan import (
     PLAN_SCHEMA, RESULT_SCHEMA, SCHEMA, ExperimentExecutionError, ExperimentIntegrityError,
     ExperimentSpecError, _COMPONENTS, _COMPONENT_DIRS, _DEFAULT_WORKERS, _MAX_WORKERS, _PHASES, _SAFE,
-    _dependency_graph, _field_sources, _merge, _object_pairs, _read_spec, _read_spec_source, _safe_id,
+    _dependency_graph, _field_sources, _merge, _read_spec, _read_spec_source, _safe_id,
     _spec_hash, _topological_steps, _validate_node, _visit, _write_json,
 )
 from ovlab_core.experiment_scope import ExperimentScope
@@ -633,39 +633,20 @@ class ExperimentWorkflow:
                     "side_effects_performed": False}
         from .workflow_resume import snapshots
         spec, plan, result = snapshots(experiment)
-        migrated = plan.get("migration_only") is True
         if (plan.get("schema_version") != PLAN_SCHEMA or result.get("schema_version") != RESULT_SCHEMA or
                 plan.get("experiment_id") != experiment.name or result.get("experiment_id") != experiment.name):
             raise ExperimentIntegrityError("experiment metadata identity or specification hash does not match")
-        if "plan_sha256" in result and result["plan_sha256"] != _spec_hash(plan):
-            raise ExperimentIntegrityError("experiment plan digest does not match")
-        if migrated:
-            path = experiment / ".experiment" / "migration.json"
-            if path.is_symlink() or not path.is_file():
-                raise ExperimentIntegrityError("migration record is unavailable or a symbolic link")
-            try:
-                migration = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_object_pairs)
-            except (OSError, ValueError, ExperimentSpecError) as exc:
-                raise ExperimentIntegrityError("invalid migration record") from exc
-            if (not isinstance(migration, dict) or migration != result.get("migration") or
-                    migration.get("schema_version") != "ovlab.experiment-migration/v1" or
-                    spec.get("id") != experiment.name or not isinstance(result.get("nodes"), dict) or
-                    set(result["nodes"]) != {""} or not isinstance(result["nodes"][""], dict) or
-                    len(result["nodes"][""]) != 1):
-                raise ExperimentIntegrityError("migration metadata is inconsistent")
-            steps = [{"node": "", "phase": phase} for phase in result["nodes"][""]]
-        else:
-            if plan.get("spec_hash") != _spec_hash(spec) or result.get("spec_hash") != plan.get("spec_hash"):
-                raise ExperimentIntegrityError("experiment specification hash does not match")
-            steps = plan.get("steps")
-        if result.get("status") != ("migrated" if migrated else "completed"):
+        if result.get("plan_sha256") != _spec_hash(plan):
+            raise ExperimentIntegrityError("experiment plan digest does not match or is missing")
+        if plan.get("spec_hash") != _spec_hash(spec) or result.get("spec_hash") != plan.get("spec_hash"):
+            raise ExperimentIntegrityError("experiment specification hash does not match")
+        if result.get("status") != "completed":
             raise ExperimentIntegrityError(f"experiment {experiment.name!r} is not completed ({result.get('status', 'unknown')})")
-        return self._verify_records(experiment, spec, plan, result, steps, migration if migrated else None)
+        return self._verify_records(experiment, spec, plan, result, plan.get("steps"))
 
-    def _verify_records(self, experiment, spec, plan, result, steps, migration=None):
+    def _verify_records(self, experiment, spec, plan, result, steps):
         from .run_references import resolve_run_reference_tree
         runs_root = experiment.parent
-        migrated = migration is not None
         if not isinstance(steps, list) or not steps or not isinstance(result.get("nodes"), dict):
             raise ExperimentIntegrityError("experiment has no valid phase inventory")
         checked, expected = [], set()
@@ -738,10 +719,6 @@ class ExperimentWorkflow:
                 raise ExperimentIntegrityError(f"recorded phase is not completed: {node or '<root>'} {phase}")
             if phase == "train" and "document" in configured:
                 training_profiles[node] = configured["document"]
-            if migrated:
-                from .experiment_migration import _inventory
-                if _inventory(resolved.path) != migration.get("source_inventory"):
-                    raise ExperimentIntegrityError("migrated run no longer matches its original inventory")
             checked.append({"node": node, "phase": phase, **verification})
         actual = set()
         for node, records in result["nodes"].items():

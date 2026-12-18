@@ -190,6 +190,7 @@ def stored_experiment(tmp_path):
                  'result': {'schema_version': 'ovlab.experiment-result/v1', 'experiment_id': instance,
                             'spec_hash': _spec_hash(spec), 'status': 'completed',
                             'nodes': {'model/task': {'evaluate': {'run_id': run.name}}}}}
+    documents['result']['plan_sha256'] = _spec_hash(documents['plan'])
     for name, document in documents.items():
         (metadata / f'{name}.json').write_text(json.dumps(document))
     return tmp_path, root, run
@@ -261,34 +262,33 @@ def test_instance_hash_rejects_collisions_and_symbolic_links(tmp_path):
         find_experiment(runs, 'link')
 
 
-def test_migrated_instances_verify_original_inventory_and_report_by_hash(stored_experiment):
-    from ovlab_benchctl.experiment_migration import _inventory
-    data, root, run = stored_experiment
-    destination = root / 'evaluate' / run.name
-    run.rename(destination)
-    metadata = root / '.experiment'
-    migration = {'schema_version': 'ovlab.experiment-migration/v1',
-                 'source_inventory': _inventory(destination)}
-    spec = {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow',
-            'reporting': {'config': 'module://reports-standard/report/workflow.yaml'}, 'id': root.name,
-            'name': 'Migrated evaluation', 'execute': []}
-    plan = {'schema_version': 'ovlab.experiment-plan/v1', 'experiment_id': root.name,
-            'nodes': [{'id': root.name, 'path': ''}], 'steps': [], 'migration_only': True}
-    result = {'schema_version': 'ovlab.experiment-result/v1', 'experiment_id': root.name,
-              'status': 'migrated', 'migration': migration,
-              'nodes': {'': {'evaluate': {'run_id': run.name, 'status': 'completed'}}}}
-    for name, document in {'spec': spec, 'plan': plan, 'result': result, 'migration': migration}.items():
-        (metadata / f'{name}.json').write_text(json.dumps(document))
-    workflow = ExperimentWorkflow(ROOT, environment={'OVLAB_DATA_ROOT': str(data)})
-    assert workflow.verify('24265044c1')['status'] == 'verified'
-    def worker(args, **kwargs):
-        return SimpleNamespace(returncode=0, stdout=json.dumps({'status': 'success', 'result': {'output': '/exports/one'}}))
-    reported = generate_report('24265044c1', repository_root=ROOT, environment=workflow.environment, runner=worker,
-                               config='module://reports-standard/report/workflow.yaml')
-    assert reported['source_type'] == 'experiment' and len(reported['exports']) == 1
-    migration['source_inventory']['sha256'] = '0' * 64
-    result['migration'] = migration
-    (metadata / 'migration.json').write_text(json.dumps(migration))
-    (metadata / 'result.json').write_text(json.dumps(result))
-    with pytest.raises(ExperimentIntegrityError, match='original inventory'):
-        workflow.verify('24265044c1')
+def test_migration_record_cannot_replace_completed_workflow_evidence(stored_experiment):
+    from ovlab_benchctl.report_auto import ReportSelectionError
+
+    data, root, _ = stored_experiment
+    metadata = root / ".experiment"
+    plan = json.loads((metadata / "plan.json").read_text())
+    plan["migration_only"] = True
+    result = json.loads((metadata / "result.json").read_text())
+    result["plan_sha256"] = _spec_hash(plan)
+    (metadata / "plan.json").write_text(json.dumps(plan))
+    (metadata / "result.json").write_text(json.dumps(result))
+    workflow = ExperimentWorkflow(ROOT, environment={"OVLAB_DATA_ROOT": str(data)})
+    with pytest.raises(ExperimentIntegrityError, match="migration-only"):
+        workflow.verify(root.name)
+    with pytest.raises(ExperimentIntegrityError, match="migration-only"):
+        workflow.resume(root.name, dry_run=True)
+    with pytest.raises(ReportSelectionError, match="invalid experiment plan"):
+        generate_report(root.name, repository_root=ROOT, environment=workflow.environment,
+                        config="module://reports-standard/report/workflow.yaml",
+                        runner=lambda *a, **k: pytest.fail("worker launched"))
+
+
+def test_verification_rejects_missing_plan_digest(stored_experiment):
+    data, root, _ = stored_experiment
+    path = root / ".experiment/result.json"
+    result = json.loads(path.read_text())
+    result.pop("plan_sha256")
+    path.write_text(json.dumps(result))
+    with pytest.raises(ExperimentIntegrityError, match="plan digest"):
+        ExperimentWorkflow(ROOT, environment={"OVLAB_DATA_ROOT": str(data)}).verify(root.name)

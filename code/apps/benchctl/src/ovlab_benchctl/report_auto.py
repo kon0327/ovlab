@@ -32,7 +32,7 @@ def _experiment(runs: Path, reference: str):
         raise ReportSelectionError(f"cannot read experiment result: {manifest}") from exc
     if not isinstance(result, dict) or result.get("experiment_id") != directory.name or not isinstance(result.get("nodes"), dict):
         raise ReportSelectionError(f"invalid experiment result: {manifest}")
-    if result.get("status") not in {"completed", "migrated"}:
+    if result.get("status") != "completed":
         raise ReportSelectionError(f"experiment {directory.name!r} is not completed ({result.get('status', 'unknown')})")
     plan_path = directory / ".experiment" / "plan.json"
     if not plan_path.is_file() or plan_path.is_symlink():
@@ -41,19 +41,8 @@ def _experiment(runs: Path, reference: str):
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ReportSelectionError(f"cannot read experiment plan: {plan_path}") from exc
-    if not isinstance(plan, dict):
+    if not isinstance(plan, dict) or "migration_only" in plan:
         raise ReportSelectionError(f"invalid experiment plan: {plan_path}")
-    if plan.get("migration_only") is True:
-        records = result.get("nodes", {}).get("")
-        migration = result.get("migration")
-        if (result.get("status") != "migrated" or not isinstance(records, dict) or len(records) != 1 or
-                any(not isinstance(record, dict) or record.get("status") != "completed" for record in records.values()) or
-                not isinstance(migration, dict) or migration.get("schema_version") != "ovlab.experiment-migration/v1"):
-            raise ReportSelectionError("migrated experiment has no completed canonical run")
-        plan = {**plan, "id": directory.name,
-                "nodes": [{"id": directory.name, "path": "", "children": []}]}
-    elif result.get("status") != "completed":
-        raise ReportSelectionError("experiment is not completed")
     if (plan.get("experiment_id") != directory.name or
             not isinstance(plan.get("nodes"), list) or not isinstance(plan.get("id"), str)):
         raise ReportSelectionError(f"invalid experiment plan: {plan_path}")

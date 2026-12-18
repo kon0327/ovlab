@@ -51,7 +51,11 @@ def _read(path):
 
 
 def snapshots(experiment):
-    return tuple(_read(experiment / ".experiment" / (name + ".json")) for name in ("spec", "plan", "result"))
+    spec, plan, result = (_read(experiment / ".experiment" / (name + ".json"))
+                          for name in ("spec", "plan", "result"))
+    if "migration_only" in plan:
+        raise ExperimentIntegrityError("migration-only plans cannot verify or resume a workflow")
+    return spec, plan, result
 
 
 def evidence_digest(path, phase):
@@ -279,7 +283,7 @@ def resume_workflow(workflow, reference, *, dry_run, sequential, max_workers, ex
                 "cannot safely resume a legacy or incomplete experiment without plan digest and rollout settings")
         if (plan.get("schema_version") != PLAN_SCHEMA or result.get("schema_version") != RESULT_SCHEMA or
                 plan.get("experiment_id") != experiment.name or result.get("experiment_id") != experiment.name or
-                plan.get("migration_only") or plan.get("spec_hash") != _spec_hash(spec) or
+                plan.get("spec_hash") != _spec_hash(spec) or
                 result.get("spec_hash") != plan["spec_hash"] or result.get("plan_sha256") != _spec_hash(plan) or
                 result.get("status") not in ("running", "failed", "interrupted", "completed") or
                 result.get("runs_root") != str(experiment) or result.get("exports_root") != str(export) or

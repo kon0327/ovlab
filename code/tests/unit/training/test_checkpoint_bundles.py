@@ -311,29 +311,6 @@ def test_quic_action_head_bundle_verifies_both_tensor_files(tmp_path):
         store.verify(checkpoint_id)
 
 
-def test_checkpoint_migration_dry_run_and_apply(tmp_path):
-    import subprocess
-    import sys
-
-    store = CheckpointBundleStore(tmp_path)
-    finalized = store.finalize(_context(tmp_path))
-    checkpoint_id = finalized["checkpoint_id"]
-    local = Path(finalized["checkpoint_path"])
-    legacy = tmp_path / "checkpoints" / checkpoint_id
-    local.chmod(0o755)
-    local.rename(legacy)
-    script = ROOT / "deploy/scripts/migrate-checkpoint-layout.py"
-    base = [sys.executable, str(script), "--model-data-root", str(tmp_path)]
-    planned = subprocess.run(base, text=True, capture_output=True, check=False)
-    assert planned.returncode == 0 and "Dry run" in planned.stdout
-    assert legacy.is_dir() and not local.exists()
-    moved = subprocess.run([*base, "--apply"], text=True, capture_output=True, check=False)
-    assert moved.returncode == 0, moved.stderr
-    assert local.is_dir() and not legacy.exists()
-    assert (tmp_path / "checkpoints/others").is_dir()
-    assert store.verify(checkpoint_id)["status"] == "verified"
-
-
 @pytest.mark.parametrize("export_format", ["bundle", "tar"])
 def test_checkpoint_export_round_trip_and_refuses_overwrite(tmp_path, export_format):
     import tarfile

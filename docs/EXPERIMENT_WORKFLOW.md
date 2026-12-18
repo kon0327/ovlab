@@ -213,26 +213,6 @@ recorded training metrics. New browser reports live in `html/<run>/<build>`;
 isolated and grouped exports are independently versioned. Historical
 `interactive`/`derived` bundles remain readable and verifiable.
 
-Legacy flat runs can be migrated into experiment folders, one old run per
-experiment. The migration copies canonical bytes first and preserves old
-isolated exports under `isolated/<run-id>--legacy`; fresh isolated exports use
-the ordinary `isolated/<run-id>` path. Historical cross-run grouped exports
-are kept under `exports/legacy-comparisons/` without assigning them to a new
-model or task group.
-
-```bash
-python -m ovlab_benchctl.experiment_migration preview --data-root /path/to/ovlab-data
-python -m ovlab_benchctl.experiment_migration apply --data-root /path/to/ovlab-data
-# Publish selected module reports for migrated runs before finalizing.
-# Example: ovlab report publish RUN --config module://reports-standard/report/default.yaml
-# Training: ovlab train report RUN --config module://reports-standard/report/training.yaml
-python -m ovlab_benchctl.experiment_migration finalize --data-root /path/to/ovlab-data
-python -m ovlab_benchctl.experiment_migration cleanup --data-root /path/to/ovlab-data
-```
-
-`preview` is read-only. `apply` copies and verifies each run and export, writes
-`experiment-migration-v1.json`, and leaves all original paths intact.
-`finalize` verifies the new reports, then moves exact old paths to a reversible
-quarantine. `cleanup` verifies again before removing the quarantine and empty
-shared legacy folders. The manifest includes each absolute destination run
-path, report requirement, source export paths and interactive output root.
+Workflow verification requires the result's `plan_sha256` to match the saved
+plan. Migration-only records are unsupported. For historical data see
+[archived conversion tools](../DATA_MANAGEMENT.md#archived-conversion-tools).
