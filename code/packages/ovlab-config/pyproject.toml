@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ovlab-config"
+version = "0.2.0"
+description = "Strict YAML and document validation for OVLAB configuration"
+readme = "README.md"
+authors = [{ name = "Jiří Konečný" }]
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]

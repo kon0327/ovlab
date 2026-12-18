@@ -1,5 +1,6 @@
-"""Core error boundary for the SDK's public strict configuration parser."""
-from ovlab_policy_sdk import strict_yaml as _yaml
+"""Translate strict YAML failures into host configuration errors."""
+from ovlab_config import strict_yaml as _yaml
+
 from .errors import StrictYamlError
 
 

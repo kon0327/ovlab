@@ -128,7 +128,7 @@ def test_control_selection_and_immutable_bindings_are_stdlib_only(selected):
 import importlib.abc,json,sys
 class Reject(importlib.abc.MetaPathFinder):
  def find_spec(self,fullname,path=None,target=None):
-  if fullname.split('.')[0] in {'numpy','torch','ovlab_core','ovlab_runner','ovlab_metrics'}:
+  if fullname.split('.')[0] in {'numpy','torch','ovlab_core','ovlab_runner','ovlab_metrics','ovlab_policy_sdk'}:
    raise AssertionError('runtime import: '+fullname)
 sys.meta_path.insert(0,Reject())
 from ovlab_benchctl.metric_selection import resolve_metric_selection
