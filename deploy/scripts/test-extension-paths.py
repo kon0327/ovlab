@@ -3,6 +3,7 @@ import argparse
 from io import BytesIO
 from pathlib import Path
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -45,6 +46,27 @@ def stage_quic(source, workspace, catalog):
     return paths
 
 
+def stage_registry(workspace, source_root, registry_path):
+    """Rebase explicitly selected development projects without copying personal trees."""
+    catalog = ExtensionCatalog(source_root, registry_path=registry_path, offline=True)
+    document = catalog.document
+    for name, project in document["projects"].items():
+        source = project["source"]
+        if source["kind"] != "local":
+            continue
+        origin = catalog.project_root(name)
+        if origin.is_relative_to(catalog.root):
+            staged = workspace / origin.relative_to(catalog.root)
+            if (staged / project.get("manifest", "extension.json")).is_file():
+                source["path"] = str(staged)
+                continue
+        source["path"] = str(origin)
+    target = workspace / "configs/.pytest-registry.json"
+    with target.open("x", encoding="utf-8") as stream:
+        json.dump(document, stream)
+    return target
+
+
 def extension_paths(workspace, stage_from=None, *, quic=False):
     catalog = ExtensionCatalog(workspace, offline=True)
     source = ExtensionCatalog(stage_from, document=catalog.document, offline=True) if stage_from else catalog
@@ -80,5 +102,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage-from", type=Path)
     parser.add_argument("--quic", action="store_true")
+    parser.add_argument("--registry-from", type=Path)
     args = parser.parse_args()
+    if args.registry_from:
+        if not args.stage_from:
+            parser.error("--registry-from requires --stage-from")
+        stage_registry(ROOT, args.stage_from, args.registry_from)
     print(os.pathsep.join(map(str, extension_paths(ROOT, args.stage_from, quic=args.quic))))

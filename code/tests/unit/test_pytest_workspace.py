@@ -1,4 +1,5 @@
 """Private test trees, immutable runtime pins and actual Python import provenance."""
+import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -102,3 +103,33 @@ def test_import_check_rejects_an_installed_or_already_imported_collision(tmp_pat
     monkeypatch.setitem(sys.modules, name + ".adapter", SimpleNamespace(__file__=installed / "adapter.py"))
     with pytest.raises(pytest.UsageError, match="unexpected quic_petf_vla.adapter module"):
         quic_source_guard.check_imports()
+
+
+def test_private_registry_uses_external_checkout_and_disposable_module(tmp_path):
+    source, workspace = tmp_path / "source", tmp_path / "checkout"
+    plugin = tmp_path / "separate" / "provider"
+    plugin.mkdir(parents=True)
+    (source / "external").mkdir(parents=True)
+    (source / "external/provider").symlink_to(plugin, target_is_directory=True)
+    for tree in (source, workspace):
+        (tree / "configs").mkdir(parents=True)
+        (tree / "modules/test").mkdir(parents=True)
+        (tree / "modules/test/extension.json").write_text("{}")
+    registry = source / "configs/local.json"
+    original = json.dumps({
+        "schema_version": "ovlab.extensions/v1",
+        "projects": {
+            "provider": {"source": {"kind": "local", "path": "external/provider"},
+                         "manifest": "extension.local.json"},
+            "test": {"source": {"kind": "local", "path": "modules/test"}},
+        },
+        "infrastructure": {"sources": {}, "builds": {}},
+    })
+    registry.write_text(original)
+    target = PATHS["stage_registry"](workspace, source, registry)
+    projects = json.loads(target.read_text())["projects"]
+    assert projects["provider"]["source"]["path"] == str(plugin)
+    assert projects["provider"]["manifest"] == "extension.local.json"
+    assert projects["test"]["source"]["path"] == str(workspace / "modules/test")
+    assert registry.read_text() == original
+    assert not (workspace / "external").exists()

@@ -203,6 +203,18 @@ OVLAB uses the lightweight `ovlab-tester` Conda environment for CPU-only automat
 conda run -n ovlab-tester deploy/scripts/test.sh
 ```
 
+With no selectors the script runs the CPU contracts in a disposable checkout
+using the versioned example registry. The gate works offline without a plugin
+cache, user profiles or model weights. It checks dependency directions,
+building and loading control wheels, recovery and worker isolation. Test
+selectors can enable additional suites that need their own pinned providers.
+
+For a separate development checkout, select its registry explicitly with
+`OVLAB_EXTENSION_REGISTRY` and pass the desired test paths. Relative project
+paths resolve against the original OVLAB root. The test harness keeps in-tree
+modules in the disposable copy and resolves external projects from the
+selected registry. The original registry and local profiles remain untouched.
+
 The loose checkpoint revision paths have CPU-only train-plan and eval-config
 fixtures. They cover an omitted revision and explicit `local/main`, downloaded
 `remote/main`, remote planning without downloads, and a registered pinned

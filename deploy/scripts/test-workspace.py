@@ -102,16 +102,19 @@ def main(arguments):
         sources = [*sorted(root.glob("code/packages/*/src")), *sorted(root.glob("code/apps/*/src")),
                    *sorted(root.glob("modules/*/src")), root / "code/tests"]
         env["PYTHONPATH"] = os.pathsep.join(map(str, sources))
+        command = [sys.executable, "deploy/scripts/test-extension-paths.py", "--stage-from", str(ROOT)]
         explicit = os.environ.get("OVLAB_EXTENSION_REGISTRY") if arguments else None
         if explicit:
             path = (ROOT / Path(explicit).expanduser()).resolve()
             if path.is_relative_to(ROOT) and (root / path.relative_to(ROOT)).is_file():
                 path = root / path.relative_to(ROOT)
+            else:
+                command.extend(["--registry-from", str(path)])
+                path = root / "configs/.pytest-registry.json"
             env["OVLAB_EXTENSION_REGISTRY"] = str(path)
         elif cpu or (not (ROOT / "plugins/.cache/extensions").is_dir() and not quic):
             env["OVLAB_EXTENSION_REGISTRY"] = str(root / CPU_REGISTRY)
 
-        command = [sys.executable, "deploy/scripts/test-extension-paths.py", "--stage-from", str(ROOT)]
         if quic:
             command.append("--quic")
         paths = subprocess.run(command, cwd=root, env=env, text=True, stdout=subprocess.PIPE)
