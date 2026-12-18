@@ -7,9 +7,11 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING
 
+from ovlab_core.policy_evidence import IDENTITY_FIELDS, common_policy_evidence
 from ovlab_runner.canonical_readers import (
     MAX_DOCUMENT_BYTES, bounded_file, digest, episode_duration_ns, read_json_with_sha256, sha256,
 )
+from ovlab_runner.connection import policy_runtime_details, worker_policy_evidence
 from ovlab_runner.errors import ArtifactError
 
 from .strict_yaml import loads
@@ -22,54 +24,33 @@ def _mapping(value):
     return value if isinstance(value, dict) else {}
 
 
-def _cuda_device(runtime):
-    # A configured device resource or an EGL renderer alone is not policy GPU evidence.
-    device = runtime.get("device")
-    memory = _mapping(runtime.get("cuda_memory_after_load"))
-    if device is None and memory.get("status") == "available":
-        device = memory.get("device")
-    if isinstance(device, str) and re.fullmatch(r"cuda(?::[0-9]+)?", device):
-        return device
-    return None
-
-
-def _policy_evidence(plan, connection, resolved):
-    caps = _mapping(connection["metadata"].get("policy_capabilities"))
-    runtime = _mapping(caps.get("runtime")) or _mapping(_mapping(caps.get("provider_identity")).get("runtime"))
-    method = _mapping(caps.get("method_descriptor"))
-    base = _mapping(method.get("base_model_identity"))
-    host = _mapping(base.get("host"))
-    host_identity = _mapping(base.get("host_identity"))
-    checkpoint = _mapping(caps.get("checkpoint_identity"))
-    config = _mapping(plan["metadata"].get("policy_configuration"))
-    scientific = resolved["scientific_config"]["components"]
-    policy = _mapping(scientific.get("policy"))
-    base_checkpoint = _mapping(policy.get("base_checkpoint"))
-    execution = _mapping(resolved.get("execution_config"))
-    head = _mapping(host.get("action_head")) or _mapping(host_identity.get("action_head")) or _mapping(config.get("action_head"))
-    checkpoint_id = (config.get("checkpoint_id") or host_identity.get("checkpoint_id") or host.get("checkpoint_id")
-                     or checkpoint.get("configured_source") or base_checkpoint.get("resource_id"))
+def _policy_evidence(plan, connection, resolved, started, pairs):
+    try:
+        observation = policy_runtime_details(connection["metadata"].get("policy_capabilities", {}))
+        if "rollout_units" in started:
+            # The assembler's process and GPU did not execute the episodes.
+            observation = _worker_evidence(started["rollout_units"], pairs)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ArtifactError(f"invalid rollout worker policy evidence: {exc}") from exc
+    observation = observation or {}
+    device = observation.get("device")
+    policy = _mapping(resolved["scientific_config"]["components"].get("policy"))
     return {
         "policy": connection.get("policy"),
         "provider": policy.get("provider"),
-        "policy_configuration_sha256": digest(config or policy),
-        "method_identity": method.get("scientific_identity_hash") or method.get("identity_hash"),
-        "checkpoint_id": checkpoint_id,
-        "checkpoint_revision": checkpoint.get("snapshot_revision") or host_identity.get("revision") or base_checkpoint.get("revision"),
-        "checkpoint_aggregate_sha256": base_checkpoint.get("aggregate_sha256"),
-        "checkpoint_sha256": checkpoint.get("expected_checksum") or host_identity.get("checkpoint_sha256"),
-        "action_head_type": head.get("type"),
+        "policy_configuration_sha256": digest(plan["metadata"].get("policy_configuration") or policy),
+        **{key: observation.get(key) for key in IDENTITY_FIELDS},
         "action_execution_policy": plan["action_execution_policy"],
-        "device": _cuda_device(runtime),
-        "gpu_model": runtime.get("gpu_name") or execution.get("gpu_model"),
+        "device": device if device and device.split(":")[0] == "cuda" else None,
+        "gpu_model": observation.get("gpu_model"),
     }
 
 
-def _worker_devices(assembly, pairs):
+def _worker_evidence(assembly, pairs):
     """Only devices that actually executed the verified rollout grid count."""
     if not isinstance(assembly, dict) or not isinstance(assembly.get("units"), list):
         raise ArtifactError("invalid rollout worker inventory")
-    devices, models, covered = set(), set(), set()
+    observations, covered = [], set()
     runtimes = _mapping(assembly.get("runtimes"))
     for unit in assembly["units"]:
         if (not isinstance(unit, dict) or not isinstance(unit.get("task_id"), str)
@@ -86,16 +67,10 @@ def _worker_devices(assembly, pairs):
             if key in covered or key not in pairs:
                 raise ArtifactError("unexpected rollout worker overlap or task")
             covered.add(key)
-        details = _mapping(runtime.get("policy_runtime"))
-        devices.add(_cuda_device(details))
-        name = details.get("gpu_name")
-        models.add(name if isinstance(name, str) else None)
+        observations.append(worker_policy_evidence(runtime))
     if covered != pairs:
         raise ArtifactError("incomplete rollout worker coverage")
-    if None in devices:
-        return None, None
-    device = next(iter(devices)) if len(devices) == 1 else "cuda"
-    return device, next(iter(models)) if len(models) == 1 else None
+    return common_policy_evidence(observations)
 
 
 def estimate_rollout_budget(path: Path, *, pairs: int, evidence: RolloutEvidence | None = None) -> dict:
@@ -136,10 +111,8 @@ def estimate_rollout_budget(path: Path, *, pairs: int, evidence: RolloutEvidence
     if len(raw) > MAX_DOCUMENT_BYTES or hashlib.sha256(raw).hexdigest() != inventory.get(config.name):
         raise ArtifactError("rollout budget configuration exceeds size limit or checksum differs")
     resolved = loads(raw.decode("utf-8"), source=str(config))
-    policy = _policy_evidence(plan, connection, resolved)
     started = verified_json("manifest.started.json")
-    if "rollout_units" in started:
-        policy["device"], policy["gpu_model"] = _worker_devices(started["rollout_units"], set(evidence.pairs))
+    policy = _policy_evidence(plan, connection, resolved, started, set(evidence.pairs))
     contexts = connection["metadata"]["metric_task_contexts"]
     tasks = plan["selected_task_ids"]
     per_task = (pairs + len(tasks) - 1) // len(tasks)

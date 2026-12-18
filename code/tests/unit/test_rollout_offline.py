@@ -228,3 +228,29 @@ def test_offline_rejects_consistently_incomplete_handshake(saved):
     del identity["policy"][2]["model_identity"]
     with pytest.raises(ExecutionCompatibilityError, match="incomplete stored policy handshake"):
         recorded_connection(prepared.declaration, prepared.plan, identity, [runtime], policy_sha256="e"*64)
+
+
+def test_offline_keeps_stable_provider_identity_and_separates_worker_observations(saved):
+    from copy import deepcopy
+    from ovlab_core.policy_evidence import policy_evidence
+
+    _, prepared, _, _, runtime, identity = saved
+    workers = [deepcopy(runtime), deepcopy(runtime)]
+    for index, row in enumerate(workers):
+        caps = row["connection_metadata"]["policy_capabilities"]
+        caps["rollout_evidence"] = row["policy_runtime"] = policy_evidence(
+            device=f"cuda:{index}", gpu_model=f"model-{index}", checkpoint_id="frozen",
+        )
+        caps["rollout_observations"] = {"cold_load_seconds": index, "memory_bytes": index * 10}
+    original = deepcopy(workers)
+    report = recorded_connection(prepared.declaration, prepared.plan, identity, workers, policy_sha256="e"*64)
+    caps = report.metadata["policy_capabilities"]
+    assert caps["rollout_evidence"] == policy_evidence(device="cuda", checkpoint_id="frozen")
+    assert "rollout_observations" not in caps
+    assert workers == original
+    workers[1]["policy_runtime"]["checkpoint_id"] = "other"
+    with pytest.raises(ExecutionCompatibilityError, match="identities disagree"):
+        recorded_connection(prepared.declaration, prepared.plan, identity, workers, policy_sha256="e"*64)
+    workers[1]["policy_runtime"]["device"] = "cuda:-1"
+    with pytest.raises(ExecutionCompatibilityError, match="rollout_evidence.device"):
+        recorded_connection(prepared.declaration, prepared.plan, identity, workers, policy_sha256="e"*64)

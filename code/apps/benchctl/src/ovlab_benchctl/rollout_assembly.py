@@ -35,7 +35,7 @@ def _check_handshake(identity, remote, policy_sha256, expected_backend):
 def _connection_metadata(runtime, policy, contexts, policy_sha256, expected_backend, benchmark_identity):
     """Keep the original observations per unit and compare stable negotiation data."""
     from ovlab_runner.canonical_readers import digest, plain
-    from ovlab_runner.connection import policy_runtime_details
+    from ovlab_runner.connection import worker_policy_evidence
 
     fields = plain(runtime["connection_metadata"])
     benchmark_caps, policy_caps = fields["benchmark_capabilities"], fields["policy_capabilities"]
@@ -47,17 +47,20 @@ def _connection_metadata(runtime, policy, contexts, policy_sha256, expected_back
     remote = runtime["policy"]["remote_policy"]
     if digest(policy_caps["remote_policy"]) != digest(remote):
         raise ExecutionCompatibilityError("stored policy capabilities differ from the runtime handshake")
-    if digest(policy_runtime_details(policy_caps)) != digest(runtime.get("policy_runtime")):
-        raise ExecutionCompatibilityError("stored policy runtime differs from its capabilities")
+    evidence = worker_policy_evidence(runtime)
+    # The complete observations stay in the sealed per-unit runtime inventory.
+    policy_caps.pop("rollout_evidence", None)
+    policy_caps.pop("rollout_observations", None)
     policy_caps["remote_policy"] = _check_handshake(policy, remote, policy_sha256, expected_backend)
     if benchmark_identity is not None:
         fields["benchmark_capabilities"] = benchmark_identity(benchmark_caps)
-    return fields
+    return fields, evidence
 
 
 def recorded_connection(declaration, plan, identity, runtimes, *, policy_sha256, expected_backend=None,
                         benchmark_identity=None):
     """Match the original worker handshake and tasks against a fresh static preflight."""
+    from ovlab_core.policy_evidence import common_policy_evidence
     from ovlab_runner.canonical_readers import digest
 
     try:
@@ -81,17 +84,25 @@ def recorded_connection(declaration, plan, identity, runtimes, *, policy_sha256,
             contexts[row["id"]] = dict(suite_name=task.suite_name, task_name=task.task_name,
                                        task_index=task.task_index, metadata=row["metadata"])
         metadata = None
+        observations = []
         for runtime in runtimes:
-            fields = _connection_metadata(runtime, policy[2], contexts, policy_sha256, expected_backend,
-                                          benchmark_identity)
+            fields, evidence = _connection_metadata(
+                runtime, policy[2], contexts, policy_sha256, expected_backend, benchmark_identity,
+            )
+            observations.append(evidence)
             if metadata is not None and digest(fields) != digest(metadata):
                 raise ExecutionCompatibilityError("stored worker connection metadata disagree")
             metadata = fields
+        common = common_policy_evidence(observations)
+        if common is not None:
+            metadata["policy_capabilities"]["rollout_evidence"] = common
         metadata["connection_source"] = "verified_rollout_units"
         return replace(declaration, selected_tasks=tuple(tasks), plan_hash=plan.hash, metadata=metadata)
     except ExecutionCompatibilityError:
         raise
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+    except ValueError as exc:
+        raise ExecutionCompatibilityError(f"invalid worker evidence for offline assembly: {exc}") from exc
+    except (AttributeError, IndexError, KeyError, TypeError) as exc:
         raise ExecutionCompatibilityError("invalid worker evidence for offline assembly") from exc
 
 

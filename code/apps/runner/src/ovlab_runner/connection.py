@@ -1,11 +1,13 @@
 """Benchmark-policy connection and metric preflight."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from ovlab_core import CompatibilityReport, negotiate_capabilities
 from ovlab_core.contracts import Metadata, normalize_metadata
+from ovlab_core.policy_evidence import validate_policy_evidence
 
 from .errors import ConnectionError
 from .plan import MetricAvailabilityPolicy
@@ -13,9 +15,22 @@ from .plan import MetricAvailabilityPolicy
 
 def policy_runtime_details(capabilities):
     """Return the runtime observations duplicated in rollout unit evidence."""
-    provider = capabilities.get("provider_identity")
-    details = capabilities.get("runtime") or (provider.get("runtime") if isinstance(provider, dict) else None)
-    return details if isinstance(details, dict) else None
+    if not isinstance(capabilities, Mapping):
+        raise ValueError("policy capabilities must be a mapping")
+    if not isinstance(capabilities.get("rollout_observations", {}), Mapping):
+        raise ValueError("rollout_observations must be a mapping")
+    if "rollout_evidence" in capabilities:
+        return validate_policy_evidence(capabilities["rollout_evidence"])
+    return None
+
+
+def worker_policy_evidence(runtime):
+    """Check the duplicated worker record against the negotiated capabilities."""
+    capabilities = runtime["connection_metadata"]["policy_capabilities"]
+    evidence = policy_runtime_details(capabilities)
+    if ("policy_runtime" in runtime) != (evidence is not None) or runtime.get("policy_runtime") != evidence:
+        raise ValueError("stored policy runtime differs from its capabilities")
+    return evidence
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +68,10 @@ def connect_components(plan, benchmark, policy, metric_registry) -> ConnectionRe
 def preflight_components(plan, benchmark_caps, policy_caps, task_catalog, metric_registry) -> ConnectionReport:
     """Check declared boundaries without initializing an adapter or simulator."""
     metric_order = metric_registry.ordered_ids(plan.enabled_metric_ids)
+    try:
+        policy_runtime_details(policy_caps.metadata)
+    except ValueError as exc:
+        raise ConnectionError(f"invalid policy evidence: {exc}") from exc
     compatibility = negotiate_capabilities(benchmark_caps, policy_caps)
     compatibility.require_compatible()
     tasks_by_id = {task.task_id: task for task in task_catalog}

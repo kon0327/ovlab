@@ -48,9 +48,20 @@ from one runtime identity. It assembles their traces in plan order and runs the
 usual metric and canonical publication stages. The filesystem store stages this
 assembly so an interrupted attempt can be repeated against the same units.
 Per-unit evidence preserves the worker provenance independently of the assembler.
-The runner stores reported policy runtime metadata under `policy_runtime`
-for each unit. Resource estimates for assembled runs require evidence from
-the workers that executed the episodes. Assembly hardware can differ.
+After model loading, a provider can set `PolicyCapabilities.metadata["rollout_evidence"]`
+using `ovlab_core.policy_evidence.policy_evidence(device=observed_device, gpu_model=observed_model)`.
+The `ovlab.policy-evidence/v1` record requires an observed device. GPU model,
+method identity, action head type and checkpoint identifiers are optional.
+Omit the record if a single device cannot be established. A malformed record
+fails connection preflight. The runner duplicates the record under each
+unit's `policy_runtime` and verifies it against the stored capabilities on recovery.
+
+Put timing and allocator counters in the separate `rollout_observations`
+mapping. They stay in each unit's inventory. Offline assembly checks stable
+model identity while allowing different worker placements and observations.
+GPU estimates require CUDA evidence from every worker that executed episodes.
+The assembler's hardware and configured resources cannot supply missing evidence.
+Heterogeneous GPU models have no single model name in the aggregate.
 The assembler checks the exact manifest SHA-256 from the initial inventory
 again before consuming each block. A worker that dies before publishing a
 block can leave a hidden temporary directory. Recovery uses only published
