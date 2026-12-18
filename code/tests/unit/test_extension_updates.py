@@ -122,8 +122,8 @@ def test_competing_registry_edit_is_preserved(pinned_module, monkeypatch):
 
 
 def test_cli_update_requires_explicit_registry_and_expected_pin():
-    from ovlab_benchctl.cli import _parser
-    parser = _parser()
+    from ovlab_benchctl.command_parser import build_parser
+    parser = build_parser()
     for category in ('plugin', 'module'):
         with pytest.raises(SystemExit):
             parser.parse_args([category, 'update', 'sample', '--commit', 'a' * 40])

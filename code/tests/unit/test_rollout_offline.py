@@ -10,7 +10,7 @@ from helpers.metric_traces import synthetic_trace
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_benchctl import evaluation_execution as engines
 from ovlab_benchctl import rollout_coordinator as coordinator
-from ovlab_benchctl.cli import _classify
+from ovlab_benchctl.command_protocol import classify
 from ovlab_benchctl.rollout_assembly import recorded_connection
 from ovlab_execution_sdk import Artifact, ExecutionCompatibilityError, LaunchRequest
 from ovlab_metrics import MetricRegistry
@@ -118,7 +118,7 @@ def test_missing_unit_is_the_only_fallback(saved):
     app.environment["OVLAB_ROLLOUT_ASSEMBLY_ONLY"] = "1"
     with pytest.raises(coordinator.RolloutWorkersRequired) as pending:
         coordinator.coordinate(app, launch, "config", None, None)
-    assert _classify(pending.value) == (76, "rollout_workers_required")
+    assert classify(pending.value) == (76, "rollout_workers_required")
 
 
 @pytest.mark.parametrize("change", ["policy", "artifact", "task", "handshake"])

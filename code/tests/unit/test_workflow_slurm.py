@@ -10,7 +10,9 @@ import sys
 import pytest
 
 from ovlab_benchctl import workflow_slurm as slurm
-from ovlab_benchctl.cli import _parser, _workflow_environment, CliUsageError
+from ovlab_benchctl.cli_commands.workflows import workflow_environment
+from ovlab_benchctl.command_parser import build_parser
+from ovlab_benchctl.command_protocol import CliUsageError
 from ovlab_benchctl.training_pause import forward_pause, PAUSE_TOKEN, pause_probe
 from ovlab_policy_sdk.training_resume import TrainingPaused, TrainingRecovery
 
@@ -19,7 +21,7 @@ SPEC = "examples/experiments/mock-smoke.yaml"
 
 
 def options(*extra):
-    return _parser().parse_args(["slurm", "submit", SPEC, "--time", "02:00:00", "--max-segments", "3", *extra])
+    return build_parser().parse_args(["slurm", "submit", SPEC, "--time", "02:00:00", "--max-segments", "3", *extra])
 
 
 @pytest.fixture
@@ -51,14 +53,14 @@ def chain(tmp_path, monkeypatch):
 
 def test_dry_run_no_submission_and_placement(tmp_path):
     args = options("--rollout-workers", "2", "--gpu-pool", "0,1", "--gpus", "2", "--dry-run")
-    env = dict(_workflow_environment(args), OVLAB_RUNS_ROOT=str(tmp_path))
+    env = dict(workflow_environment(args), OVLAB_RUNS_ROOT=str(tmp_path))
     result = slurm.submit(ROOT, args, env)
     assert "--signal=B:USR1@600" in result["command"] and "--gres=gpu:2" in result["command"]
     assert result["config"]["environment"]["OVLAB_ROLLOUT_WORKERS"] == "2"
     assert not list(tmp_path.iterdir())
     for bad in (["--rollout-workers", "65"], ["--gpu-pool", "0,00"], ["--rollout-block-size", "-1"]):
         with pytest.raises(CliUsageError):
-            _workflow_environment(options(*bad))
+            workflow_environment(options(*bad))
     with pytest.raises(slurm.ExperimentSpecError):
         slurm.submit(ROOT, options("--warning-seconds", "9000"), env)
 
@@ -260,14 +262,15 @@ def test_stop_during_pause_cancels_successor(chain, monkeypatch):
 
 
 def test_cli_json_excludes_plugin_and_child_diagnostics(monkeypatch, capfd):
-    from ovlab_benchctl import cli
+    from ovlab_benchctl import cli, command_parser
+    from ovlab_benchctl.command_protocol import CommandResult
 
     def noisy(args):
         print("plugin diagnostic")
         subprocess.run([sys.executable, "-c", "print('child diagnostic')"], check=True)
-        return {"status": "completed"}, True, None
+        return CommandResult({"status": "completed"}, True)
 
-    monkeypatch.setattr(cli, "_dispatch", noisy)
+    monkeypatch.setattr(command_parser, "dispatch", noisy)
     assert cli.main(["run", SPEC, "--json"]) == 0
     captured = capfd.readouterr()
     assert json.loads(captured.out)["result"]["status"] == "completed"

@@ -8,7 +8,7 @@ import pytest
 
 from ovlab_benchctl import checkpoint_catalog
 from ovlab_benchctl.checkpoint_catalog import registry_checkpoints
-from ovlab_benchctl.cli import _parser
+from ovlab_benchctl.command_parser import build_parser
 
 
 REVISION = "a" * 40
@@ -50,7 +50,7 @@ def test_online_resolves_remote_main_and_reports_network_failure(tmp_path, monke
 
 
 def test_checkpoint_list_cli_defaults_and_conflicting_modes():
-    parser = _parser()
+    parser = build_parser()
     assert parser.parse_args(["checkpoint", "list"]).source == "local"
     assert parser.parse_args(["checkpoint", "list", "--source", "registry", "--online"]).online
     with pytest.raises(SystemExit):

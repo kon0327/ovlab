@@ -9,13 +9,12 @@ import subprocess
 import sys
 
 import pytest
-import ovlab_benchctl.cli as cli_module
 
 from ovlab_benchctl.application import OvlabApplication
-from ovlab_benchctl.cli import (
-    ExitCode, _SUMMARY_FIELDS, _classify, _compact, _configured_artifact_umask,
-    _dispatch, _parser,
-)
+from ovlab_benchctl.cli_commands import shared
+from ovlab_benchctl.cli_output import SUMMARY_FIELDS, compact, table
+from ovlab_benchctl.command_parser import build_parser, command_name, dispatch
+from ovlab_benchctl.command_protocol import CliUsageError, ExitCode, classify
 from ovlab_benchctl.datasets import DatasetRequest, DatasetStore
 from ovlab_benchctl.run_references import (
     RunReferenceAmbiguousError, RunReferenceUnavailableError,
@@ -26,6 +25,16 @@ from ovlab_runner import ReportingRendererError
 REPOSITORY = Path(__file__).resolve().parents[4]
 OVLAB = REPOSITORY / "ovlab"
 QUIC_POLICY = "configs/.tests/evaluation/quic.yaml"
+
+
+@pytest.mark.parametrize(("arguments", "expected"), [
+    (["run", "experiment", "--plan"], "run"),
+    (["report", "sample"], "report auto"),
+    (["train", "ablate", "plan", "sample"], "train ablate plan"),
+    (["_native-run", "inspect", "sample"], "_native-run inspect"),
+])
+def test_command_name_excludes_positional_operands(arguments, expected):
+    assert command_name(build_parser().parse_args(arguments)) == expected
 
 
 def test_unified_run_help_shows_one_target_and_only_modes():
@@ -88,9 +97,9 @@ def _run(*args, environment=None):
     ("plugin", "check", "openvla", "--json"),
 ])
 def test_lightweight_commands_do_not_import_runtime_packages(arguments):
-    invocation = "code=0; _parser().format_help()" if arguments == ("--help",) else f"code=main({list(arguments)!r})"
+    invocation = "code=0; build_parser().format_help()" if arguments == ("--help",) else f"code=main({list(arguments)!r})"
     expression = (
-        "import json,sys; from ovlab_benchctl.cli import main,_parser; "
+        "import json,sys; from ovlab_benchctl.cli import main; from ovlab_benchctl.command_parser import build_parser; "
         f"{invocation}; "
         "blocked=('torch','transformers','peft','libero','mujoco','robosuite','openvla_quic','quic_petf'); "
         "print(json.dumps({'code':code,'loaded':sorted(k for k in sys.modules if k.split('.')[0] in blocked)}))"
@@ -128,7 +137,7 @@ def test_training_summary_separates_completed_checkpoint_from_weak_validation():
         "adapter_validation": {"action_token_accuracy": 0.0, "action_tokens": 28,
                                "action_token_cross_entropy": 27.2857},
     }}
-    summary = _compact("train run", report)
+    summary = compact("train run", report)
     assert "[OK] checkpoint finalized; 3 optimizer steps; 4 adapter tensors updated; exact save/reload" in summary
     assert "[CHECK] 0.0% on 28 action tokens" in summary
     assert "rollout not measured" in summary
@@ -136,10 +145,10 @@ def test_training_summary_separates_completed_checkpoint_from_weak_validation():
 
 
 def test_dataset_version_does_not_trigger_global_cli_version():
-    fetched = _parser().parse_args([
+    fetched = build_parser().parse_args([
         "dataset", "fetch", "--source", "libero", "--name", "libero_10",
     ])
-    imported = _parser().parse_args([
+    imported = build_parser().parse_args([
         "dataset", "import", "--name", "custom", "--version", "1",
         "--path", "/imports/source",
     ])
@@ -149,7 +158,7 @@ def test_dataset_version_does_not_trigger_global_cli_version():
 
 @pytest.mark.parametrize("command", ("eval", "train"))
 def test_run_requires_yaml_target_and_rejects_old_profile_option(command):
-    parser = _parser()
+    parser = build_parser()
     with pytest.raises(SystemExit, match="2"):
         parser.parse_args([command, "run"])
     with pytest.raises(SystemExit, match="2"):
@@ -160,7 +169,7 @@ def test_run_requires_yaml_target_and_rejects_old_profile_option(command):
 @pytest.mark.parametrize("option", ("--env-file", "--local-profile"))
 def test_deploy_run_rejects_removed_host_path_options(option):
     with pytest.raises(SystemExit, match="2"):
-        _parser().parse_args(["eval", "run", "example", option, "host.yaml"])
+        build_parser().parse_args(["eval", "run", "example", option, "host.yaml"])
 
 
 def test_run_execution_scopes_sigint_and_sigterm_handlers(monkeypatch):
@@ -175,26 +184,30 @@ def test_run_execution_scopes_sigint_and_sigterm_handlers(monkeypatch):
 
     from ovlab_benchctl import experiment_workflow
     monkeypatch.setattr(experiment_workflow, "ExperimentWorkflow", Workflow)
-    monkeypatch.setattr(
-        cli_module, "_install_interrupt_handlers",
-        lambda: events.append(("install",)) or {"previous": "handlers"},
-    )
-    monkeypatch.setattr(
-        cli_module, "_restore_handlers",
-        lambda previous: events.append(("restore", previous)),
-    )
+    import signal
+    signals = {signal.SIGINT: "previous-int", signal.SIGTERM: "previous-term"}
+    original = signals.copy()
 
-    result, json_mode, render = _dispatch(
-        _parser().parse_args(["run", "examples/experiments/mock-smoke.yaml", "--gpu-pool", "1,0"])
+    def install(signum, handler):
+        previous = signals[signum]
+        signals[signum] = handler
+        events.append(("install" if callable(handler) else "restore", signum))
+        return previous
+
+    monkeypatch.setattr(signal, "signal", install)
+
+    result, json_mode, render = dispatch(
+        build_parser().parse_args(["run", "examples/experiments/mock-smoke.yaml", "--gpu-pool", "1,0"])
     )
 
     assert result == {"status": "completed"}
     assert json_mode is False and render is None
     assert events == [
-        ("install",),
+        ("install", signal.SIGINT), ("install", signal.SIGTERM),
         ("run", "examples/experiments/mock-smoke.yaml"),
-        ("restore", {"previous": "handlers"}),
+        ("restore", signal.SIGINT), ("restore", signal.SIGTERM),
     ]
+    assert signals == original
 
 
 def test_private_native_worker_resolves_bare_target_and_local_profile(monkeypatch):
@@ -202,9 +215,9 @@ def test_private_native_worker_resolves_bare_target_and_local_profile(monkeypatc
         def execution_plan(self, config, *, output_root=None, local_profile=None):
             return {"config": str(config), "output_root": output_root, "local_profile": local_profile}
 
-    monkeypatch.setattr(cli_module, "_application", lambda: Application())
-    args = _parser().parse_args(["_native-run", "mock-smoke", "--profile", "local.yaml", "--dry-run"])
-    result, _, _ = _dispatch(args)
+    monkeypatch.setattr(shared, "application", lambda: Application())
+    args = build_parser().parse_args(["_native-run", "mock-smoke", "--profile", "local.yaml", "--dry-run"])
+    result, _, _ = dispatch(args)
     assert result["config"] == str(REPOSITORY / "examples/experiments/mock-smoke.yaml")
     assert result["local_profile"] == "local.yaml"
 
@@ -214,7 +227,7 @@ def test_unified_run_rejects_missing_target_duplicate_modes_and_runtime_flags():
                       ["run", "inspect", "run-1"], ["run", "example", "--profile", "local.yaml"],
                       ["run", "train", "example"]):
         with pytest.raises(SystemExit):
-            _parser().parse_args(arguments)
+            build_parser().parse_args(arguments)
 
 
 @pytest.mark.parametrize("arguments", [
@@ -258,20 +271,20 @@ def test_unified_run_rejects_missing_target_duplicate_modes_and_runtime_flags():
     ("checkpoint", "verify", "--checkpoint", "checkpoint-1"),
 ])
 def test_structured_commands_share_detail_and_json_output_controls(arguments):
-    detailed = _parser().parse_args([*arguments, "--detail"])
-    machine = _parser().parse_args([*arguments, "--json"])
+    detailed = build_parser().parse_args([*arguments, "--detail"])
+    machine = build_parser().parse_args([*arguments, "--json"])
     assert detailed.detail is True and detailed.json is False
     assert machine.detail is False and machine.json is True
 
 
 def test_detail_and_json_are_mutually_exclusive():
     with pytest.raises(SystemExit):
-        _parser().parse_args(["plugin", "list", "--detail", "--json"])
+        build_parser().parse_args(["plugin", "list", "--detail", "--json"])
 
 
-@pytest.mark.parametrize("command", sorted(_SUMMARY_FIELDS))
+@pytest.mark.parametrize("command", sorted(SUMMARY_FIELDS))
 def test_every_structured_action_has_a_non_json_compact_summary(command):
-    fields = _SUMMARY_FIELDS[command]
+    fields = SUMMARY_FIELDS[command]
     document = {}
     cursor = document
     path = fields[0][1][0].split(".")
@@ -280,7 +293,7 @@ def test_every_structured_action_has_a_non_json_compact_summary(command):
         cursor = cursor[part]
     cursor[path[-1]] = "example"
 
-    rendered = _compact(command, document)
+    rendered = compact(command, document)
 
     assert rendered
     assert not rendered.lstrip().startswith("{")
@@ -608,13 +621,13 @@ def test_semantic_usage_error_has_stable_exit_code():
 
 
 def test_reporting_renderer_failure_has_typed_exit_code():
-    assert _classify(ReportingRendererError("broken template")) == (
+    assert classify(ReportingRendererError("broken template")) == (
         ExitCode.RUNTIME, "report_renderer_error",
     )
 
 
 def test_run_reference_failures_have_stable_typed_exit_codes():
-    assert _classify(RunReferenceUnavailableError("missing")) == (
+    assert classify(RunReferenceUnavailableError("missing")) == (
         ExitCode.POLICY_UNAVAILABLE, "source_unavailable",
     )
 
@@ -623,7 +636,7 @@ def test_artifact_umask_is_scoped_to_one_cli_operation(tmp_path, monkeypatch):
     previous = os.umask(0o022)
     os.umask(previous)
     monkeypatch.setenv("OVLAB_ARTIFACT_UMASK", "0007")
-    with _configured_artifact_umask():
+    with shared.configured_artifact_umask():
         directory = tmp_path / "artifact"
         directory.mkdir()
         file = directory / "value.json"
@@ -633,12 +646,13 @@ def test_artifact_umask_is_scoped_to_one_cli_operation(tmp_path, monkeypatch):
     observed = os.umask(previous)
     os.umask(observed)
     assert observed == previous
-    assert _classify(RunReferenceAmbiguousError("collision")) == (
+    assert classify(RunReferenceAmbiguousError("collision")) == (
         ExitCode.USAGE, "ambiguous_run_reference",
     )
 
 
-def test_dry_run_is_deterministic_and_has_no_filesystem_side_effects(tmp_path):
+@pytest.fixture
+def local_profile(tmp_path):
     profile = tmp_path / "profile.yaml"
     runs = tmp_path / "runs"
     profile.write_text(
@@ -646,7 +660,12 @@ def test_dry_run_is_deterministic_and_has_no_filesystem_side_effects(tmp_path):
         f'  checkpoint_root: {tmp_path}/checkpoints\n  dataset_root: {tmp_path}/datasets\n  runs_root: {runs}\n\n'
         'devices:\n  primary_gpu: cuda:0\n', encoding="utf-8",
     )
-    env = {"OVLAB_LOCAL_PROFILE": str(profile)}
+    return str(profile)
+
+
+def test_dry_run_is_deterministic_and_has_no_filesystem_side_effects(tmp_path, local_profile):
+    env = {"OVLAB_LOCAL_PROFILE": local_profile}
+    runs = tmp_path / "runs"
     first = _run("_native-run", "examples/experiments/mock-smoke.yaml", "--dry-run", "--json", environment=env)
     second = _run("_native-run", "examples/experiments/mock-smoke.yaml", "--dry-run", "--json", environment=env)
     assert first.returncode == second.returncode == 0
@@ -685,8 +704,8 @@ def test_run_profile_option_overrides_local_profile_environment(tmp_path):
     assert not (tmp_path / "selected/runs").exists()
 
 
-def test_resolved_json_is_deterministic_and_not_wrapped_as_python_repr():
-    environment = {"OVLAB_LOCAL_PROFILE": str(REPOSITORY / "configs/local/gate-b-showrack.yaml")}
+def test_resolved_json_is_deterministic_and_not_wrapped_as_python_repr(local_profile):
+    environment = {"OVLAB_LOCAL_PROFILE": local_profile}
     arguments = (
         "config", "resolve", "examples/experiments/mock-smoke.yaml",
         "--mode", "runtime", "--format", "json",
@@ -700,8 +719,8 @@ def test_resolved_json_is_deterministic_and_not_wrapped_as_python_repr():
     assert document["scientific_config_hash"]
 
 
-def test_output_root_does_not_change_scientific_hash(tmp_path):
-    environment = {"OVLAB_LOCAL_PROFILE": str(REPOSITORY / "configs/local/gate-b-showrack.yaml")}
+def test_output_root_does_not_change_scientific_hash(tmp_path, local_profile):
+    environment = {"OVLAB_LOCAL_PROFILE": local_profile}
     app = OvlabApplication(REPOSITORY, environment={**os.environ, **environment})
     first = app.execution_plan("examples/experiments/mock-smoke.yaml", output_root=tmp_path / "one")
     second = app.execution_plan("examples/experiments/mock-smoke.yaml", output_root=tmp_path / "two")
@@ -709,17 +728,16 @@ def test_output_root_does_not_change_scientific_hash(tmp_path):
     assert first["output_root"] != second["output_root"]
 
 
-def test_container_image_tag_does_not_change_scientific_hash():
-    profile = str(REPOSITORY / "configs/local/gate-b-showrack.yaml")
+def test_container_image_tag_does_not_change_scientific_hash(local_profile):
     first = OvlabApplication(REPOSITORY, environment={
         **os.environ,
-        "OVLAB_LOCAL_PROFILE": profile,
+        "OVLAB_LOCAL_PROFILE": local_profile,
         "OVLAB_BENCHMARK_IMAGE": "registry.example/ovlab-benchmark:first",
         "OVLAB_IMAGE_REFERENCE": "registry.example/ovlab-benchmark:first",
     }).execution_plan("examples/experiments/mock-smoke.yaml")
     second = OvlabApplication(REPOSITORY, environment={
         **os.environ,
-        "OVLAB_LOCAL_PROFILE": profile,
+        "OVLAB_LOCAL_PROFILE": local_profile,
         "OVLAB_BENCHMARK_IMAGE": "registry.example/ovlab-benchmark:second",
         "OVLAB_IMAGE_REFERENCE": "registry.example/ovlab-benchmark:second",
     }).execution_plan("examples/experiments/mock-smoke.yaml")
@@ -786,7 +804,9 @@ def test_gate_i_plan_missing_dataset_is_typed_and_never_downloads(tmp_path):
 
 
 def test_cli_module_contains_no_rollout_or_metric_implementation():
-    source = (REPOSITORY / "code/apps/benchctl/src/ovlab_benchctl/cli.py").read_text(encoding="utf-8")
+    package = REPOSITORY / "code/apps/benchctl/src/ovlab_benchctl"
+    files = [*package.glob("cli*.py"), *package.glob("command_*.py"), *package.glob("cli_commands/*.py")]
+    source = "\n".join(path.read_text(encoding="utf-8") for path in files)
     assert "execute_episode" not in source
     assert "MetricEvaluator" not in source
     assert "ExperimentRunner(" not in source
@@ -810,34 +830,32 @@ def test_application_delegates_to_runner_without_duplicating_episode_loop():
     ["train", "ablate", "run", "--suite", "suite.yaml", "--output", "/tmp/fit-run"],
 ])
 def test_training_normalization_override_is_explicit_across_commands(arguments):
-    assert _parser().parse_args(arguments).fit_action_normalization is False
-    assert _parser().parse_args([*arguments, "--fit-action-normalization"]).fit_action_normalization is True
+    assert build_parser().parse_args(arguments).fit_action_normalization is False
+    assert build_parser().parse_args([*arguments, "--fit-action-normalization"]).fit_action_normalization is True
 
 
 def test_list_table_adapts_to_terminal_width_without_losing_values(monkeypatch):
-    from ovlab_benchctl.cli import _table
 
     rows = [{"id": "alpha", "state": "ready"}, {"id": "beta", "state": "waiting"}]
     columns = (("ID", ("id",)), ("STATE", ("state",)))
     monkeypatch.setenv("COLUMNS", "80")
-    wide = _table(rows, columns, empty="empty")
+    wide = table(rows, columns, empty="empty")
     assert wide.splitlines()[0].split() == ["ID", "STATE"]
     assert "alpha" in wide and "waiting" in wide
 
     monkeypatch.setenv("COLUMNS", "12")
-    narrow = _table(rows, columns, empty="empty")
+    narrow = table(rows, columns, empty="empty")
     assert "ID     alpha" in narrow and "STATE  ready" in narrow
     assert "ID     beta" in narrow and "STATE  waiti" in narrow and "       ng" in narrow
     assert all(len(line) <= 12 for line in narrow.splitlines())
-    assert _table([], columns, empty="No entries.") == "No entries."
+    assert table([], columns, empty="No entries.") == "No entries."
 
 
 def test_list_table_wraps_long_values_without_truncation(monkeypatch):
-    from ovlab_benchctl.cli import _table
 
     monkeypatch.setenv("COLUMNS", "30")
     value = "abcdefghijklmnopqrstuvwxyz0123456789"
-    rendered = _table([{"id": value, "state": "ready"}],
+    rendered = table([{"id": value, "state": "ready"}],
                       (("ID", ("id",)), ("STATE", ("state",))), empty="empty")
     assert "".join(line.strip() for line in rendered.splitlines()[0:2]).endswith(value)
     assert all(len(line) <= 30 for line in rendered.splitlines())
@@ -854,7 +872,7 @@ def test_list_table_wraps_long_values_without_truncation(monkeypatch):
 ])
 def test_list_commands_include_column_labels(monkeypatch, command, result, headings):
     monkeypatch.setenv("COLUMNS", "240")
-    rendered = _compact(command, result)
+    rendered = compact(command, result)
     assert all(heading in rendered.splitlines()[0] for heading in headings)
     assert len(rendered.splitlines()) >= 3
 
@@ -939,12 +957,12 @@ def test_training_report_uses_the_same_independent_launcher(tmp_path):
 
 
 def test_unified_report_parses_single_run_and_export_subcommands():
-    direct = _parser().parse_args(["report", "run-123", "--json"])
+    direct = build_parser().parse_args(["report", "run-123", "--json"])
     assert direct.command == "report" and direct.report_command == "auto"
     assert direct.reference == "run-123" and direct.json
     with pytest.raises(SystemExit):
-        _parser().parse_args(["report", "export", "grouped", "comparison", "run-123", "run-456"])
-    grouped = _parser().parse_args(["export", "grouped", "comparison", "run-123", "run-456"])
+        build_parser().parse_args(["report", "export", "grouped", "comparison", "run-123", "run-456"])
+    grouped = build_parser().parse_args(["export", "grouped", "comparison", "run-123", "run-456"])
     assert grouped.command == "export" and grouped.export_command == "grouped"
 
 
@@ -961,7 +979,7 @@ def test_report_shortcut_dispatches_to_automatic_export(monkeypatch):
     import ovlab_benchctl.report_auto as report_auto
     expected = {"source_type": "run", "source": "run-123", "exports": []}
     monkeypatch.setattr(report_auto, "generate_report", lambda reference, **kwargs: expected)
-    result, json_mode, _ = _dispatch(_parser().parse_args(["report", "run-123", "--json"]))
+    result, json_mode, _ = dispatch(build_parser().parse_args(["report", "run-123", "--json"]))
     assert result == expected and json_mode
 
 
@@ -985,7 +1003,7 @@ def test_report_publish_rejects_removed_machine_output_before_preparation(tmp_pa
 @pytest.mark.parametrize("command", ["policy", "service", "connect", "metrics"])
 def test_removed_top_level_commands_are_rejected(command):
     with pytest.raises(SystemExit):
-        _parser().parse_args([command])
+        build_parser().parse_args([command])
 
 
 @pytest.mark.parametrize("arguments", [
@@ -995,9 +1013,8 @@ def test_removed_top_level_commands_are_rejected(command):
     ["deploy", "serve", "eval.yaml", "--port", "65536"],
 ])
 def test_deployment_endpoint_errors_are_rejected_before_loading_a_model(arguments):
-    from ovlab_benchctl.cli import CliUsageError
     with pytest.raises(CliUsageError):
-        _dispatch(_parser().parse_args(arguments))
+        dispatch(build_parser().parse_args(arguments))
 
 
 def test_managed_deployment_connection_resolves_the_endpoint(monkeypatch):
@@ -1008,8 +1025,8 @@ def test_managed_deployment_connection_resolves_the_endpoint(monkeypatch):
         return {"compatible": True}
     monkeypatch.setattr(ModelDeployment, "connection_endpoint", lambda self, target: {"host": "localhost", "port": 8123})
     from types import SimpleNamespace
-    monkeypatch.setattr(cli_module, "_application", lambda: SimpleNamespace(connect=connect))
-    result, _, _ = _dispatch(_parser().parse_args([
+    monkeypatch.setattr(shared, "application", lambda: SimpleNamespace(connect=connect))
+    result, _, _ = dispatch(build_parser().parse_args([
         "deploy", "connect", "my-service", "--experiment", "eval.yaml",
     ]))
     assert captured == {"config": "eval.yaml", "host": "localhost", "port": 8123}
@@ -1025,7 +1042,7 @@ def test_project_build_selects_all_owned_recipes_including_training(monkeypatch,
         captured["roles"] = roles
         return []
     monkeypatch.setattr(plugin_build, "build_images", build)
-    _dispatch(_parser().parse_args(["plugin", "build", *([project] if project else []), "--dry-run"]))
+    dispatch(build_parser().parse_args(["plugin", "build", *([project] if project else []), "--dry-run"]))
     registry = registry_document(REPOSITORY)
     selected = {project} if project else set(registry["projects"])
     assert set(captured["roles"]) == {name for name, recipe in registry["builds"].items()
@@ -1104,3 +1121,30 @@ def test_report_recompute_rejects_old_images_before_starting_a_container(tmp_pat
     assert result.returncode == ExitCode.CONFIGURATION
     assert "needs rebuilding" in result.stderr
     assert not log.exists()
+
+
+@pytest.mark.parametrize("operation", ["report publish", "report recompute"])
+def test_worker_failures_use_the_shared_protocol_without_importing_cli(operation, monkeypatch, capsys, tmp_path):
+    from ovlab_benchctl import module_execution, report_launch
+    from ovlab_benchctl.errors import ConfigReferenceError
+
+    def missing(*args, **kwargs):
+        raise ConfigReferenceError("missing configuration")
+
+    monkeypatch.setitem(sys.modules, "ovlab_benchctl.cli", None)
+    if operation == "report publish":
+        monkeypatch.setattr(report_launch, "report_request", missing)
+        code = report_launch.main([str(tmp_path), "report", "publish", "run-id", "--json"])
+        label = "reporting"
+    else:
+        monkeypatch.setattr(module_execution, "recorded_recompute_image", missing)
+        code = module_execution.main(["--runs-root", str(tmp_path), "run-id", "--json"])
+        label = "metric replay"
+    captured = capsys.readouterr()
+    assert code == ExitCode.CONFIGURATION
+    assert captured.err == f"ovlab: {label}: missing configuration\n"
+    assert json.loads(captured.out) == {
+        "schema_version": "ovlab-cli-output/1.0.0", "command": operation, "status": "error",
+        "result": None, "errors": [{"code": "configuration_error", "type": "ConfigReferenceError",
+                                    "message": "missing configuration", "context": {}}],
+    }

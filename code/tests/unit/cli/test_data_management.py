@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ovlab_benchctl.data_management import DataManager, DataSafetyError
-from ovlab_benchctl.cli import _confirm_data_operation
+from ovlab_benchctl.cli_commands.data import confirm_data_operation
 from ovlab_benchctl.run_references import run_hash
 
 
@@ -346,9 +346,9 @@ def test_interactive_all_confirmation_requires_explicit_action_phrase(monkeypatc
     args = SimpleNamespace(dry_run=False, yes=False, json=False, all_data=True)
     preview = {"action": "delete", "target_count": 3}
     monkeypatch.setattr(sys, "stdin", Input("no\n"))
-    assert _confirm_data_operation(args, preview) is False
+    assert confirm_data_operation(args, preview) is False
     monkeypatch.setattr(sys, "stdin", Input("DELETE ALL\n"))
-    assert _confirm_data_operation(args, preview) is True
+    assert confirm_data_operation(args, preview) is True
 
 
 def test_all_selection_rejects_symbolic_links(tmp_path):

@@ -33,10 +33,17 @@ def _profile(tmp_path):
 
 
 def _wait(socket, thread):
+    # bind() creates the socket file before listen() accepts connections.
     deadline = time.monotonic() + 2
-    while not socket.is_socket() and thread.is_alive() and time.monotonic() < deadline:
-        time.sleep(0.005)
-    assert socket.is_socket()
+    while thread.is_alive() and time.monotonic() < deadline:
+        try:
+            with socket_module.socket(socket_module.AF_UNIX, socket_module.SOCK_STREAM) as probe:
+                probe.settimeout(0.1)
+                probe.connect(str(socket))
+            return
+        except (FileNotFoundError, ConnectionRefusedError):
+            time.sleep(0.005)
+    raise AssertionError(f"service did not start listening on {socket}")
 
 
 def test_foreground_service_uses_test_only_factory_and_cleans_socket(tmp_path):
@@ -44,6 +51,7 @@ def test_foreground_service_uses_test_only_factory_and_cleans_socket(tmp_path):
     app = OvlabApplication(REPOSITORY, environment={**os.environ, "OVLAB_LOCAL_PROFILE": str(profile)})
     socket = tmp_path / "service.sock"
     thread = threading.Thread(
+        daemon=True,
         target=lambda: app.serve(
             "examples/experiments/mock-smoke.yaml",
             socket_path=socket,
@@ -74,6 +82,7 @@ def test_health_is_ready_only_after_initialization_and_does_not_consume_service(
 
     app = OvlabApplication(REPOSITORY, environment={**os.environ, "OVLAB_LOCAL_PROFILE": str(profile)})
     thread = threading.Thread(
+        daemon=True,
         target=lambda: app.serve(
             "examples/experiments/mock-smoke.yaml",
             socket_path=socket,
@@ -140,13 +149,14 @@ def test_sigterm_closes_adapter_and_removes_owned_socket(tmp_path):
     socket = tmp_path / "signal.sock"
     script = f'''\
 from ovlab_benchctl import cli
+from ovlab_benchctl.cli_commands import shared
 from ovlab_benchctl.application import OvlabApplication
 from helpers.mock_policy import MockPolicy
 from ovlab_remote_policy.service import PolicyService
 class App:
     def serve(self, config, socket_path=None):
         PolicyService(socket_path, MockPolicy(), identity_provider=OvlabApplication._identity_provider).serve()
-cli._application = lambda: App()
+shared.application = lambda: App()
 raise SystemExit(cli.main(["deploy", "serve", "ignored.yaml", "--socket", {str(socket)!r}]))
 '''
     process = subprocess.Popen(
@@ -219,7 +229,7 @@ def _connect_case(tmp_path, compatible):
     socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(socket.parent, 0o700)
     service = PolicyService(socket, adapter, identity_provider=app._identity_provider)
-    thread = threading.Thread(target=service.serve)
+    thread = threading.Thread(target=service.serve, daemon=True)
     thread.start(); _wait(socket, thread)
     result = app.connect(config)
     thread.join(timeout=2)

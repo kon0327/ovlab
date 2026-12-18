@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
@@ -252,13 +251,8 @@ def main(argv=None):
     try:
         print(recorded_recompute_image(args.runs_root, args.reference))
     except (ValueError, RuntimeError) as exc:
-        from .cli import _classify, _json_output
-        code, category = _classify(exc)
-        if args.json:
-            _json_output("report recompute", "error", None, ({"code": category,
-                "type": type(exc).__name__, "message": str(exc), "context": {}},))
-        print(f"ovlab: metric replay: {exc}", file=sys.stderr)
-        return code
+        from .command_protocol import write_failure
+        return write_failure("report recompute", exc, json_mode=args.json, worker="metric replay")
     return 0
 
 

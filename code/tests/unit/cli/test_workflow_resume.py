@@ -274,15 +274,15 @@ def test_completed_shard_run_can_reenter_coordinator_after_parent_crash(graph):
 
 
 def test_cli_can_plan_resubmit_and_check_original_digest(graph, monkeypatch):
-    from ovlab_benchctl.cli import _dispatch, _parser
+    from ovlab_benchctl.command_parser import build_parser, dispatch
 
     _interrupt(graph)
     monkeypatch.setenv("OVLAB_DATA_ROOT", graph.workflow.environment["OVLAB_DATA_ROOT"])
     monkeypatch.delenv("OVLAB_RUNS_ROOT", raising=False)
     monkeypatch.delenv("OVLAB_EXPORTS_ROOT", raising=False)
-    plan = _dispatch(_parser().parse_args(["run", "--plan", "--resume", graph.instance]))[0]
+    plan = dispatch(build_parser().parse_args(["run", "--plan", "--resume", graph.instance]))[0]
     assert [step["node"] for step in plan["pending_steps"]] == ["b"]
-    dry = _dispatch(_parser().parse_args([
+    dry = dispatch(build_parser().parse_args([
         "slurm", "submit", "--resume", graph.instance, "--time", "01:00:00", "--max-segments", "2", "--dry-run",
     ]))[0]
     assert dry["config"]["resume"] == graph.instance

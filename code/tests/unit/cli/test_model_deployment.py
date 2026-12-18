@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import ovlab_benchctl.cli as cli
+from ovlab_benchctl.cli_commands import shared
+from ovlab_benchctl.command_parser import build_parser, dispatch
 from ovlab_benchctl.application import OvlabApplication
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.config_paths import resolve_config_path
@@ -144,7 +145,7 @@ def test_deployment_cli_override_reaches_service_settings_without_benchmark(tmp_
 
 @pytest.mark.parametrize("domain", ("train", "eval", "deploy"))
 def test_domains_share_run_inspect_verify_target_and_dry_run(domain):
-    parser = cli._parser()
+    parser = build_parser()
     for operation in ("run", "inspect", "verify"):
         args = parser.parse_args([domain, operation, "example"])
         assert args.target == "example"
@@ -153,8 +154,8 @@ def test_domains_share_run_inspect_verify_target_and_dry_run(domain):
 
 def test_train_dry_run_uses_planner_without_starting_trainer(monkeypatch):
     app = SimpleNamespace(train_plan=lambda target, **kwargs: {"target": target, "model_initialized": False})
-    monkeypatch.setattr(cli, "_application", lambda: app)
-    result, _, _ = cli._dispatch(cli._parser().parse_args(["train", "run", "openvla-full-reference", "--dry-run"]))
+    monkeypatch.setattr(shared, "application", lambda: app)
+    result, _, _ = dispatch(build_parser().parse_args(["train", "run", "openvla-full-reference", "--dry-run"]))
     assert result["side_effects_performed"] is False
 
 

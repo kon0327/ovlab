@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from ovlab_benchctl import cli
+from ovlab_benchctl.command_protocol import ExitCode
 from ovlab_benchctl.doctor import Doctor
 from ovlab_benchctl.plugin_identity import PLUGIN_BUILD_LABEL, plugin_build_identity
 from ovlab_benchctl.image_metadata import IMAGE_CONTRACT_LABEL
@@ -78,7 +79,7 @@ def test_doctor_json_preserves_findings_and_failure_exit_code(monkeypatch, capsy
         "status": "error", "counts": {"ok": 0, "warning": 0, "error": 1, "skipped": 0},
         "checks": [{"name": "daemon", "status": "error", "message": "unavailable", "remedy": "Start Docker."}],
     })
-    assert cli.main(["doctor", "--json"]) == cli.ExitCode.RUNTIME
+    assert cli.main(["doctor", "--json"]) == ExitCode.RUNTIME
     output = json.loads(capsys.readouterr().out)
     assert output["command"] == "doctor"
     assert output["status"] == "error"

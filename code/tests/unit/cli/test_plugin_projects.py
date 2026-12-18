@@ -386,7 +386,7 @@ def test_partial_template_check_rejects_invalid_present_fields_and_references(pr
 
 
 def test_plugin_cli_selection_uses_project_identity_not_variant_or_policy_type(project, monkeypatch):
-    from ovlab_benchctl import cli
+    from ovlab_benchctl.command_parser import build_parser, dispatch
     from ovlab_benchctl.plugin_catalog import check_project, list_projects
     root, source = project
     manifest_path = source / 'extension.json'
@@ -399,7 +399,7 @@ def test_plugin_cli_selection_uses_project_identity_not_variant_or_policy_type(p
     assert check_project(root, 'example-policy')['model_loaded'] is False
     for invalid in ('constant-variant', 'example_policy'):
         with pytest.raises(ConfigReferenceError, match='unknown extension project'):
-            cli._dispatch(cli._parser().parse_args(['plugin', 'inspect', invalid]))
+            dispatch(build_parser().parse_args(['plugin', 'inspect', invalid]))
 
 
 def _bind_unacquired_project(root, source):

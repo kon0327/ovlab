@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from ovlab_benchctl.report_auto import ReportSelectionError, generate_report
-from ovlab_benchctl.cli import _compact
+from ovlab_benchctl.cli_output import compact
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -56,7 +56,7 @@ def test_experiment_uses_grouped_export_for_each_multi_run_category(tmp_path):
         ("evaluate", "", ["eval-a", "eval-b"]),
     ]
     assert all(call[1]["OVLAB_EXPERIMENT_ID"] == "study-1" for call in calls)
-    human = _compact("report auto", result)
+    human = compact("report auto", result)
     assert "study-1" in human and "train  grouped export" in human
     assert "eval-a, eval-b" in human and "/exports/evaluate/grouped" in human
 
@@ -133,7 +133,7 @@ def test_nested_experiment_exports_each_run_and_each_parent_comparison(tmp_path)
     group_calls = {env["OVLAB_EXPERIMENT_NODE"]: args for args, env in calls if args[2] == "grouped"}
     assert group_calls["left"][group_calls["left"].index("--name") + 1] == "left-comparison"
     assert group_calls[""][group_calls[""].index("--name") + 1] == "study-comparison"
-    assert "node       left" in _compact("report auto", result)
+    assert "node       left" in compact("report auto", result)
 
 
 def test_parent_own_run_is_isolated_and_not_mixed_into_child_comparison(tmp_path):

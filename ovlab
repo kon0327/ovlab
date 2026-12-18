@@ -203,7 +203,7 @@ if [[ "${1:-}" == "dataset" && "${OVLAB_DATASET_RUNTIME:-docker}" != "host" ]]; 
             set +e
             "${dataset_docker[@]}" "${args[@]}" --json | "$python_executable" -c '
 import json, sys
-from ovlab_benchctl.cli import _human, _compact
+from ovlab_benchctl.cli_output import write_human, compact
 try:
     doc = json.load(sys.stdin)
 except (ValueError, OSError):
@@ -212,7 +212,7 @@ if doc.get("status") != "success":
     for error in doc.get("errors", []):
         print("ovlab: " + error.get("message", "dataset list failed"), file=sys.stderr)
     sys.exit(1)
-_human(_compact("dataset list", doc.get("result")))
+write_human(compact("dataset list", doc.get("result")))
 '
             dataset_pipeline_status=("${PIPESTATUS[@]}")
             set -e

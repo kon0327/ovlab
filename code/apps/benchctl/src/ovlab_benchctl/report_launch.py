@@ -268,20 +268,15 @@ def main(argv=None):
     root = Path(arguments.pop(0))
     try:
         # Reject unsupported flags before source acquisition, builds or mkdir.
-        from .cli import _parser
-        _parser().parse_args(arguments)
+        from .command_parser import build_parser
+        build_parser().parse_args(arguments)
         request = report_request(root, arguments)
         from .execution_jobs import run_job
         print("ovlab: reporting: starting isolated worker", file=sys.stderr)
         return run_job(request,environment=dict(os.environ)).returncode
     except (OSError, ValueError, RuntimeError) as exc:
-        from .cli import _classify, _json_output
-        code, category = _classify(exc)
-        if "--json" in arguments:
-            _json_output(" ".join(arguments[:2]), "error", None,
-                         ({"code": category, "type": type(exc).__name__, "message": str(exc), "context": {}},))
-        print(f"ovlab: reporting: {exc}", file=sys.stderr)
-        return code
+        from .command_protocol import write_failure
+        return write_failure(" ".join(arguments[:2]), exc, json_mode="--json" in arguments, worker="reporting")
 
 
 if __name__ == "__main__":

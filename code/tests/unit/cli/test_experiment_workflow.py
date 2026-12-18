@@ -637,7 +637,8 @@ def test_experiment_index_links_to_isolated_html_when_available(tmp_path):
 
 
 def test_training_export_cli_routes_category_to_selected_service(monkeypatch):
-    from ovlab_benchctl import cli
+    from ovlab_benchctl.command_parser import build_parser, dispatch
+    from ovlab_benchctl.cli_commands import shared
     calls = []
     class App:
         def export_isolated(self, run_id, **kwargs):
@@ -649,11 +650,11 @@ def test_training_export_cli_routes_category_to_selected_service(monkeypatch):
         def export_verify(self, kind, name, **kwargs):
             calls.append(("verify", name, kwargs))
             return {"kind": kind}
-    monkeypatch.setattr(cli, "_application", lambda: App())
+    monkeypatch.setattr(shared, "application", lambda: App())
     for command in (["export", "isolated", "--category", "train", "--run", "first"],
                     ["export", "grouped", "--category", "train", "--name", "tasks", "--runs", "first", "second"],
                     ["export", "verify", "--category", "train", "--kind", "isolated", "--name", "second"]):
-        cli._dispatch(cli._parser().parse_args(command))
+        dispatch(build_parser().parse_args(command))
     assert [call[0] for call in calls] == ["isolated", "grouped", "verify"]
     assert all(call[2]["category"] == "train" for call in calls)
     assert calls[1][2]["run_ids"] == ["first", "second"]

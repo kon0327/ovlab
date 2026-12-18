@@ -129,7 +129,8 @@ def test_resume_allows_only_equivalent_placement_and_derived_identity():
 
 
 def test_cli_slurm_pool_maps_policy_and_benchmark_workers_once(tmp_path, monkeypatch):
-    from ovlab_benchctl.cli import _parser, _workflow_environment
+    from ovlab_benchctl.command_parser import build_parser
+    from ovlab_benchctl.cli_commands.workflows import workflow_environment
     from ovlab_benchctl.evaluation_execution import EngineEvaluation
     from ovlab_benchctl.execution_jobs import bind_job
     from ovlab_benchctl.rollout_coordinator import _worker_device
@@ -142,8 +143,8 @@ def test_cli_slurm_pool_maps_policy_and_benchmark_workers_once(tmp_path, monkeyp
     monkeypatch.setenv("OVLAB_GPU_DEVICE", "0")
     for key in ("OVLAB_LOCAL_PROFILE", "OVLAB_EXECUTION_ARTIFACTS", "OVLAB_EXECUTION_ARTIFACTS_SHA256"):
         monkeypatch.delenv(key, raising=False)
-    args = _parser().parse_args(["run", "fixture", "--gpu-pool", "2,0", "--rollout-workers", "2"])
-    env = _workflow_environment(args)
+    args = build_parser().parse_args(["run", "fixture", "--gpu-pool", "2,0", "--rollout-workers", "2"])
+    env = workflow_environment(args)
     deployment = EngineEvaluation(tmp_path, environment=env)
     plan = SimpleNamespace(backend="engines", execution={"policy": {"engine": "apptainer"}})
     gpu = RuntimeRequirements(gpu=True)

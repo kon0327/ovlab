@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-from ovlab_benchctl.cli import _dispatch, _parser
-from ovlab_benchctl.cli import CliUsageError
+from ovlab_benchctl.command_parser import build_parser, dispatch
+from ovlab_benchctl.command_protocol import CliUsageError
 from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
 from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_benchctl.module_catalog import load_module_config, module_config_identity
@@ -92,10 +92,10 @@ def test_cli_freeze_normalizes_config_and_stays_usable_without_original_registry
     monkeypatch.setenv("OVLAB_ROOT", str(root))
     arguments = ["module", "freeze", "--config", "module://example-metric/default.yaml",
                  "--purpose", "evaluation", "--store", str(root / "artifacts"), "--registry", str(registry), "--json"]
-    result, as_json, _ = _dispatch(_parser().parse_args(arguments))
+    result, as_json, _ = dispatch(build_parser().parse_args(arguments))
     assert as_json and result["providers"] == [METRIC]
     registry.unlink()
-    verified, _, _ = _dispatch(_parser().parse_args(["module", "verify", result["path"], "--json"]))
+    verified, _, _ = dispatch(build_parser().parse_args(["module", "verify", result["path"], "--json"]))
     assert verified["integrity"] == "verified"
     artifact = json.loads((Path(result["path"]) / "artifact.json").read_text())
     assert artifact["configs"][METRIC]["settings"] == {"multiplier": 1.0}
@@ -108,10 +108,10 @@ def test_wrong_purpose_rejects_typed_selection_before_acquisition(selected, monk
         raise AssertionError("wrong kind must fail before catalog provider resolution")
     monkeypatch.setattr(ExtensionCatalog, "resolve_provider", unexpected)
     for provider in (METRIC, "plugin:policy:unused/remote"):
-        args = _parser().parse_args(["module", "freeze", "--provider", provider,
+        args = build_parser().parse_args(["module", "freeze", "--provider", provider,
             "--purpose", "report", "--store", str(root / "artifacts"), "--registry", str(registry), "--acquire"])
         with pytest.raises(CliUsageError, match="module:report"):
-            _dispatch(args)
+            dispatch(args)
     assert not (root / "artifacts").exists()
 
 

@@ -7,7 +7,9 @@ import subprocess
 
 import pytest
 
-import ovlab_benchctl.cli as cli
+from ovlab_benchctl.cli_commands import shared
+from ovlab_benchctl.command_parser import build_parser, dispatch
+from ovlab_benchctl.command_protocol import CliUsageError
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -46,8 +48,8 @@ def test_positional_target_reaches_the_correct_operation(monkeypatch, arguments,
                 return {"ok": True}
             return invoke
 
-    monkeypatch.setattr(cli, "_application", lambda: Application())
-    cli._dispatch(cli._parser().parse_args(arguments))
+    monkeypatch.setattr(shared, "application", lambda: Application())
+    dispatch(build_parser().parse_args(arguments))
     assert calls[0][0] == method
     if expected is not None:
         assert calls[0][1][0] == expected
@@ -62,15 +64,15 @@ def test_positional_target_reaches_the_correct_operation(monkeypatch, arguments,
 
 
 def test_export_verify_rejects_obsolete_export_selector():
-    with pytest.raises((cli.CliUsageError, SystemExit)):
-        cli._parser().parse_args(["export", "verify", "--export", "old-name"])
+    with pytest.raises((CliUsageError, SystemExit)):
+        build_parser().parse_args(["export", "verify", "--export", "old-name"])
 
 
 def test_grouped_export_rejects_ambiguous_or_missing_run_selection():
-    with pytest.raises(cli.CliUsageError, match="selector flag, not both"):
-        cli._dispatch(cli._parser().parse_args(["export", "grouped", "group", "one", "--runs", "two"]))
-    with pytest.raises(cli.CliUsageError, match="requires RUNs"):
-        cli._dispatch(cli._parser().parse_args(["export", "grouped", "group"]))
+    with pytest.raises(CliUsageError, match="selector flag, not both"):
+        dispatch(build_parser().parse_args(["export", "grouped", "group", "one", "--runs", "two"]))
+    with pytest.raises(CliUsageError, match="requires RUNs"):
+        dispatch(build_parser().parse_args(["export", "grouped", "group"]))
 
 
 @pytest.mark.parametrize("arguments", [
@@ -86,13 +88,13 @@ def test_grouped_export_rejects_ambiguous_or_missing_run_selection():
 ])
 def test_duplicate_targets_are_rejected(arguments):
     with pytest.raises(SystemExit) as exc:
-        cli._parser().parse_args(arguments)
+        build_parser().parse_args(arguments)
     assert exc.value.code == 2
 
 
 def test_report_generate_is_not_a_cli_command():
     with pytest.raises(SystemExit):
-        cli._parser().parse_args(["report", "generate", "run-1"])
+        build_parser().parse_args(["report", "generate", "run-1"])
 
 
 @pytest.mark.parametrize("target,field,value", [
@@ -106,13 +108,13 @@ def test_data_targets_require_a_type_before_preview(monkeypatch, target, field, 
         def data_preview(self, action, **kwargs):
             calls.append((action, kwargs))
             return {"target_count": 1}
-    monkeypatch.setattr(cli, "_application", lambda: Application())
-    cli._dispatch(cli._parser().parse_args(["data", "delete", target, "--dry-run"]))
+    monkeypatch.setattr(shared, "application", lambda: Application())
+    dispatch(build_parser().parse_args(["data", "delete", target, "--dry-run"]))
     assert calls[0][1][field] == value
-    with pytest.raises(cli.CliUsageError, match="TARGET must"):
-        cli._dispatch(cli._parser().parse_args(["data", "delete", "run-1", "--dry-run"]))
-    with pytest.raises(cli.CliUsageError, match="not both"):
-        cli._dispatch(cli._parser().parse_args(["data", "delete", "run:one", "--run", "two", "--dry-run"]))
+    with pytest.raises(CliUsageError, match="TARGET must"):
+        dispatch(build_parser().parse_args(["data", "delete", "run-1", "--dry-run"]))
+    with pytest.raises(CliUsageError, match="not both"):
+        dispatch(build_parser().parse_args(["data", "delete", "run:one", "--run", "two", "--dry-run"]))
 
 
 def test_experiment_positional_plan_and_named_alias_are_equivalent():
@@ -141,7 +143,7 @@ def test_experiment_cli_selects_execution_mode(action, options, expected):
 
 def test_experiment_cli_rejects_conflicting_execution_options():
     with pytest.raises(SystemExit) as exc:
-        cli._parser().parse_args([
+        build_parser().parse_args([
             "experiment", "run", "workflow.yaml", "--sequential", "--max-workers", "2",
         ])
     assert exc.value.code == 2
@@ -223,7 +225,7 @@ def test_report_publish_routes_explicit_module_configuration(monkeypatch):
             calls.append((run, config, options))
             return {"status": "completed"}
 
-    monkeypatch.setattr(cli, "_application", lambda: Application())
+    monkeypatch.setattr(shared, "application", lambda: Application())
     reference = "module://external-report/report/default.yaml"
-    cli._dispatch(cli._parser().parse_args(["report", "publish", "run-1", "--config", reference]))
+    dispatch(build_parser().parse_args(["report", "publish", "run-1", "--config", reference]))
     assert calls == [("run-1", reference, {"report_enabled": True, "task_id": None})]
