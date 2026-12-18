@@ -448,7 +448,7 @@ def test_dataset_help_is_forwarded_offline_without_mutation(tmp_path, arguments)
     binaries = tmp_path / "bin"
     binaries.mkdir()
     fake_python = binaries / "python3"
-    fake_python.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    fake_python.write_text(f'#!/bin/sh\nexec "{sys.executable}" -S "$@"\n', encoding="utf-8")
     fake_python.chmod(0o755)
     log = tmp_path / "docker-arguments.txt"
     fake_docker = binaries / "docker"
@@ -563,7 +563,7 @@ def test_dataset_launcher_rejects_unsafe_name_before_filesystem_use(tmp_path):
     )
 
     assert result.returncode == 3
-    assert "path-safe identifiers" in result.stderr
+    assert "dataset name must be a path-safe identifier" in result.stderr
     assert not (tmp_path / "escaped").exists()
 
 

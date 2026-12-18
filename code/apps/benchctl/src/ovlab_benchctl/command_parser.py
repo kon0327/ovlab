@@ -53,10 +53,15 @@ def command_name(args) -> str:
     return " ".join(item for item in parts if item)
 
 
-def dispatch(args) -> CommandResult:
+def normalize_operands(args):
     """Normalize positional aliases before invoking the selected command."""
     for name, value in vars(args).copy().items():
         if name.startswith("_pos_") and value is not None:
             setattr(args, name[len("_pos_"):], value)
+    return args
+
+
+def dispatch(args) -> CommandResult:
+    normalize_operands(args)
     value = args.handler(args)
     return CommandResult(value, getattr(args, "json", False), getattr(args, "render", None))
