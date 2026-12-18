@@ -5,7 +5,9 @@ PyTorch. The trainer explicitly accepts a compatible protocol and runs the
 provider in its model image using the PyTorch installed there.
 
 The symmetric providers retain the OVLAB grouped layout with signed values and
-BF16 scales. Select one in a compatible training profile.
+BF16 scales. This module owns rounding, GPTQ compensation, fake quantization
+and the straight-through estimator. The SDK reads the stored format without
+importing these algorithms. Select one provider in a compatible training profile.
 
 ```yaml
 training:

@@ -1,10 +1,9 @@
 """Bind a training plan to one immutable quantization provider."""
-from dataclasses import asdict
 import hashlib
 from pathlib import Path
 
 from ovlab_policy_sdk.plugin import PolicyPluginCompatibilityError
-from ovlab_policy_sdk.quantization_module import validate_runtime
+from ovlab_policy_sdk.quantization_module import QuantizationDefinition, validate_runtime
 from ovlab_policy_sdk.training_identity import canonical_json
 
 from .errors import ConfigError
@@ -51,6 +50,8 @@ def plan_quantizer(repository_root, profile, backend):
             raise TrainingPlanError("training quantization modules must use the trainer image's dependencies")
         normalized = normalize_module_config(catalog, document, "training.quantizer")
         definition = implementation.describe()
+        if not isinstance(definition, QuantizationDefinition):
+            raise ValueError("expected a versioned QuantizationDefinition")
         if definition.mode != training.get("mode"):
             raise TrainingPlanError(f"quantization provider requires training.mode {definition.mode!r}")
         contract = definition.document(normalized["settings"])
@@ -87,22 +88,18 @@ def training_quantizer(plan, root=QUANTIZER_MOUNT, *, create=False):
     _verify_selection(verified, selection)
     config = selection["config"]
     catalog = artifact_catalog(verified)
-    implementation = load_module(catalog, config["provider"], expected_kind="quantization")
-    definition = implementation.describe()
     try:
-        if definition.protocol is None:
-            # Only a frozen pre-protocol module may consume its original v1 plan.
-            actual = asdict(definition)
-            del actual["protocol"]
-        else:
-            actual = definition.document(config["settings"])
+        implementation = load_module(catalog, config["provider"], expected_kind="quantization")
+        definition = implementation.describe()
+        if not isinstance(definition, QuantizationDefinition):
+            raise ValueError("expected a versioned QuantizationDefinition")
+        actual = definition.document(config["settings"])
         if canonical_json(actual) != canonical_json(selection["definition"]):
             raise TrainingRuntimeError("quantization module definition differs from the training plan")
         if not create:
             return verified
         runtime = implementation.create_quantizer(config["settings"])
-        if definition.protocol is not None:
-            validate_runtime(runtime, definition.protocol)
+        validate_runtime(runtime, definition.protocol)
         return runtime
-    except (TypeError, ValueError) as exc:
+    except (ConfigError, TypeError, ValueError) as exc:
         raise TrainingRuntimeError(f"invalid quantization module contract: {exc}") from exc

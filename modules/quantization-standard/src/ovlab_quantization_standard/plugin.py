@@ -56,7 +56,7 @@ class SymmetricPTQ(_PlannedLayout):
         self.settings = settings
 
     def quantize(self, weight, layout, second_moment=None):
-        from ovlab_policy_sdk.quantization import gptq_quantize, rtn_quantize
+        from .symmetric_ptq import gptq_quantize, rtn_quantize
 
         self.check_layout(layout)
         if self.method == "rtn":
@@ -71,19 +71,19 @@ class SymmetricPTQ(_PlannedLayout):
 
 class FixedScaleQuantizer(_PlannedLayout):
     def master_from_codes(self, codes, scales, layout):
-        from ovlab_policy_sdk.qat import master_from_codes
+        from .symmetric_qat import master_from_codes
 
         self.check_layout(layout)
         return master_from_codes(codes, scales, layout)
 
     def fake_quantize(self, master, scales, layout):
-        from ovlab_policy_sdk.qat import fake_quantize_fixed
+        from .symmetric_qat import fake_quantize_fixed
 
         self.check_layout(layout)
         return fake_quantize_fixed(master, scales, layout)
 
     def encode(self, master, scales, layout):
-        from ovlab_policy_sdk.qat import fixed_scale_codes
+        from .symmetric_qat import fixed_scale_codes
 
         self.check_layout(layout)
         return fixed_scale_codes(master, scales, layout)

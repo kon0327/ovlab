@@ -119,7 +119,7 @@ def test_external_provider_and_independent_trainer_round_trip(tmp_path, monkeypa
     assert not any(name.startswith(forbidden) for name in set(sys.modules) - before)
 
 
-def test_archived_v1_provider_can_only_replay_its_original_definition(tmp_path, monkeypatch):
+def test_provider_without_protocol_is_rejected_at_planning_and_replay(tmp_path, monkeypatch):
     from ovlab_benchctl.training_errors import TrainingPlanError
 
     monkeypatch.setattr(sys, "path", list(sys.path))
@@ -128,7 +128,7 @@ def test_archived_v1_provider_can_only_replay_its_original_definition(tmp_path, 
     reference = "module:quantization:provider/ptq"
     document = {"training": {"mode": "ptq", "quantizer": {"provider": reference}}}
     with registry_scope(root, {}, offline=True):
-        with pytest.raises(TrainingPlanError, match="versioned runtime protocol"):
+        with pytest.raises(TrainingPlanError, match="runtime protocol"):
             training_quantization.plan_quantizer(root, document, object())
         lock = training_quantization._catalog(root).snapshot(provider_refs=[reference])
         selection = {"config": {"provider": reference, "kind": "quantization", "schema_version": "0.1.0",
@@ -138,8 +138,6 @@ def test_archived_v1_provider_can_only_replay_its_original_definition(tmp_path, 
                      "selection_sha256": lock.sha256}
         artifact = training_quantization.freeze_training_quantizer(root, selection, tmp_path / "frozen")
         plan = {"scientific": {"quantizer": selection}, "execution": {"quantizer_artifact_sha256": artifact.sha256}}
-        assert training_quantization.training_quantizer(plan, artifact.path).sha256 == artifact.sha256
-        assert callable(training_quantization.training_quantizer(plan, artifact.path, create=True).quantize)
-        selection["definition"]["protocol"] = "ovlab.weight-ptq/v1"
-        with pytest.raises(TrainingRuntimeError, match="definition differs"):
-            training_quantization.training_quantizer(plan, artifact.path)
+        for create in (False, True):
+            with pytest.raises(TrainingRuntimeError, match="runtime protocol"):
+                training_quantization.training_quantizer(plan, artifact.path, create=create)

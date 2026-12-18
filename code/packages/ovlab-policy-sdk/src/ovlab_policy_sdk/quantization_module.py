@@ -108,8 +108,8 @@ class QuantizationDefinition:
     mode: str
     format: str
     calibration: str
-    # Only archived v1 modules predate the runtime protocol field.
-    protocol: str | None = None
+    protocol: str
+    per_channel_scales: bool = False
 
     def __post_init__(self):
         if self.mode not in ("ptq", "qat"):
@@ -118,15 +118,15 @@ class QuantizationDefinition:
             value = getattr(self, field)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"quantization {field} must be a non-empty string")
-        if self.protocol is not None:
-            if (not isinstance(self.protocol, str) or self.protocol not in _PROTOCOLS
-                    or _PROTOCOLS[self.protocol][:2] != (self.mode, self.format)):
-                raise ValueError("quantization runtime protocol does not support this mode and format")
+        if (not isinstance(self.protocol, str) or self.protocol not in _PROTOCOLS
+                or _PROTOCOLS[self.protocol][:2] != (self.mode, self.format)):
+            raise ValueError("quantization runtime protocol does not support this mode and format")
+        if type(self.per_channel_scales) is not bool or (
+                self.per_channel_scales and self.format != affine_int4.FORMAT):
+            raise ValueError("channel scales require an affine quantization format")
 
     def layout(self, settings: Mapping) -> LinearQuantizationSpec:
         """Resolve the normalized settings without importing a numerical runtime."""
-        if self.protocol is None:
-            raise ValueError("a versioned runtime protocol is required for new quantization plans")
         if "group_size" not in settings:
             raise ValueError("quantization settings must declare group_size")
         for key in ("format", "calibration"):
@@ -140,7 +140,7 @@ class QuantizationDefinition:
             return LinearQuantizationSpec(bits, group, "signed-lsb-first", "BF16", False, master_dtype=master)
         bits = settings.get("bits", affine_int4.BITS)
         affine_int4.validate_group_settings(bits, group)
-        channels = "F32" if self.mode == "qat" or self.method == "awq" else None
+        channels = "F32" if self.per_channel_scales else None
         return LinearQuantizationSpec(bits, group, "unsigned-low-nibble-first-per-row", "F16", True,
                                       zero_point_dtype="U8", channel_scale_dtype=channels, master_dtype=master)
 

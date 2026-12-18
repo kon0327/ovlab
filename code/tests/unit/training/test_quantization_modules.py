@@ -73,7 +73,8 @@ def test_worker_rejects_mismatched_selection_and_artifact(tmp_path):
 @pytest.mark.parametrize("method", ["rtn", "gptq"])
 def test_frozen_provider_quantizes_a_linear_model_bitwise(tmp_path, method):
     torch = pytest.importorskip("torch")
-    from ovlab_policy_sdk.quantization import QuantizedLinearLayout, dequantize_linear, gptq_quantize, rtn_quantize
+    from ovlab_policy_sdk.quantization import QuantizedLinearLayout, dequantize_linear
+    from ovlab_quantization_standard.symmetric_ptq import gptq_quantize, rtn_quantize
 
     plan, frozen = _freeze(tmp_path, _profile(f"{method}-symmetric"))
     runtime = training_quantizer(plan, frozen.path, create=True)
@@ -93,7 +94,8 @@ def test_frozen_provider_quantizes_a_linear_model_bitwise(tmp_path, method):
 
 def test_frozen_qat_matches_reload_and_propagates_gradients(tmp_path):
     torch = pytest.importorskip("torch")
-    from ovlab_policy_sdk.quantization import QuantizedLinearLayout, dequantize_linear, gptq_quantize
+    from ovlab_policy_sdk.quantization import QuantizedLinearLayout, dequantize_linear
+    from ovlab_quantization_standard.symmetric_ptq import gptq_quantize
 
     plan, frozen = _freeze(tmp_path, _profile("qat-fixed-symmetric", "qat"))
     runtime = training_quantizer(plan, frozen.path, create=True)
@@ -146,7 +148,7 @@ def test_frozen_contract_and_runtime_match_all_standard_providers(tmp_path, prov
             training_quantizer(plan, frozen.path, create=create)
 
 
-def test_runtime_signatures_and_legacy_declarations():
+def test_runtime_signatures_and_required_protocol():
     from ovlab_policy_sdk.quantization import FORMAT
     from ovlab_policy_sdk.quantization_module import (
         FIXED_QAT_V1, MODEL_PTQ_V1, WEIGHT_PTQ_V1, QuantizationDefinition, WeightPTQ, validate_runtime,
@@ -165,8 +167,12 @@ def test_runtime_signatures_and_legacy_declarations():
     for protocol in (FIXED_QAT_V1, MODEL_PTQ_V1, "ovlab.weight-ptq/v2"):
         with pytest.raises(ValueError, match="protocol"):
             QuantizationDefinition("test", "ptq", FORMAT, "none", protocol)
-    with pytest.raises(ValueError, match="versioned"):
-        QuantizationDefinition("test", "ptq", FORMAT, "none").document({"bits": 3, "group_size": 4})
+    with pytest.raises(TypeError, match="protocol"):
+        QuantizationDefinition("test", "ptq", FORMAT, "none")
+    with pytest.raises(ValueError, match="protocol"):
+        QuantizationDefinition("test", "ptq", FORMAT, "none", None)
+    with pytest.raises(ValueError, match="channel scales"):
+        QuantizationDefinition("test", "ptq", FORMAT, "none", WEIGHT_PTQ_V1, per_channel_scales=True)
     definition = QuantizationDefinition("test", "ptq", FORMAT, "none", WEIGHT_PTQ_V1)
     for settings in ({"bits": 3}, {"bits": 4, "group_size": True}, {"calibration": "other", "group_size": 4}):
         with pytest.raises(ValueError):
@@ -197,3 +203,20 @@ plan = {{"scientific": {{"quantizer": selection}}, "execution": {{"quantizer_art
 assert training_quantizer(plan, artifact.path).sha256 == artifact.sha256
 assert 'torch' not in sys.modules
 """], check=True)
+
+
+def test_channel_scales_are_a_provider_capability_independent_of_method_name():
+    from ovlab_policy_sdk.affine_int4 import FORMAT
+    from ovlab_policy_sdk.quantization_module import MODEL_PTQ_V1, QuantizationDefinition
+
+    for name in ("awq", "unrelated-method"):
+        for enabled in (False, True):
+            definition = QuantizationDefinition(name, "ptq", FORMAT, "shared-input", MODEL_PTQ_V1,
+                                                per_channel_scales=enabled)
+            assert definition.layout({"group_size": 128}).channel_scale_dtype == ("F32" if enabled else None)
+
+
+def test_sdk_has_no_symmetric_algorithm_implementations():
+    from ovlab_policy_sdk import quantization
+    assert not hasattr(quantization, "gptq_quantize")
+    assert not hasattr(quantization, "rtn_quantize")

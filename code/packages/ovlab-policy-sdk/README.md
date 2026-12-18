@@ -178,3 +178,10 @@ worker or release it before loading the next one. `packed_storage` reports
 payload, weights file and weights plus manifest sizes. Effective bits per
 weight include payload overhead and use only targeted matrix weights as
 the denominator. Timing and allocation observations stay outside plan IDs.
+
+## Quantization contracts
+
+The SDK defines versioned module protocols and portable weight layouts.
+Use `validate_runtime` to check the selected worker before touching weights.
+The SDK can unpack and dequantize stored weights without a provider. The
+selected module supplies PTQ, QAT, gradient handling and re-encoding.

@@ -6,7 +6,10 @@ from ovlab_policy_sdk.quantization_module import AFFINE_QAT_V1, MODEL_PTQ_V1, Qu
 class AsymmetricModule(QuantizationModule):
     def __init__(self, method, mode, calibration):
         protocol = AFFINE_QAT_V1 if mode == "qat" else MODEL_PTQ_V1
-        self.definition = QuantizationDefinition(method, mode, FORMAT, calibration, protocol=protocol)
+        self.definition = QuantizationDefinition(
+            method, mode, FORMAT, calibration, protocol=protocol,
+            per_channel_scales=mode == "qat" or method == "awq",
+        )
 
     def describe(self):
         return self.definition

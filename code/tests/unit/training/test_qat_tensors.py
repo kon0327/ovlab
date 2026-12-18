@@ -1,7 +1,8 @@
 import pytest
 
-from ovlab_policy_sdk.qat import fake_quantize_fixed, fixed_scale_codes, master_from_codes
-from ovlab_policy_sdk.quantization import QuantizedLinearLayout, dequantize_linear, gptq_quantize
+from ovlab_quantization_standard.symmetric_qat import fake_quantize_fixed, fixed_scale_codes, master_from_codes
+from ovlab_policy_sdk.quantization import QuantizedLinearLayout, dequantize_linear
+from ovlab_quantization_standard.symmetric_ptq import gptq_quantize
 
 
 torch = pytest.importorskip("torch")

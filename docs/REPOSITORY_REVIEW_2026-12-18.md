@@ -109,7 +109,7 @@ Novou verzi zařadit pouze u skutečně změněných formátů. Verze balíčku,
 
 ### Kvantizace a trénink
 
-Podle [plánu kvantizačních modulů](QUANTIZATION_MODULES_PLAN.md) má jít algoritmus propojit s libovolným podporovaným modelem. Dnes [standardní modul](../modules/quantization-standard/src/ovlab_quantization_standard/plugin.py#L58) pro symetrickou cestu volá zpět do [quantization.py](../code/packages/ovlab-policy-sdk/src/ovlab_policy_sdk/quantization.py#L209) a [qat.py](../code/packages/ovlab-policy-sdk/src/ovlab_policy_sdk/qat.py#L8) v SDK. Ve vývojovém pluginu OpenVLA navíc `ptq.py` na řádcích 182–188 a `qat_training.py` na řádcích 19–22 a 55–58 umějí zvolit algoritmus přímo při chybějícím poskytovateli. QuIC už na odpovídající cestě poskytovatele vyžaduje.
+Podle [plánu kvantizačních modulů](QUANTIZATION_MODULES_PLAN.md) má jít algoritmus propojit s libovolným podporovaným modelem. Dnes [standardní modul](../modules/quantization-standard/src/ovlab_quantization_standard/plugin.py#L58) pro symetrickou cestu volá zpět do [quantization.py](../code/packages/ovlab-policy-sdk/src/ovlab_policy_sdk/quantization.py#L209) a `qat.py` v SDK. Ve vývojovém pluginu OpenVLA navíc `ptq.py` na řádcích 182–188 a `qat_training.py` na řádcích 19–22 a 55–58 umějí zvolit algoritmus přímo při chybějícím poskytovateli. QuIC už na odpovídající cestě poskytovatele vyžaduje.
 
 | Vlastník | Co do něj patří |
 | --- | --- |

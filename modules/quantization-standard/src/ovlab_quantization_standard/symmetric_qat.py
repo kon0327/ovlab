@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from .quantization import QuantizedLinearLayout, dequantize_linear, validate_scales
+from ovlab_policy_sdk.quantization import QuantizedLinearLayout, dequantize_linear, validate_scales
 
 
 def fixed_scale_codes(master, scales, layout: QuantizedLinearLayout):

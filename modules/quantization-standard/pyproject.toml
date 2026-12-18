@@ -7,7 +7,7 @@ name = "ovlab-quantization-standard"
 version = "0.1.0"
 description = "Standard PTQ and QAT providers for OVLAB"
 requires-python = ">=3.10"
-dependencies = ["ovlab-policy-sdk"]
+dependencies = ["ovlab-policy-sdk>=0.2.0,<0.3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
