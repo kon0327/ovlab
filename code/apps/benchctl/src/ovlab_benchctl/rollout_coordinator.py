@@ -270,7 +270,7 @@ def coordinate(app, launch, config, output_root, local_profile):
         if run.is_symlink() or marker.is_symlink() or (marker.exists() and not run.is_dir()):
             raise ExecutionCompatibilityError("invalid completed rollout location")
         if not run.exists():
-            pending = [i for i, unit in enumerate(units) if not store.verify(unit)]
+            pending = store.pending_for_dispatch(units)
             if not pending:
                 from .rollout_assembly import assemble
                 assemble(prepared, store, launch, policy_sha, app.environment.get("OVLAB_ROLLOUT_POLICY_BACKEND"),

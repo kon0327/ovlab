@@ -70,7 +70,17 @@ def saved(tmp_path, monkeypatch):
     return app, prepared, store, units, runtime, identity
 
 
-def test_complete_store_offline_even_without_endpoints(saved):
+def test_complete_store_offline_even_without_endpoints(saved, monkeypatch):
+    from ovlab_runner.artifacts import rollout_units
+
+    checked = []
+    verify = rollout_units.verify_inventory
+
+    def track_inventory(path, *args, **kwargs):
+        checked.append(path.name)
+        return verify(path, *args, **kwargs)
+
+    monkeypatch.setattr(rollout_units, "verify_inventory", track_inventory)
     app, prepared, store, units, *_ = saved
     launch = coordinator.RolloutLaunch.parse(app.environment)
     assert not launch.endpoints
@@ -78,6 +88,9 @@ def test_complete_store_offline_even_without_endpoints(saved):
     assert len([p for p in before if p.is_file()]) == 4
     for _ in range(2):
         coordinator.coordinate(app, launch, "config", None, None)
+    # Two independent checks per unit, at evidence collection and at trace read.
+    # A completed canonical run is verified independently on the second call.
+    assert sorted(checked) == sorted([unit.unit_id for unit in units] * 2)
     run = launch.completed_run(prepared.root)
     assert verify_run(run)["verified_episode_count"] == 2
     assert json.loads((run / "manifest.started.json").read_text())["rollout_units"]["assembly"] == "offline"
@@ -98,6 +111,17 @@ def test_storage_is_per_unit_and_preserves_canonical_bytes(saved, tmp_path):
     with pytest.raises(ExecutionCompatibilityError):
         coordinator.storage_mode({"OVLAB_ROLLOUT_STORAGE": "other"})
     assert coordinator.storage_mode({"SLURM_JOB_ID": "42"}) == "packed"
+
+
+def test_incomplete_store_still_checks_other_units_before_dispatch(saved):
+    app, prepared, store, units, *_ = saved
+    path = store.root / units[1].unit_id
+    path.rename(store.root / "held")
+    assert store.pending_for_dispatch(units) == [1]
+    (store.root / units[0].unit_id / "traces.zip").write_bytes(b"corrupt")
+    with pytest.raises(ArtifactError):
+        coordinator.coordinate(app, coordinator.RolloutLaunch.parse(app.environment), "config", None, None)
+    assert not (store.root.parent / "completed.json").exists()
 
 
 def test_corrupt_store_never_falls_back_to_live_execution(saved):

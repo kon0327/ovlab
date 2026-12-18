@@ -66,6 +66,21 @@ class FilesystemRolloutUnitStore:
             raise ArtifactError("rollout unit storage differs from its manifest")
         return path, manifest, checksum
 
+    def pending_for_dispatch(self, units) -> list[int]:
+        """Decide whether to start workers. Assembly always verifies the full set."""
+        units = tuple(units)
+        # A complete directory listing only selects the offline path. The runner
+        # checks each manifest, inventory and execution identity before use.
+        # Missing or damaged files during assembly must abort that invocation.
+        try:
+            published = {entry.name for entry in self.root.iterdir()}
+        except FileNotFoundError:
+            published = set()
+        if all(unit.unit_id in published for unit in units):
+            return []
+        # Before allocating live workers, verify every existing publication.
+        return [index for index, unit in enumerate(units) if not self.verify(unit)]
+
     def verify(self, unit) -> bool:
         """Verify publication and checksums, returning false for missing units."""
         return self._verified_unit(unit) is not None
