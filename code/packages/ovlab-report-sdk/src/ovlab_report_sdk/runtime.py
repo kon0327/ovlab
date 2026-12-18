@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .plugin import ReportModuleValidationError, _freeze, _identifier, _relative, _strings, _text
+from .validation import ReportModuleValidationError, _freeze, _identifier, _relative, _strings, _text
 
 
 def _inside(root: Path, relative: str, label: str) -> Path:

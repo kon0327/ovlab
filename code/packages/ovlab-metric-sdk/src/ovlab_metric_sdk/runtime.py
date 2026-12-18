@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .plugin import MetricDefinition, MetricModuleCompatibilityError, MetricModuleValidationError
+from .definitions import MetricDefinition, MetricModuleCompatibilityError, MetricModuleValidationError
 
 if TYPE_CHECKING:
     from ovlab_core.contracts import RunContext

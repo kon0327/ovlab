@@ -1,4 +1,4 @@
-"""Benchmark adapter exceptions."""
+"""Benchmark control and adapter exceptions."""
 
 from __future__ import annotations
 from typing import TYPE_CHECKING
@@ -25,3 +25,24 @@ class BenchmarkLifecycleError(BenchmarkAdapterError):
 
 class BenchmarkStepError(BenchmarkAdapterError):
     """Raised when a benchmark cannot execute a valid step request."""
+
+
+class BenchmarkPluginValidationError(ValueError):
+    """A plugin-owned document violates its schema."""
+
+
+class BenchmarkPluginCompatibilityError(ValueError):
+    """Valid inputs cannot satisfy the benchmark's declared contract."""
+
+
+class BenchmarkPluginReferenceError(ValueError):
+    """A selected resource or implementation is unavailable."""
+
+
+class BenchmarkPluginUnavailableError(RuntimeError):
+    """The selected benchmark runtime cannot be started."""
+
+
+def _text(value: object, name: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise BenchmarkPluginValidationError(f"{name} must be a non-empty string")

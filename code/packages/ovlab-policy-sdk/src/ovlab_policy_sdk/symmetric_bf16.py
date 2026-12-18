@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 import struct
 
+from .checkpoint_tensors import contiguous_payload_offset, inspect_safetensors, safetensors_fixed_sha256
 from .quantization import QuantizedLinearLayout, dequantize_linear
 
 
@@ -89,8 +90,6 @@ def _validate_packed(stream, layout):
 def inspect_payload(path: Path, layouts: Mapping[str, QuantizedLinearLayout], *,
                     bias_sha256: Mapping[str, str] | None = None):
     """Check all tensor spans, dtypes, shapes and encoded values without Torch."""
-    from .training_support import contiguous_payload_offset, inspect_safetensors
-
     tensors = inspect_safetensors(path)
     expected = {key: spec for prefix, layout in layouts.items()
                 for key, spec in layout.tensor_inventory(prefix).items()}
@@ -121,6 +120,4 @@ def inspect_payload(path: Path, layouts: Mapping[str, QuantizedLinearLayout], *,
 
 def fixed_weights_sha256(path: Path, layouts: Mapping[str, QuantizedLinearLayout]) -> str:
     """Commit to header, BF16 scales and biases, allowing only code updates."""
-    from .training_support import safetensors_fixed_sha256
-
     return safetensors_fixed_sha256(path, mutable_names=[f"{prefix}.codes" for prefix in layouts])

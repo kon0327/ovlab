@@ -5,6 +5,7 @@ import math
 import struct
 import sys
 
+from .checkpoint_tensors import contiguous_payload_offset, inspect_safetensors
 from .training_identity import SHA256_RE, canonical_json
 
 FORMAT = "int4-asym-group/v1"
@@ -103,8 +104,6 @@ def validate_inventory(record, tensors):
 
 def inspect_payload(path, record):
     """Check the stored INT4 encoding without loading model weights or importing Torch."""
-    from .training_support import contiguous_payload_offset, inspect_safetensors
-
     tensors = inspect_safetensors(path)
     validate_inventory(record, tensors)
     offset = contiguous_payload_offset(path, tensors)

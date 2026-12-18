@@ -8,31 +8,15 @@ import re
 from types import MappingProxyType
 from typing import Protocol, TYPE_CHECKING
 
+from .errors import (
+    BenchmarkPluginCompatibilityError, BenchmarkPluginReferenceError,
+    BenchmarkPluginUnavailableError, BenchmarkPluginValidationError, _text,
+)
+
 if TYPE_CHECKING:
     from ovlab_core.contracts import BenchmarkCapabilities, BenchmarkIdentity, BenchmarkResolutionContext
     from .adapter import BenchmarkAdapter
     from .catalog import AssetRequirement, CapabilityRefinement, TaskCatalog, TaskSelection
-
-class BenchmarkPluginValidationError(ValueError):
-    """A plugin-owned document violates its schema."""
-
-
-class BenchmarkPluginCompatibilityError(ValueError):
-    """Valid inputs cannot satisfy the benchmark's declared contract."""
-
-
-class BenchmarkPluginReferenceError(ValueError):
-    """A selected resource or implementation is unavailable."""
-
-
-class BenchmarkPluginUnavailableError(RuntimeError):
-    """The selected benchmark runtime cannot be started."""
-
-
-def _text(value: object, name: str) -> None:
-    if not isinstance(value, str) or not value.strip():
-        raise BenchmarkPluginValidationError(f"{name} must be a non-empty string")
-
 
 @dataclass(frozen=True, slots=True)
 class ConfigReference:

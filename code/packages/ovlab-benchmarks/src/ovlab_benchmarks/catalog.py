@@ -1,30 +1,27 @@
 """Control-plane benchmark plugin API, independent of simulator runtimes."""
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
 import hashlib
 import json
-from pathlib import PurePosixPath
-import re
-from types import MappingProxyType
-from typing import Protocol
+from typing import Protocol, TypeVar
 
 import numpy as np
 
 from ovlab_core.contracts import (
-    AdapterState, BenchmarkCapabilities, BenchmarkIdentity, BenchmarkResolutionContext,
+    AdapterState, BenchmarkCapabilities,
     BenchmarkTaskSetIdentity, Metadata, SignalAccess, SignalSpec, TaskId, normalize_metadata,
 )
 
 from .adapter import BenchmarkAdapter
 from .contracts import TaskDescriptor
+from .errors import (
+    BenchmarkPluginCompatibilityError, BenchmarkPluginReferenceError,
+    BenchmarkPluginValidationError, _text,
+)
 
-
-from .plugin import (BenchmarkPlugin, BenchmarkPluginSettings, BenchmarkPluginValidationError,
-    BenchmarkPluginCompatibilityError, BenchmarkPluginReferenceError, _text)
 
 def _plain(value):
     if isinstance(value, Enum):
@@ -184,7 +181,14 @@ def validate_runtime_capabilities(declared: BenchmarkCapabilities, actual: Bench
             raise BenchmarkPluginCompatibilityError(f"undeclared runtime benchmark signal: {name}")
 
 
-def create_benchmark_adapter(plugin: BenchmarkPlugin, settings: BenchmarkPluginSettings) -> BenchmarkAdapter:
+_Settings = TypeVar("_Settings", contravariant=True)
+
+
+class _AdapterFactory(Protocol[_Settings]):
+    def create_adapter(self, settings: _Settings) -> BenchmarkAdapter: ...
+
+
+def create_benchmark_adapter(plugin: _AdapterFactory[_Settings], settings: _Settings) -> BenchmarkAdapter:
     """Worker factory guard shared by all integrations."""
     adapter = plugin.create_adapter(settings)
     if not isinstance(adapter, BenchmarkAdapter):
