@@ -11,7 +11,7 @@ from ovlab_metrics import (
 )
 
 from .canonical_readers import digest, plain
-from .connection import connect_components
+from .connection import connect_components, policy_runtime_details
 from .configuration import RunConfigurationSnapshot
 from .errors import ArtifactError, ConnectionError, ExperimentExecutionError, RunnerError, RunnerLifecycleError
 from .execution import execute_episode
@@ -135,10 +135,8 @@ class ExperimentRunner:
                 # The assembler can run on a different device from the rollout workers.
                 runtime = self._component_runtime()
                 runtime["connection_metadata"] = plain(report.metadata)
-                caps = plain(report.metadata.get("policy_capabilities", {}))
-                provider = caps.get("provider_identity")
-                details = caps.get("runtime") or (provider.get("runtime") if isinstance(provider, dict) else None)
-                if isinstance(details, dict):
+                details = policy_runtime_details(runtime["connection_metadata"]["policy_capabilities"])
+                if details is not None:
                     runtime["policy_runtime"] = details
                 completed = unit_store.publish(unit, traces, runtime=runtime, runtime_identity=worker_identity)
             self.state = RunnerState.COMPLETED

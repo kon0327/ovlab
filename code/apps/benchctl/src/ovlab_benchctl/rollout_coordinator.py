@@ -299,7 +299,8 @@ def coordinate(app, launch, config, output_root, local_profile):
             pending = [i for i, unit in enumerate(units) if not store.verify(unit)]
             if not pending:
                 from .rollout_assembly import assemble
-                assemble(prepared, store, launch, policy_sha, app.environment.get("OVLAB_ROLLOUT_POLICY_BACKEND"))
+                assemble(prepared, store, launch, policy_sha, app.environment.get("OVLAB_ROLLOUT_POLICY_BACKEND"),
+                         repository_root=app.repository_root)
             else:
                 if app.environment.get("OVLAB_ROLLOUT_ASSEMBLY_ONLY") == "1":
                     raise RolloutWorkersRequired("unfinished rollout units require live policy services")

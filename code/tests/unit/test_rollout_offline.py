@@ -42,9 +42,17 @@ def saved(tmp_path, monkeypatch):
     launch = coordinator.RolloutLaunch(root, 1, (), ())
     _, units, store, sha = coordinator._bind_state(app, "config", launch, prepared, initialize=True)
     task = report.selected_tasks[0]
-    handshake = {"runtime_versions": {"execution_policy_sha256": sha, "execution_service_persistent": "true",
+    from ovlab_execution_sdk import Endpoint
+    endpoint = Endpoint("tcp", "127.0.0.1", 9999)
+    handshake = {"protocol_version": endpoint.protocol, "model_identity": {"id": "sample"},
+                 "normalization_identity": {}, "prompt_template_identity": {}, "action_codec_identity": {},
+                 "runtime_versions": {"execution_policy_sha256": sha, "execution_service_persistent": "true",
                                        "deployment_execution_backend": '{"engine":"external"}'}}
-    runtime = {"policy": {"remote_policy": {**handshake, "transport": {"port": 9999}}}}
+    remote = {**handshake, "transport": endpoint.document(),
+              "health_at_initialize": {"protocol_version": endpoint.protocol, "state": "ready", "pid": 42}}
+    metadata = plain(report.metadata)
+    metadata["policy_capabilities"]["remote_policy"] = remote
+    runtime = {"policy": {"remote_policy": remote}, "connection_metadata": metadata}
     identity = {"benchmark": [report.benchmark_name, report.benchmark_version, {}],
                 "policy": [report.policy_name, report.policy_version, handshake],
                 "tasks": [{"id": str(task.task_id), "index": task.task_index, "name": task.task_name,
@@ -145,3 +153,78 @@ def test_engine_probes_benchmark_before_services(saved, monkeypatch, exit_code):
     else:
         assert (attempt() is None) == (exit_code == 76)
     assert "OVLAB_ROLLOUT_ASSEMBLY_ONLY" not in request.environment
+
+
+def test_offline_preserves_evidence_across_worker_placement_and_processes(saved):
+    from copy import deepcopy
+    from helpers.benchmark_placement import AssignedBenchmark
+
+    _, prepared, _, _, runtime, identity = saved
+    runtimes = [deepcopy(runtime), deepcopy(runtime)]
+    for index, row in enumerate(runtimes):
+        remote = row["policy"]["remote_policy"]
+        remote["transport"]["port"] = 9010 + index
+        remote["health_at_initialize"]["pid"] = 50 + index
+        remote["runtime_versions"]["deployment_execution_backend"] = json.dumps({
+            "engine": "external", "scheduler_gpu": {"selected": str(index)}})
+        row["connection_metadata"]["benchmark_capabilities"].update(lane=index, version="v1")
+    before = deepcopy(runtimes)
+    report = recorded_connection(prepared.declaration, prepared.plan, identity, runtimes,
+                                 policy_sha256="e"*64, benchmark_identity=AssignedBenchmark().runtime_identity)
+    assert runtimes == before
+    assert "lane" not in report.metadata["benchmark_capabilities"]
+    assert report.metadata["benchmark_capabilities"]["version"] == "v1"
+    assert plain(report.metadata["policy_capabilities"]["remote_policy"]) == identity["policy"][2]
+    with pytest.raises(ExecutionCompatibilityError, match="disagree"):
+        recorded_connection(prepared.declaration, prepared.plan, identity, runtimes, policy_sha256="e"*64)
+
+
+@pytest.mark.parametrize("change", ["connection", "benchmark", "policy", "bad_type", "contexts",
+                                    "samples", "handshake", "benchmark_drift", "policy_drift", "runtime",
+                                    "invalid_pid", "invalid_port", "protocol"])
+def test_offline_rejects_incomplete_or_inconsistent_second_worker(saved, change):
+    from copy import deepcopy
+
+    _, prepared, _, _, runtime, identity = saved
+    second = deepcopy(runtime)
+    fields = second["connection_metadata"]
+    if change == "connection":
+        del second["connection_metadata"]
+    if change in ("benchmark", "policy"):
+        del fields[change + "_capabilities"]
+    if change == "bad_type":
+        fields["benchmark_capabilities"] = []
+    if change == "contexts":
+        fields["metric_task_contexts"] = {}
+    if change == "samples":
+        del fields["metric_runtime_samples_are_conditional"]
+    if change == "handshake":
+        fields["policy_capabilities"]["remote_policy"] = {}
+    if change == "invalid_pid":
+        second["policy"]["remote_policy"]["health_at_initialize"]["pid"] = False
+    if change == "invalid_port":
+        second["policy"]["remote_policy"]["transport"]["port"] = -1
+    if change == "protocol":
+        second["policy"]["remote_policy"]["transport"]["protocol"] = "other"
+    if change in ("benchmark_drift", "policy_drift"):
+        fields[change.split("_")[0] + "_capabilities"]["version"] = "modified"
+    if change == "runtime":
+        second["policy_runtime"] = {"device": "cuda:7"}
+    with pytest.raises(ExecutionCompatibilityError):
+        recorded_connection(prepared.declaration, prepared.plan, identity, [runtime, second], policy_sha256="e"*64)
+
+
+@pytest.mark.parametrize("key", ["policy_capabilities", "benchmark_capabilities"])
+def test_offline_never_fills_missing_fields_from_declaration(saved, key):
+    _, prepared, _, _, runtime, identity = saved
+    del runtime["connection_metadata"][key]
+    with pytest.raises(ExecutionCompatibilityError):
+        recorded_connection(prepared.declaration, prepared.plan, identity, [runtime], policy_sha256="e"*64)
+
+
+def test_offline_rejects_consistently_incomplete_handshake(saved):
+    _, prepared, _, _, runtime, identity = saved
+    del runtime["policy"]["remote_policy"]["model_identity"]
+    del identity["policy"][2]["model_identity"]
+    with pytest.raises(ExecutionCompatibilityError, match="incomplete stored policy handshake"):
+        recorded_connection(prepared.declaration, prepared.plan, identity, [runtime], policy_sha256="e"*64)

@@ -253,8 +253,7 @@ def _suite(model: dict[str, object]) -> str | None:
     suites = tuple(dict.fromkeys(task.get("suite_id") for task in model["tasks"] if task.get("suite_id")))
     if suites:
         return suites[0] if len(suites) == 1 else ",".join(suites)
-    from ovlab_runner.historical_metadata import legacy_suite
-    return legacy_suite(model["tasks"])
+    return None
 
 def _episode_data(record: dict[str, object], selected_episode_id: str | None = None) -> list[dict[str, object]]:
     codec = TraceCodec()

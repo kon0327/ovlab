@@ -11,6 +11,13 @@ from .errors import ConnectionError
 from .plan import MetricAvailabilityPolicy
 
 
+def policy_runtime_details(capabilities):
+    """Return the runtime observations duplicated in rollout unit evidence."""
+    provider = capabilities.get("provider_identity")
+    details = capabilities.get("runtime") or (provider.get("runtime") if isinstance(provider, dict) else None)
+    return details if isinstance(details, dict) else None
+
+
 @dataclass(frozen=True, slots=True)
 class ConnectionReport:
     benchmark_name: str

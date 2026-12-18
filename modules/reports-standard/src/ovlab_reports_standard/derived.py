@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ovlab_runner.historical_metadata import renderer_metadata
+from ovlab_runner.historical_metadata import renderer_report
 
 from .action_metadata import component_names as _action_component_names, trace_action_spec, shared_action_spec
 
@@ -392,10 +392,6 @@ def build_report_model(run_path: str | Path, *, scope_task_id: str | None = None
         })
     if scope_task_id is not None and not task_views:
         raise ArtifactError(f"task is not present in canonical run: {scope_task_id}")
-    renderer = (renderer_metadata(final.get("metadata", {}).get("benchmark_runtime", {}))
-                or renderer_metadata(started.get("runtime", {}).get("benchmark", {})))
-    detected = renderer.get("detected_renderer") if isinstance(renderer, dict) else None
-    software = isinstance(detected, dict) and "llvmpipe" in str(detected.get("renderer", "")).lower()
     all_episodes = [episode for task in task_views for episode in task["episodes"]]
     vram_peak_allocated = [
         value for episode in all_episodes
@@ -462,11 +458,7 @@ def build_report_model(run_path: str | Path, *, scope_task_id: str | None = None
                 "estimated_total_gflops": sum(estimated_compute) if estimated_compute else None,
             },
         },
-        "renderer": {
-            "configuration": renderer,
-            "acceleration": "software" if software else "hardware-or-unknown",
-            "description": "Mesa llvmpipe software rendering" if software else "configured renderer",
-        },
+        "renderer": renderer_report(started, final),
         "outcome": _success_summary(all_episodes, len(task_views) * expected_per_task),
         "tasks": task_views,
         "metric_semantics": {

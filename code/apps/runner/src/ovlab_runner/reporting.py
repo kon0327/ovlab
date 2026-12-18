@@ -1,7 +1,7 @@
 """Deterministic reports, videos, and whole-run integrity inventories."""
 
 from __future__ import annotations
-from .historical_metadata import renderer_metadata
+from .historical_metadata import renderer_report
 
 import hashlib
 import json
@@ -280,11 +280,7 @@ def build_run_report(run_path: str | Path, *, final_manifest=None) -> dict[str, 
         values = _json(metric_file)
         task_metrics.extend(values)
     all_metrics.extend(task_metrics)
-    renderer = renderer_metadata(final_manifest.get("metadata", {}).get("benchmark_runtime", {}))
-    detected = renderer.get("detected_renderer") if isinstance(renderer, dict) else None
-    renderer_classification = "unknown"
-    if isinstance(detected, dict) and "llvmpipe" in str(detected.get("renderer", "")).lower():
-        renderer_classification = "software"
+    renderer = renderer_report(started, final_manifest)
     return {
         "schema_version": REPORT_SCHEMA_VERSION,
         "run_id": started.get("run_id"),
@@ -294,8 +290,8 @@ def build_run_report(run_path: str | Path, *, final_manifest=None) -> dict[str, 
         "execution_config_hash": started.get("execution_config_hash"),
         "benchmark": connection.get("benchmark"),
         "policy": connection.get("policy"),
-        "renderer": renderer,
-        "renderer_acceleration_classification": renderer_classification,
+        "renderer": renderer["configuration"],
+        "renderer_acceleration_classification": renderer["acceleration"],
         "episodes": episodes,
         "task_metrics": task_metrics,
         "metric_results": all_metrics,

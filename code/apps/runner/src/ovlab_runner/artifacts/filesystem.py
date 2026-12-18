@@ -16,7 +16,7 @@ from .codec import TraceCodec, _plain
 from .layout import run_key, safe_key
 from ..canonical_readers import episode_duration_ns
 from ..permissions import finalize_managed_tree
-from ..historical_metadata import benchmark_family as _benchmark_family, renderer_metadata
+from ..historical_metadata import benchmark_family
 
 
 class FilesystemRunArtifactStore(RunArtifactStore):
@@ -144,7 +144,7 @@ class FilesystemRunArtifactStore(RunArtifactStore):
                 "tags": plan_metadata.get("experiment_tags", []),
             },
             "benchmark": {
-                "name": _benchmark_family(context_metadata, started),
+                "name": benchmark_family(started),
                 "component": started.get("benchmark", {}).get("name"),
                 "version": started.get("benchmark", {}).get("version"),
             },
@@ -181,7 +181,7 @@ class FilesystemRunArtifactStore(RunArtifactStore):
             "execution": {
                 "action_execution_mode": plan.get("action_execution_policy", {}).get("mode"),
                 "maximum_episode_steps": trace.metadata.get("task_maximum_steps"),
-                "renderer": renderer_metadata(runtime.get("benchmark", {})),
+                "renderer": runtime.get("benchmark", {}).get("renderer"),
             },
             "datetime": {
                 "run_created_utc": _iso_utc(run_created_ns),
