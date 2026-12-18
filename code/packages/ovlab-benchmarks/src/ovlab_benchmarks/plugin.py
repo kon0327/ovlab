@@ -116,6 +116,8 @@ class BenchmarkPlugin(ABC):
     """
 
     api_version = "1"
+    # Opt in only when the plugin can bind and verify an assigned device.
+    worker_placement_api: str | None = None
 
     @abstractmethod
     def validate_benchmark(self, document: dict, path: str) -> None: ...
@@ -148,13 +150,26 @@ class BenchmarkPlugin(ABC):
     def execution_metadata(self, settings: BenchmarkPluginSettings) -> dict:
         return {}
 
+    def runtime_identity(self, metadata: dict) -> dict:
+        """Return the stable part of execution or adapter metadata for comparison.
+
+        By default every field counts. Implementations may exclude operational
+        placement fields. The original metadata stays in the runtime evidence.
+        """
+        return metadata
+
     def worker_environment(self, settings: BenchmarkPluginSettings, *, device: str) -> Mapping[str, str] | None:
         """Override declared benchmark variables for one assigned GPU.
 
         The selector is the worker's entry in the visible CUDA device list.
-        Returning None preserves deployment resolution via devices.primary_gpu.
+        Placement API "1" requires a mapping, even if the device needs no
+        benchmark-specific variables.
         """
         return None
+
+    def validate_worker_placement(self, settings: BenchmarkPluginSettings, *, device: str) -> None:
+        """Verify resolved worker settings before starting the native runtime."""
+        raise BenchmarkPluginCompatibilityError("benchmark does not support worker GPU placement")
 
     def method_claims(self, settings: BenchmarkPluginSettings) -> dict:
         return {}

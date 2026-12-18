@@ -132,3 +132,37 @@ def test_lost_process_cancels_the_other_worker_and_retains_assignments(env, tmp_
     assert not [p for p in multiprocessing.active_children() if p.name.startswith('ovlab-rollout-')]
     assert json.loads((tmp_path / 'worker-0').read_text()) == [2, 5]
     assert json.loads((tmp_path / 'worker-1').read_text()) == [4]
+
+
+def test_gpu_placement_is_required_before_dispatch(env, monkeypatch, tmp_path):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from helpers.benchmark_placement import AssignedBenchmark
+    from ovlab_benchctl import benchmark_plugins
+    from ovlab_benchctl.errors import ConfigCompatibilityError
+    from ovlab_benchctl.rollout_coordinator import _check_worker_placement
+
+    owner = SimpleNamespace(implementation=AssignedBenchmark(), ref='sample',
+                            descriptor={'deployment': {'gpu': False}})
+    monkeypatch.setattr(benchmark_plugins, 'benchmark_for_document', lambda *args: owner)
+    machine = tmp_path / 'machine.yaml'
+    machine.write_text('devices:\n  primary_gpu: "cuda:0"\n')
+    app = SimpleNamespace(repository_root='.', environment={'CUDA_VISIBLE_DEVICES': '2,5'},
+                          _local_profile=lambda path: path)
+    prepared = SimpleNamespace(resolved=SimpleNamespace(scientific_config={'components': {'benchmark': {}}},
+                               execution_config={}, benchmark_context=object()))
+    launch = RolloutLaunch.parse(env)
+    # Actual requirements can differ from static deployment defaults.
+    with pytest.raises(ExecutionCompatibilityError, match='device assignment'):
+        _check_worker_placement(app, prepared, launch, machine)
+    original = owner.implementation.resolve_deployment
+    with monkeypatch.context() as patch:
+        patch.setattr(owner.implementation, 'resolve_deployment',
+                      lambda *args, **kw: replace(original(*args, **kw), requires_gpu=False))
+        patch.setattr(owner.implementation, 'worker_placement_api', None)
+        _check_worker_placement(app, prepared, launch, machine)
+    launch = RolloutLaunch.parse({**env, 'OVLAB_ROLLOUT_DEVICES': '0,1'})
+    _check_worker_placement(app, prepared, launch, machine)
+    owner.implementation.worker_placement_api = None
+    with pytest.raises(ConfigCompatibilityError, match='multi-worker GPU placement'):
+        _check_worker_placement(app, prepared, launch, machine)

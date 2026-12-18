@@ -230,11 +230,10 @@ class ConfigResolver:
         protocol = self._protocol(components["protocol"])
         action_spec = self._action_spec(action_doc)
         execution_profile_doc = None
-        renderer_metadata = None
         benchmark_context = None
         benchmark_owner = None
         if components["benchmark"]["type"] == "mock":
-            benchmark = self._benchmark(components["benchmark"], protocol, None)
+            benchmark = self._benchmark(components["benchmark"], protocol)
         else:
             from .benchmark_plugins import benchmark_for_document, call_benchmark, peer_context
             from ovlab_core.contracts import BenchmarkResolutionContext
@@ -261,7 +260,6 @@ class ConfigResolver:
             benchmark = call_benchmark(benchmark_owner, "resolve_settings", components["benchmark"], context)
             benchmark_context = peer_context(benchmark_owner, benchmark)
             runtime_metadata = call_benchmark(benchmark_owner, "execution_metadata", benchmark)
-            renderer_metadata = runtime_metadata.get("renderer")
             if not _action_specs_equal(action_spec, benchmark_context.capabilities.action_spec):
                 raise ConfigCompatibilityError("policy action interface differs from the benchmark native action interface")
         self._cross_validate_refs(experiment_doc, components, action_path, action_spec, benchmark_context)
@@ -331,10 +329,7 @@ class ConfigResolver:
             plugin_for_profile(resolved_profile, self.repository_root)
             execution["deployment"] = {
                 "configured": configured_deployment,
-                "resolved": {
-                    "profile": resolved_profile,
-                    "renderer": renderer_metadata,
-                },
+                "resolved": {"profile": resolved_profile},
             }
         if execution_profile_doc is not None:
             execution["execution_profile"] = execution_profile_doc
@@ -416,7 +411,7 @@ class ConfigResolver:
         )
 
     @staticmethod
-    def _benchmark(doc, protocol, renderer):
+    def _benchmark(doc, protocol):
         settings, obs = doc["settings"], doc["settings"]["observation"]
         if doc["type"] == "mock":
             if settings["maximum_episode_steps"] != protocol.maximum_episode_steps:

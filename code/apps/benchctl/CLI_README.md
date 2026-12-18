@@ -168,13 +168,14 @@ Three settings control different resources.
   when a local role requires CUDA. Use ascending numeric indices for multi-GPU
   Docker benchmarks and numeric device IDs for EGL.
 
-For multi-GPU LIBERO with EGL, use numeric GPU selectors and a LIBERO plugin
-with the `worker_environment` hook (commit `392fd06`). Its EGL renderer follows the assigned GPU
-even when the local or execution profile specifies a fixed `device_id`.
-Unsharded runs retain their configured renderer. The registry pin `23c0665`
-predates this hook. With that version, omit `execution.libero.renderer.device_id`
-from both profiles and leave `MUJOCO_EGL_DEVICE_ID` unset. OVLAB rejects
-renderer assignments that conflict with an allocated worker GPU.
+Multiple GPU workers and GPU reassignment require benchmark placement API
+`1`. For LIBERO use EGL and numeric GPU selectors with a plugin declaring
+`worker_placement_api = "1"`. Its renderer follows the assigned GPU even
+when the local or execution profile specifies a fixed `device_id`. LIBERO
+versions `23c0665` and `392fd06` lack this declaration. With these versions,
+keep a single worker on the configured `devices.primary_gpu` and ensure
+the renderer uses the same device. Unsharded runs retain their configured
+renderer. CPU benchmarks require no placement hooks.
 
 Rollout distribution requires the independent engine backend or native TCP
 execution and a protocol with `episode_errors: stop_run`. Compose supports a

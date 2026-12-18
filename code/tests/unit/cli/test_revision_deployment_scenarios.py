@@ -14,7 +14,8 @@ from unittest.mock import patch
 import pytest
 
 import ovlab_benchctl.checkpointing as checkpointing
-from ovlab_benchctl.deployment import ComposeDeployment, ComposeDeploymentError
+from ovlab_benchctl.evaluation_preparation import EvaluationPreparation
+from ovlab_benchctl.evaluation_plan import EvaluationDeploymentError
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -56,7 +57,7 @@ def test_deploy_resolves_cached_local_main_while_offline(tmp_path):
     snapshot = repo / "snapshots" / revision
     snapshot.mkdir(parents=True)
     (snapshot / "model.bin").write_bytes(b"eval fixture")
-    deployment = ComposeDeployment(root, environment={
+    deployment = EvaluationPreparation(root, environment={
         "OVLAB_GLOBAL_HF_CACHE": str(tmp_path / "cache"),
         "OVLAB_MANAGED_CHECKPOINTS_ROOT": str(tmp_path / "managed"),
     })
@@ -75,7 +76,7 @@ def test_deploy_resolves_remote_main_and_downloads_selected_commit(tmp_path, mon
         checkpointing, "_download_snapshot",
         lambda _repo, _revision, directory, progress=None: (directory / "model.bin").write_bytes(b"eval fixture"),
     )
-    deployment = ComposeDeployment(root, environment={
+    deployment = EvaluationPreparation(root, environment={
         "OVLAB_GLOBAL_HF_CACHE": str(tmp_path / "cache"),
         "OVLAB_MANAGED_CHECKPOINTS_ROOT": str(tmp_path / "managed"),
     })
@@ -91,9 +92,9 @@ def test_deploy_resolves_remote_main_and_downloads_selected_commit(tmp_path, mon
 
 def test_deploy_rejects_remote_main_when_offline(tmp_path):
     root = _experiment(tmp_path, "remote/main")
-    deployment = ComposeDeployment(root, environment={
+    deployment = EvaluationPreparation(root, environment={
         "OVLAB_MANAGED_CHECKPOINTS_ROOT": str(tmp_path / "managed"),
     })
 
-    with pytest.raises(ComposeDeploymentError, match="remote/main requires online deployment"):
+    with pytest.raises(EvaluationDeploymentError, match="remote/main requires online deployment"):
         deployment._resolve_checkpoint(_plan(root, tmp_path, offline=True))

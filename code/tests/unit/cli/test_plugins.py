@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
-from ovlab_benchctl.deployment import ComposeDeployment
+from ovlab_benchctl.compose_execution import ComposeDeployment
 from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
 from ovlab_benchctl.model_deployment import ModelDeployment
 from ovlab_benchctl.plugin_build import build_images

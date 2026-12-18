@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from ovlab_execution_sdk import RuntimeRequirements
-from ovlab_benchctl.deployment import ComposeDeployment, ComposeDeploymentError
+from ovlab_benchctl.compose_execution import ComposeDeployment
+from ovlab_benchctl.evaluation_plan import EvaluationDeploymentError
 from ovlab_benchctl.errors import ConfigCompatibilityError
 from ovlab_benchctl.plugin_mounts import validate_runtime_environment, validate_runtime_mounts
 
@@ -63,7 +64,7 @@ def deployment(monkeypatch, *, environment=None, mounts=()):
 @pytest.mark.parametrize("key", (*RESERVED, "OVLAB_ROOT"))
 def test_compose_rejects_benchmark_override_even_when_key_is_not_in_service_dict(monkeypatch, key):
     owner = deployment(monkeypatch, environment={key: "/adapters/spoofed"})
-    with pytest.raises(ComposeDeploymentError, match="reserved"):
+    with pytest.raises(EvaluationDeploymentError, match="reserved"):
         owner.service_spec(SimpleNamespace())
 
 

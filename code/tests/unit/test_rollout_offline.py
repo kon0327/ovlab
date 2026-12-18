@@ -140,7 +140,7 @@ def test_engine_probes_benchmark_before_services(saved, monkeypatch, exit_code):
     def attempt():
         return engines._try_assembly(launch, request, [(None, policy, None)], {}, {})
     if exit_code == 6:
-        with pytest.raises(engines.ComposeDeploymentError):
+        with pytest.raises(engines.EvaluationDeploymentError):
             attempt()
     else:
         assert (attempt() is None) == (exit_code == 76)

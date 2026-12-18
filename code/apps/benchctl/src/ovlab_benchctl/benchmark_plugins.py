@@ -108,58 +108,114 @@ def create_adapter(owner, settings):
             identity = getattr(delegate, 'rollout_identity', None)
             if callable(identity):
                 return identity()
-            return _runtime_identity(self.runtime_metadata())
+            return _runtime_identity(owner, self.runtime_metadata())
     return CheckedAdapter()
 
 
-def _runtime_identity(metadata):
-    # The full renderer placement remains in the per-unit runtime evidence.
-    renderer = metadata.get('renderer')
-    if isinstance(renderer, dict) and 'device_id' in renderer:
-        return {**metadata, 'renderer': {k: v for k, v in renderer.items()
-                                         if k not in ('device_id', 'override_source')}}
-    return metadata
+def _runtime_identity(owner, metadata):
+    from ovlab_runner.canonical_readers import plain
+
+    identity = call_benchmark(owner, 'runtime_identity', plain(metadata))
+    if not isinstance(identity, dict):
+        raise ConfigCompatibilityError('benchmark runtime_identity must return a mapping')
+    return identity
+
+
+def require_worker_placement(owner, *, worker_count, gpu):
+    """Check declared support before starting GPU workers or policy services."""
+    if not gpu:
+        return
+    plugin = owner.implementation
+    if plugin.worker_placement_api is None:
+        if worker_count > 1:
+            raise ConfigCompatibilityError(
+                f'{owner.ref} does not declare multi-worker GPU placement support')
+        return
+    if plugin.worker_placement_api != '1':
+        raise ConfigCompatibilityError(f'{owner.ref} has an unsupported worker placement API')
+    for name in ('worker_environment', 'validate_worker_placement'):
+        method = getattr(type(plugin), name, None)
+        if not callable(getattr(plugin, name, None)) or method is getattr(BenchmarkPlugin, name):
+            raise ConfigCompatibilityError(f'{owner.ref} must implement {name} for worker placement')
+
+
+def _static_worker_device(devices, device):
+    """A benchmark without placement support may only keep its original GPU."""
+    from ovlab_execution_sdk.contracts import gpu_device_list
+
+    configured = devices.get('primary_gpu')
+    try:
+        primary, = gpu_device_list(configured.removeprefix('cuda:') if isinstance(configured, str) else '')
+    except ValueError as exc:
+        raise ConfigCompatibilityError('static benchmark requires one explicit primary GPU') from exc
+    if primary.lower() != device.lower():
+        raise ConfigCompatibilityError(
+            'benchmark cannot remap its primary GPU without worker placement support')
+
+
+def _deployment_options(app, execution, local_profile):
+    from .strict_yaml import load
+
+    local = load(app._local_profile(local_profile))
+    return dict(execution_profile=execution.get('execution_profile', {}),
+                local_execution=local.get('execution', {}),
+                deployment=execution.get('deployment', {}).get('configured', {}),
+                devices=local['devices'], environment=app.environment)
+
+
+def worker_gpu_required(app, owner, resolved, local_profile):
+    """Unassigned native workers must honor profile-specific GPU requirements."""
+    from ovlab_runner.canonical_readers import plain
+    from .execution_bindings import benchmark_requirements
+
+    plugin = type(owner.implementation)
+    if (plugin.resolve_deployment is BenchmarkPlugin.resolve_deployment
+            and plugin.execution_requirements is BenchmarkPlugin.execution_requirements):
+        return owner.descriptor.get('deployment', {}).get('gpu', False)
+    options = _deployment_options(app, plain(resolved.execution_config), local_profile)
+    document = plain(resolved.scientific_config['components']['benchmark'])
+    _, requirements = benchmark_requirements(owner, document, **options)
+    return requirements.gpu
+
+
+def _worker_environment(owner, document, settings, options, device):
+    from .execution_bindings import benchmark_requirements
+    from .plugin_mounts import validate_runtime_environment
+
+    if owner.implementation.worker_placement_api is None:
+        _static_worker_device(options['devices'], device)
+        return {}
+    spec, original = benchmark_requirements(owner, document, **options)
+    placement = validate_runtime_environment(call_benchmark(owner, 'worker_environment', settings, device=device))
+    if placement.keys() - original.environment.keys():
+        raise ConfigCompatibilityError('worker placement may only override declared benchmark variables')
+    assigned = {**options,
+                'environment': {**options['environment'], **original.environment, **placement},
+                'devices': {**options['devices'], 'primary_gpu': f'cuda:{device}'}}
+    selected, worker = benchmark_requirements(owner, document, **assigned)
+    if ((spec.build_role, spec.image, spec.image_env) != (selected.build_role, selected.image, selected.image_env)
+            or worker.environment != {**original.environment, **placement}
+            or replace(worker, environment=original.environment) != original):
+        raise ConfigCompatibilityError('GPU placement changed the benchmark deployment requirements')
+    return worker.environment
 
 
 @contextmanager
-def worker_runtime(app, prepared, config, local_profile, device):
+def worker_runtime(app, prepared, config, local_profile, device, *, worker_count=1):
     """Project the leased GPU through the benchmark's own deployment hook."""
     if device is None:
         yield prepared
         return
-    from ovlab_runner.canonical_readers import plain
-    from .execution_bindings import benchmark_requirements
-    from .strict_yaml import load
+    from ovlab_runner.canonical_readers import digest, plain
 
     resolved = prepared.resolved
     document = plain(resolved.scientific_config['components']['benchmark'])
     owner = benchmark_for_document(document, app.repository_root)
+    require_worker_placement(owner, worker_count=worker_count, gpu=True)
     execution = plain(resolved.execution_config)
-    local = load(app._local_profile(local_profile))
-    options = dict(execution_profile=execution.get('execution_profile', {}),
-                   local_execution=local.get('execution', {}),
-                   deployment=execution.get('deployment', {}).get('configured', {}))
-    _, original = benchmark_requirements(owner, document, **options, devices=local['devices'],
-                                         environment=app.environment)
-    placement = call_benchmark(owner, 'worker_environment', resolved.benchmark_settings, device=device)
-    if placement is None:
-        # Older plugins derive placement from primary_gpu once their original
-        # deployment variables are removed from the worker's inputs.
-        inputs = {k: v for k, v in app.environment.items() if k not in original.environment}
-    else:
-        from .plugin_mounts import validate_runtime_environment
-        placement = validate_runtime_environment(placement)
-        if placement.keys() - original.environment.keys():
-            raise ConfigCompatibilityError('worker placement may only override declared benchmark variables')
-        inputs = {**app.environment, **original.environment, **placement}
-    _, worker = benchmark_requirements(owner, document, **options, environment=inputs,
-        devices={**local['devices'], 'primary_gpu': f'cuda:{device}'})
-    if (set(worker.environment) != set(original.environment)
-            or replace(worker, environment=original.environment) != original):
-        raise ConfigCompatibilityError('GPU placement changed the benchmark deployment requirements')
-    if placement is not None and not placement.items() <= worker.environment.items():
-        raise ConfigCompatibilityError('benchmark deployment ignored the requested worker placement')
-    overrides = {**worker.environment, 'CUDA_VISIBLE_DEVICES': device}
+    options = _deployment_options(app, execution, local_profile)
+    variables = _worker_environment(owner, document, resolved.benchmark_settings, options, device)
+    overrides = {**variables, 'CUDA_VISIBLE_DEVICES': device}
     previous = {key: os.environ.get(key) for key in overrides}
     try:
         os.environ.update(overrides)
@@ -168,11 +224,10 @@ def worker_runtime(app, prepared, config, local_profile, device):
         actual = plain(selected.execution_config['benchmark']['runtime'])
         expected = execution['benchmark']['runtime']
         if (selected.scientific_config_hash != resolved.scientific_config_hash
-                or _runtime_identity(actual) != _runtime_identity(expected)):
+                or digest(_runtime_identity(owner, actual)) != digest(_runtime_identity(owner, expected))):
             raise ConfigCompatibilityError('GPU selection changed the benchmark identity')
-        renderer = actual.get('renderer')
-        if isinstance(renderer, dict) and renderer.get('device_id') is not None and str(renderer['device_id']) != device:
-            raise ConfigCompatibilityError('renderer device conflicts with the leased worker GPU')
+        if owner.implementation.worker_placement_api is not None:
+            call_benchmark(owner, 'validate_worker_placement', selected.benchmark_settings, device=device)
         yield replace(prepared, resolved=replace(resolved, benchmark_settings=selected.benchmark_settings))
     finally:
         for key, value in previous.items():

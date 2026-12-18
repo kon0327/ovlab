@@ -53,14 +53,23 @@ implementation during declaration-only discovery.
 | `task_catalog(settings)` / `select_tasks(settings, catalog)` | Describe authoritative tasks and the exact selected order. |
 | `create_adapter(settings)` | Return a `BenchmarkAdapter` in `CREATED` state. |
 | `resolve_deployment(...)` | Describe image, build role, environment, GPU and mounts using lightweight control imports. |
-| `worker_environment(settings, *, device)` | Optionally map an assigned GPU selector to overrides of already declared benchmark variables. |
+| `runtime_identity(metadata)` | Select stable execution or adapter metadata for comparison. By default all fields count. |
+| `worker_environment(settings, *, device)` | Map an assigned GPU selector to overrides of already declared benchmark variables. |
+| `validate_worker_placement(settings, *, device)` | Verify the resolved settings against the assigned GPU. Raise `BenchmarkPluginCompatibilityError` on a mismatch. |
 
-OVLAB calls `worker_environment` in the worker before loading native libraries.
-The selector is the entry in the enclosing benchmark's visible CUDA device list.
-The hook must leave process state untouched and return only string overrides.
-OVLAB owns CUDA visibility, applies the overrides and checks the resulting
-benchmark identity. Returning `None` keeps the default behavior of resolving
-deployment requirements with the worker's `devices.primary_gpu`.
+CPU benchmarks and a single worker keeping its original GPU require no
+placement hooks. To support GPU reassignment or multiple GPU workers, set
+`worker_placement_api = "1"` and implement both worker hooks. OVLAB calls
+`worker_environment` before loading native libraries. The selector is the
+worker's entry in the visible CUDA device list. Return a string mapping,
+possibly empty. The host owns CUDA visibility, checks that only declared
+variables change, resolves settings again and calls `validate_worker_placement`.
+
+The host verifies the scientific hash and compares the results of
+`runtime_identity` for the original and assigned execution metadata. The
+same hook provides the adapter's rollout identity when the adapter has no
+`rollout_identity()` method. Exclude only operational placement fields and
+keep every other field. Full metadata stays in the runtime evidence.
 
 Optional hooks describe execution profiles, additional bounded config
 references, asset requirements, execution metadata, methodological claims and

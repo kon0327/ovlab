@@ -55,9 +55,25 @@ def test_bundle_requires_explicit_independent_pin(tmp_path):
 
 
 def test_portable_preparation_rejects_host_absolute_sif_bindings(tmp_path, monkeypatch):
-    from ovlab_benchctl.execution_bundle import prepare_evaluation_bundle, EngineEvaluation
-    monkeypatch.setattr(EngineEvaluation, 'plan', lambda *args, **kwargs: SimpleNamespace(
+    from ovlab_benchctl.execution_bundle import prepare_evaluation_bundle
+    from ovlab_benchctl.evaluation_plan import EvaluationPlanner
+    monkeypatch.setattr(EvaluationPlanner, 'plan', lambda *args, **kwargs: SimpleNamespace(
         backend='engines', execution={'policy': {'engine': 'apptainer', 'artifact': '/host-only/policy.sif'}}))
     with pytest.raises(ConfigCompatibilityError, match='catalog-managed SIFs'):
         prepare_evaluation_bundle(tmp_path, 'eval.yaml', tmp_path / 'packet', environment={}, dry_run=True)
     assert not (tmp_path / 'packet').exists()
+
+
+def test_portable_execution_respects_the_resolved_backend(tmp_path, monkeypatch):
+    from ovlab_benchctl.evaluation_execution import EngineEvaluation
+    from ovlab_benchctl.evaluation_plan import EvaluationPlanner
+    from ovlab_benchctl.execution_bundle import execute_evaluation_bundle
+
+    _, sha = bundle(tmp_path)
+    plan = SimpleNamespace(backend='compose')
+    monkeypatch.setattr(EvaluationPlanner, 'plan', lambda *args, **kwargs: plan)
+    monkeypatch.setattr(EngineEvaluation, 'run', lambda self, received, *, dry_run: received)
+    with pytest.raises(ConfigCompatibilityError, match='deployment.backend: engines'):
+        execute_evaluation_bundle(tmp_path, sha, environment={}, dry_run=True)
+    plan.backend = 'engines'
+    assert execute_evaluation_bundle(tmp_path, sha, environment={}, dry_run=True) is plan

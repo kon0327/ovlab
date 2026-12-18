@@ -1,5 +1,4 @@
 """Portable, pinned controls and SIFs; datasets and checkpoints stay explicit binds."""
-from dataclasses import replace
 import hashlib
 import json
 import os
@@ -58,9 +57,7 @@ def prepare_evaluation_bundle(repository_root, config, output, *, environment=No
         if dry_run:
             return {'schema_version': SCHEMA, 'config': bundle.experiment, 'config_bundle': bundle.summary(),
                     'output': str(root), 'side_effects_performed': False}
-        images = deployment._preflight_images(plan)
-        metrics = deployment._prepare_metric_execution(plan, images, bundle=bundle)
-        selection, report = deployment._prepare_report_execution(plan, images)
+        images, metrics, (selection, report) = deployment.prepare_modules(plan, bundle)
         references = list(images.values())
         references.extend(metrics[purpose]['image_id'] for purpose in ('evaluation', 'recompute'))
         references.append(report['report']['image_id'])
@@ -184,6 +181,8 @@ def execute_evaluation_bundle(output, sha256, *, environment=None, local_profile
     deployment = EngineEvaluation(runtime, environment=environment)
     with registry_scope(runtime, environment, offline=True):
         plan = deployment.plan('configs/' + document['config'], offline=True)
+        if plan.backend != 'engines':
+            raise ConfigCompatibilityError('portable execution requires deployment.backend: engines')
         # Check all SIFs before creating output/cache directories or loading models.
         artifacts = ExecutionArtifacts(root / 'execution-artifacts.json', document['catalog_sha256'])
         if not dry_run:
@@ -202,4 +201,4 @@ def execute_evaluation_bundle(output, sha256, *, environment=None, local_profile
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copytree(source, target)
-        return deployment.run(replace(plan, backend='engines'), dry_run=dry_run)
+        return deployment.run(plan, dry_run=dry_run)

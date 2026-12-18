@@ -15,7 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from ovlab_benchctl.deployment import ComposeDeployment, ComposeDeploymentError, _ComposeProgressOutput
+from ovlab_benchctl.compose_execution import ComposeDeployment, _ComposeProgressOutput
+from ovlab_benchctl.deployment import EvaluationDeployment
+from ovlab_benchctl.evaluation_plan import EvaluationDeploymentError, compose_commands
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.plugin_identity import PLUGIN_BUILD_LABEL, plugin_build_identity
 from ovlab_benchctl.image_metadata import IMAGE_CONTRACT_LABEL
@@ -64,7 +66,7 @@ def test_quic_adapter_override_requires_both_files_and_resolves_from_environment
     env_file.write_text("OVLAB_QUIC_ADAPTER_HOST_PATH=adapter\n", encoding="utf-8")
     deployment = ComposeDeployment(REPOSITORY, environment={})
     plan = SimpleNamespace(profile="quic", env_file=str(env_file), experiment="configs/.tests/evaluation/quic.yaml")
-    with pytest.raises(ComposeDeploymentError, match="adapter.json, adapter.safetensors"):
+    with pytest.raises(EvaluationDeploymentError, match="adapter.json, adapter.safetensors"):
         deployment._runtime_mounts(plan)
     (adapter / "adapter.json").write_text("{}", encoding="utf-8")
     (adapter / "adapter.safetensors").write_bytes(b"fixture")
@@ -305,7 +307,7 @@ def test_reporting_failure_preserves_completed_canonical_run_and_is_not_silent(
         project_name="ovlab-test-reporting-failure",
     )
 
-    with pytest.raises(ComposeDeploymentError, match="canonical benchmark run completed") as failure:
+    with pytest.raises(EvaluationDeploymentError, match="canonical benchmark run completed") as failure:
         deployment.run(plan)
 
     run_path = Path(deployment_environment["OVLAB_RUNS_ROOT"]) / "simulated-run"
@@ -334,7 +336,7 @@ def test_completed_benchmark_without_a_unique_run_refuses_ambiguous_handoff(
         project_name="ovlab-test-no-run-handoff",
     )
 
-    with pytest.raises(ComposeDeploymentError, match="exactly one canonical run"):
+    with pytest.raises(EvaluationDeploymentError, match="exactly one canonical run"):
         deployment.run(plan)
 
     assert all(call["command"][-1] != "reporting" for call in runner.calls)
@@ -352,7 +354,7 @@ def test_oft_glfw_plan_selects_oft_services_and_renderer_overlay():
 
     assert plan.benchmark_service == "benchmark"
     assert deployment.service_spec(plan)["services"][plan.benchmark_service]["environment"]["MUJOCO_GL"] == "glfw"
-    assert plan.up_command[-2:] == ("--exit-code-from", "benchmark")
+    assert compose_commands(plan).up_command[-2:] == ("--exit-code-from", "benchmark")
     assert plan.experiment == OFT.removeprefix("configs/")
 
 
@@ -487,7 +489,7 @@ def test_stale_policy_and_benchmark_images_fail_before_checkpoint_or_compose(
         project_name="ovlab-test-stale-image",
     )
 
-    with pytest.raises(ComposeDeploymentError, match="images need rebuilding") as failure:
+    with pytest.raises(EvaluationDeploymentError, match="images need rebuilding") as failure:
         _PREFLIGHT_IMAGES(deployment, plan)
 
     assert "bash deploy/scripts/build-images.sh libero/benchmark openvla-oft/policy-openvla-oft reporting" in str(failure.value)
@@ -519,7 +521,7 @@ def test_openvla_preflight_requires_quantization_capable_policy_image(
         project_name="ovlab-test-old-openvla-image",
     )
 
-    with pytest.raises(ComposeDeploymentError, match="policy-openvla") as failure:
+    with pytest.raises(EvaluationDeploymentError, match="policy-openvla") as failure:
         _PREFLIGHT_IMAGES(deployment, plan)
 
     assert "build-images.sh openvla/policy-openvla" in str(failure.value)
@@ -534,7 +536,7 @@ def test_old_benchmark_worker_requires_only_the_benchmark_rebuild():
         return _Result(0, stdout=json.dumps({"id": "sha256:"+"1"*64, "labels": {IMAGE_CONTRACT_LABEL: contract, "io.github.ovlab.role": "libero/benchmark" if image == "ovlab-benchmark-libero:local" else "openvla/policy-openvla", PLUGIN_BUILD_LABEL: plugin_build_identity(REPOSITORY, "benchmark" if image == "ovlab-benchmark-libero:local" else "policy-openvla")}}))
     deployment = ComposeDeployment(REPOSITORY, runner=inspect)
     plan = deployment.plan(LORA, env_file=ENV_FILE)
-    with pytest.raises(ComposeDeploymentError) as failure:
+    with pytest.raises(EvaluationDeploymentError) as failure:
         _PREFLIGHT_IMAGES(deployment, plan)
     assert "build-images.sh libero/benchmark" in str(failure.value)
     assert "build-images.sh libero/benchmark openvla/policy" not in str(failure.value)
@@ -573,7 +575,7 @@ def test_failed_benchmark_is_cleaned_and_reported(deployment_environment):
         project_name="ovlab-test-failure",
     )
 
-    with pytest.raises(ComposeDeploymentError, match="exit code 17"):
+    with pytest.raises(EvaluationDeploymentError, match="exit code 17"):
         deployment.run(plan)
 
     assert runner.calls[-1]["command"][-3:] == ["down", "--volumes", "--remove-orphans"]
@@ -591,7 +593,7 @@ def test_policy_failure_is_reported_when_compose_up_returns_zero(deployment_envi
         project_name="ovlab-test-policy-failure",
     )
 
-    with pytest.raises(ComposeDeploymentError, match="policy-openvla-oft exited with code 6"):
+    with pytest.raises(EvaluationDeploymentError, match="policy-openvla-oft exited with code 6"):
         deployment.run(plan)
 
     assert runner.calls[-1]["command"][-3:] == ["down", "--volumes", "--remove-orphans"]
@@ -605,7 +607,7 @@ def test_failed_compose_preflight_never_starts_services(deployment_environment):
         project_name="ovlab-test-config-failure",
     )
 
-    with pytest.raises(ComposeDeploymentError, match="configuration failed"):
+    with pytest.raises(EvaluationDeploymentError, match="configuration failed"):
         deployment.run(plan)
 
     assert len(runner.calls) == 1
@@ -764,7 +766,7 @@ def test_dry_run_has_no_docker_side_effects(monkeypatch):
 
     monkeypatch.setattr(PinnedCheckout, "_check", counted)
     runner = _Runner()
-    deployment = ComposeDeployment(REPOSITORY, runner=runner)
+    deployment = EvaluationDeployment(REPOSITORY, runner=runner)
     plan = deployment.plan(
         LORA, profile="openvla", renderer="egl", env_file=ENV_FILE,
         project_name="ovlab-test-plan",
@@ -977,7 +979,7 @@ def test_policy_requirements_cannot_override_offline_or_provenance_controls(monk
                         RuntimeRequirements(environment={'HF_HUB_OFFLINE': '0'}))
     deployment = ComposeDeployment(REPOSITORY, environment={})
     plan = deployment.plan(LORA, env_file=ENV_FILE)
-    with pytest.raises(ComposeDeploymentError, match='policy environment overlaps'):
+    with pytest.raises(EvaluationDeploymentError, match='policy environment overlaps'):
         deployment.service_spec(plan)
 
 

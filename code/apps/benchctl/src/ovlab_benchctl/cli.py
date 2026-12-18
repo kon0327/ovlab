@@ -1467,8 +1467,8 @@ def _dispatch(args):
             return compare_evaluation_runs(_application(), args.reference, args.variant,
                                            provider=args.provider, settings=settings,
                                            budget_pairs=args.budget_pairs), args.json, None
-        from .deployment import ComposeDeployment
-        deployment = ComposeDeployment(_repository_root())
+        from .deployment import EvaluationDeployment
+        deployment = EvaluationDeployment(_repository_root())
         plan = deployment.plan(
             args.target,
             renderer=args.renderer,

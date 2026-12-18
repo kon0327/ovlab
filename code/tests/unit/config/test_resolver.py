@@ -436,10 +436,10 @@ def test_portable_bundle_freezes_report_controls_without_importing_renderers(wor
 
 
 def test_independent_plan_needs_no_compose_environment(workspace):
-    from ovlab_benchctl.deployment import ComposeDeployment
+    from ovlab_benchctl.evaluation_preparation import EvaluationPreparation
     experiment = scenario(workspace)
     update(experiment, lambda document: document['deployment'].update(backend='engines'))
-    deployment = ComposeDeployment(workspace, environment={'OVLAB_RUNS_ROOT': str(workspace / 'runs')})
+    deployment = EvaluationPreparation(workspace, environment={'OVLAB_RUNS_ROOT': str(workspace / 'runs')})
     plan = deployment.plan(experiment)
     assert plan.backend == 'engines'
     assert not Path(plan.env_file).exists()
@@ -476,40 +476,7 @@ def test_independent_service_retains_benchmark_camera_context(workspace, tmp_pat
         assert service.scientific_config_hash == host.scientific_config_hash
 
 
-def test_rollout_worker_rebinds_libero_renderer_through_plugin(workspace, tmp_path, monkeypatch):
-    import os
-    from ovlab_benchctl.application import OvlabApplication
-    from ovlab_benchctl.benchmark_plugins import worker_runtime, _runtime_identity
-    from ovlab_benchctl.policy_plugins import registry_scope
-    from ovlab_libero.renderer import LiberoRendererRuntime
-
-    experiment = scenario(workspace)
-    machine = profile(tmp_path)
-    base = {'MUJOCO_GL': 'egl', 'MUJOCO_EGL_DEVICE_ID': '0', 'CUDA_VISIBLE_DEVICES': '2,5'}
-    for key, value in base.items():
-        monkeypatch.setenv(key, value)
-    app = OvlabApplication(workspace, environment=base)
-    with registry_scope(workspace, base):
-        prepared = app._prepare_evaluation(experiment, local_profile=machine)
-        for device in ('2', '5'):
-            with worker_runtime(app, prepared, experiment, machine, device) as worker:
-                assert worker.plan.hash == prepared.plan.hash
-                assert worker.resolved.scientific_config_hash == prepared.resolved.scientific_config_hash
-                selected = worker.resolved.benchmark_settings.renderer
-                assert selected.device_id == int(device)
-                renderer = LiberoRendererRuntime(selected)
-                try:
-                    renderer.activate()
-                    assert os.environ['MUJOCO_EGL_DEVICE_ID'] == os.environ['CUDA_VISIBLE_DEVICES'] == device
-                    assert renderer.effective_settings == selected
-                finally:
-                    renderer.close()
-                assert _runtime_identity({'renderer': selected.as_dict()}) == _runtime_identity({
-                    'renderer': prepared.resolved.benchmark_settings.renderer.as_dict()})
-            assert {key: os.environ[key] for key in base} == base
-
-
-def test_worker_environment_can_override_only_declared_placement(workspace, tmp_path, monkeypatch):
+def test_single_gpu_legacy_benchmark_keeps_configured_device(workspace, tmp_path, monkeypatch):
     import os
     from ovlab_benchctl.application import OvlabApplication
     from ovlab_benchctl.benchmark_plugins import worker_runtime
@@ -520,7 +487,7 @@ def test_worker_environment_can_override_only_declared_placement(workspace, tmp_
     machine = profile(tmp_path)
     update(machine, lambda doc: doc.update(execution={'libero': {'renderer': {'device_id': 0}}}))
     machine_bytes = machine.read_bytes()
-    base = {'MUJOCO_GL': 'egl', 'MUJOCO_EGL_DEVICE_ID': '0', 'CUDA_VISIBLE_DEVICES': '2,5'}
+    base = {'MUJOCO_GL': 'egl', 'MUJOCO_EGL_DEVICE_ID': '0', 'CUDA_VISIBLE_DEVICES': '0,5'}
     for key, value in base.items():
         monkeypatch.setenv(key, value)
     app = OvlabApplication(workspace, environment=base)
@@ -530,29 +497,17 @@ def test_worker_environment_can_override_only_declared_placement(workspace, tmp_
         with worker_runtime(app, prepared, experiment, machine, None) as unassigned:
             assert unassigned is prepared
 
-        # A legacy plugin with a conflicting fixed renderer must still fail closed.
-        monkeypatch.setattr(LiberoPlugin, 'worker_environment', lambda self, settings, *, device: None)
-        with pytest.raises(ConfigCompatibilityError, match='conflicts with the leased worker'):
+        # Old plugins cannot prove that they moved to an assigned GPU.
+        monkeypatch.setattr(LiberoPlugin, 'worker_placement_api', None)
+        with worker_runtime(app, prepared, experiment, machine, '0') as worker:
+            assert worker.resolved.benchmark_settings.renderer.device_id == 0
+            assert os.environ['CUDA_VISIBLE_DEVICES'] == '0'
+            assert worker.plan.hash == prepared.plan.hash
+        with pytest.raises(ConfigCompatibilityError, match='cannot remap'):
             with worker_runtime(app, prepared, experiment, machine, '5'):
-                pytest.fail('conflicting renderer accepted')
-
-        def place(self, settings, *, device):
-            assert settings.renderer.device_id == 0
-            return {'MUJOCO_EGL_DEVICE_ID': device}
-
-        monkeypatch.setattr(LiberoPlugin, 'worker_environment', place)
-        for device in ('2', '5'):
-            with worker_runtime(app, prepared, experiment, machine, device) as worker:
-                assert worker.resolved.benchmark_settings.renderer.device_id == int(device)
-                assert os.environ['MUJOCO_EGL_DEVICE_ID'] == os.environ['CUDA_VISIBLE_DEVICES'] == device
-                assert worker.plan.hash == prepared.plan.hash
-            assert {key: os.environ[key] for key in base} == base
-
-        for variable in ('OVLAB_ROOT', 'CUDA_VISIBLE_DEVICES', 'UNDECLARED_RENDERER'):
-            monkeypatch.setattr(LiberoPlugin, 'worker_environment',
-                                lambda self, settings, *, device: {variable: device})
-            with pytest.raises(ConfigCompatibilityError, match='reserved|declared benchmark'):
-                with worker_runtime(app, prepared, experiment, machine, '5'):
-                    pytest.fail('invalid worker variable accepted')
+                pytest.fail('unverified device remapping')
+        with pytest.raises(ConfigCompatibilityError, match='multi-worker GPU placement'):
+            with worker_runtime(app, prepared, experiment, machine, '0', worker_count=2):
+                pytest.fail('undeclared placement support')
     assert machine.read_bytes() == machine_bytes
     assert {key: os.environ[key] for key in base} == base

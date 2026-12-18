@@ -9,8 +9,11 @@ import sys
 
 from ovlab_core.experiment_scope import ExperimentScope
 from ovlab_execution_sdk import Artifact, Endpoint, LaunchRequest, RuntimeMount, RuntimeRequirements, ExecutionCompatibilityError
+from .benchmark_plugins import require_worker_placement
 from .config_bundle import ConfigBundleBuilder
-from .deployment import ComposeDeployment, ComposeDeploymentError
+from .evaluation_plan import EvaluationDeploymentError, EvaluationPlan
+from .evaluation_preparation import EvaluationPreparation
+from .source_checks import preview_sources
 from .execution_artifacts import from_environment
 from .execution_bindings import policy_requirements
 from .execution_jobs import bind_job, run_job
@@ -31,7 +34,7 @@ def _try_assembly(rollout, request, policies, environment, binding):
     if result.returncode == RolloutWorkersRequired.exit_code:
         return None
     if result.returncode:
-        raise ComposeDeploymentError(f'offline rollout assembly failed with exit code {result.returncode}')
+        raise EvaluationDeploymentError(f'offline rollout assembly failed with exit code {result.returncode}')
     return result
 
 
@@ -57,7 +60,7 @@ def _with_policy_service(bundle, document):
     return replace(bundle,files=files,sha256=sha,overlays=(*bundle.overlays,(reference,text)))
 
 
-class EngineEvaluation(ComposeDeployment):
+class EngineEvaluation(EvaluationPreparation):
     """Reuse configuration/artifact preparation; own execution through neutral jobs."""
     def _managed_policy(self, plan):
         binding=self._execution_binding(plan)
@@ -69,7 +72,10 @@ class EngineEvaluation(ComposeDeployment):
         return binding
 
     @with_registry
-    def run(self, plan, *, dry_run=False):
+    @preview_sources
+    def run(self, plan: EvaluationPlan, *, dry_run=False):
+        if plan.backend != "engines":
+            raise EvaluationDeploymentError("Independent engines require an engines evaluation plan")
         builder=ConfigBundleBuilder(self.repository_root)
         document=builder.load_component(plan.experiment,'experiment')
         if document.get('deployment',{}).get('backend')=='compose':
@@ -96,15 +102,15 @@ class EngineEvaluation(ComposeDeployment):
             managed=None if external else endpoint, external=endpoint if external else None)
         endpoints = rollout.endpoints if rollout else (endpoint,)
         if dry_run:
+            if rollout:
+                require_worker_placement(self._benchmark(plan), worker_count=len(endpoints), gpu=benchmark_needs.gpu)
             return {**plan.document(side_effects_performed=False),'deployment':'engines','config_bundle':bundle.summary(),
                     'execution':{'policy':policy_binding,'benchmark':benchmark_binding},
                     **({'rollouts': {'workers': len(endpoints), 'block_size': rollout.block_size,
                                      'endpoints': [ep.document() for ep in endpoints]}} if rollout else {}),
                     'requires':['immutable role artifacts','verified checkpoint','compatible metric/report locks']}
         self._preflight_bind_sources(plan)
-        images=self._preflight_images(plan)
-        metrics=self._prepare_metric_execution(plan,images,bundle=bundle)
-        report=self._prepare_report_execution(plan,images)
+        images, metrics, report = self.prepare_modules(plan, bundle)
         benchmark_descriptor=self._benchmark(plan).descriptor['deployment']
         policy_descriptor=self._plugin(plan).descriptor['deployment']
         benchmark_image=metrics['evaluation']['image_id'] if metrics else images[benchmark_descriptor['role']]
@@ -186,9 +192,11 @@ class EngineEvaluation(ComposeDeployment):
                     policies.append(bind_job(policy_request, environment=job_environment, binding=policy_binding))
             checked=run_job(validation,environment=job_environment,binding=benchmark_binding,stdout=sys.stderr)
             receipts['compatibility']=checked.receipt
-            if checked.returncode: raise ComposeDeploymentError('engine worker compatibility validation failed')
+            if checked.returncode: raise EvaluationDeploymentError('engine worker compatibility validation failed')
             before=self._run_directories(runs,scope)
             evaluated = _try_assembly(rollout, benchmark_request, policies, job_environment, benchmark_binding)
+            if evaluated is None and rollout:
+                require_worker_placement(self._benchmark(plan), worker_count=len(endpoints), gpu=benchmark_needs.gpu)
             with ExitStack() as stack:
                 services = []
                 if evaluated is not None:
@@ -218,12 +226,12 @@ class EngineEvaluation(ComposeDeployment):
                     receipts['policies'] = [service.receipt() for service in services]
                 else:
                     receipts['policy'] = services[0].receipt()
-            if evaluated.returncode: raise ComposeDeploymentError(f'benchmark engine failed with exit code {evaluated.returncode}')
+            if evaluated.returncode: raise EvaluationDeploymentError(f'benchmark engine failed with exit code {evaluated.returncode}')
             if rollout:
                 run = rollout.completed_run(scope.runs_root(runs, 'evaluate') if scope else runs / 'evaluate')
             else:
                 new=sorted(self._run_directories(runs,scope)-before)
-                if len(new)!=1: raise ComposeDeploymentError('completed benchmark must create exactly one canonical run')
+                if len(new)!=1: raise EvaluationDeploymentError('completed benchmark must create exactly one canonical run')
                 run=new[0]
             gpu_locks.close()
             from .wandb_tracking import track_run
@@ -239,7 +247,7 @@ class EngineEvaluation(ComposeDeployment):
                 '--report-enabled','true' if plan.reporting_enabled else 'false','--json'],environment=report_env)
             published=run_job(request,environment=report_env,stdout=sys.stderr,stderr=sys.stderr)
             receipts['report']=published.receipt
-            if published.returncode: raise ComposeDeploymentError(f'canonical run remains at {run}; reporting job failed')
+            if published.returncode: raise EvaluationDeploymentError(f'canonical run remains at {run}; reporting job failed')
         from .training_identity import atomic_json
         # Operational receipts are derived artifacts, never additions to canonical runs.
         receipt_root=exports/'execution';receipt_root.mkdir(parents=True,exist_ok=True)

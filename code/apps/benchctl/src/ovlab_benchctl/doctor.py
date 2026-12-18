@@ -133,9 +133,9 @@ class Doctor:
             self._add("images", "skipped", "Experiment profile is unavailable")
             return
         from .config_bundle import ConfigBundleBuilder
-        from .deployment import ComposeDeployment
+        from .evaluation_preparation import EvaluationPreparation
 
-        deployment = ComposeDeployment(self.root, environment=self.environment)
+        deployment = EvaluationPreparation(self.root, environment=self.environment)
         try:
             plan = deployment.plan(experiment, env_file=env_file)
             bundle = ConfigBundleBuilder(self.root).build(

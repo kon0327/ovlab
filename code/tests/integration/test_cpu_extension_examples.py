@@ -388,6 +388,14 @@ def test_engine_rollout_launch_binds_distinct_peers_and_devices(example_root, tm
     needs = RuntimeRequirements(gpu=True)
     monkeypatch.setattr(engines, 'policy_requirements', lambda *args: needs)
     monkeypatch.setattr(engine, '_benchmark_runtime', lambda *args: (None, needs))
+    from dataclasses import replace
+    from helpers.benchmark_placement import AssignedBenchmark
+    from ovlab_benchctl.errors import ConfigCompatibilityError
+    with pytest.raises(ConfigCompatibilityError, match="multi-worker GPU placement"):
+        engine.run(plan, dry_run=True)
+    original = engine._benchmark
+    monkeypatch.setattr(engine, '_benchmark', lambda plan: replace(original(plan), implementation=AssignedBenchmark()))
+    assert engine.run(plan, dry_run=True)["rollouts"]["workers"] == 2
     monkeypatch.setattr(engine, '_preflight_images', lambda plan: defaultdict(lambda: 'sha256:' + 'a' * 64))
     monkeypatch.setattr(engine, '_prepare_metric_execution', lambda *args, **kwargs: None)
     monkeypatch.setattr(engine, '_prepare_report_execution', lambda *args, **kwargs: None)
@@ -400,7 +408,7 @@ def test_engine_rollout_launch_binds_distinct_peers_and_devices(example_root, tm
 
     monkeypatch.setattr(engines, 'bind_job', capture)
     monkeypatch.setattr(engines, 'run_job', lambda *args, **kwargs: SimpleNamespace(receipt={}, returncode=1))
-    with pytest.raises(engines.ComposeDeploymentError, match='compatibility validation failed'):
+    with pytest.raises(engines.EvaluationDeploymentError, match='compatibility validation failed'):
         engine.run(plan)
     benchmark, first, second = requests
     assert benchmark.gpu_device == '2,4'

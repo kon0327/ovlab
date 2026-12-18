@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[4]
 DOCKER = ROOT / "deploy/docker"
 PROJECTS = tuple(project_root(name) for name in ("openvla", "openvla-oft", "openvla-quic", "libero"))
 COMPOSE = (ROOT / "deploy/compose/compose.yaml").read_text(encoding="utf-8")
-from ovlab_benchctl.deployment import ComposeDeployment
+from ovlab_benchctl.compose_execution import ComposeDeployment
 
 
 @pytest.fixture(scope="module")

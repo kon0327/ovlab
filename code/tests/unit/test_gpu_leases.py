@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from ovlab_benchctl.deployment import ComposeDeployment, ComposeDeploymentError
+from ovlab_benchctl.compose_execution import ComposeDeployment
+from ovlab_benchctl.evaluation_plan import EvaluationDeploymentError
 from ovlab_benchctl.gpu_leases import lease_gpus
 from ovlab_benchctl.training_deployment import TrainingDeployment, _same_resume_plan
 from ovlab_benchctl.training_identity import identity
@@ -72,7 +73,7 @@ def test_rollout_leases_one_device_per_worker_and_rejects_compose(tmp_path):
         pytest.fail("insufficient pool")
     assert deployment.environment["OVLAB_GPU_DEVICE"] == "0"
     plan.backend = "compose"
-    with pytest.raises(ComposeDeploymentError, match="unsupported in Compose"):
+    with pytest.raises(EvaluationDeploymentError, match="unsupported in Compose"):
         deployment.run(plan)
 
 

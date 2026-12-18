@@ -161,9 +161,8 @@ def _host_services():
     from .training_runs import TrainingRunStore, CheckpointBundleStore
     from .run_references import resolve_run_reference_tree
     def image_environment(repository_root, environment, env_file, variable):
-        from .deployment import ComposeDeployment
-        return ComposeDeployment(repository_root, environment=environment)._environment_value(
-            SimpleNamespace(env_file=env_file), variable)
+        from .evaluation_preparation import environment_value
+        return environment_value(environment, env_file, variable)
     return SimpleNamespace(
         checkpoint_spec=checkpointing.CheckpointSpec,
         checkpoint_spec_from_snapshot=checkpointing.checkpoint_spec_from_snapshot,

@@ -455,7 +455,8 @@ def test_reused_immutable_checkpoint_still_binds_the_current_training_run(resour
 
 
 def test_bound_snapshot_is_verified_without_huggingface_fallback(resources):
-    from ovlab_benchctl.deployment import ComposeDeployment, ComposeDeploymentError
+    from ovlab_benchctl.evaluation_preparation import EvaluationPreparation
+    from ovlab_benchctl.evaluation_plan import EvaluationDeploymentError
     profile, record = trained(resources)
     configuration = evaluation(resources)
     bound, _, env = bind(resources, configuration, profile, record, Converter())
@@ -464,11 +465,11 @@ def test_bound_snapshot_is_verified_without_huggingface_fallback(resources):
     env_file = resources.repository / 'deploy/compose/.env'
     env_file.parent.mkdir(parents=True)
     env_file.write_text('')
-    deployment = ComposeDeployment(resources.repository, environment=env)
+    deployment = EvaluationPreparation(resources.repository, environment=env)
     plan = deployment.plan(generated)
     selected = deployment._resolve_checkpoint(plan)
     assert selected.spec.resource_id == record['result']['result']['checkpoint_id']
     assert selected.source_kind == 'workflow-training-output'
     deployment.environment['OVLAB_WORKFLOW_CHECKPOINT_ID'] = 'wrong'
-    with pytest.raises(ComposeDeploymentError, match='differs'):
+    with pytest.raises(EvaluationDeploymentError, match='differs'):
         deployment._resolve_checkpoint(plan)

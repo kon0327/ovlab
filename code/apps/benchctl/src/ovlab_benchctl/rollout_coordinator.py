@@ -205,6 +205,24 @@ def _worker_device(index, environment):
     return devices[index]
 
 
+def _check_worker_placement(app, prepared, launch, local_profile):
+    """Validate live placement before spawning children, never during offline assembly."""
+    from .benchmark_plugins import benchmark_for_document, require_worker_placement, worker_gpu_required
+
+    count = len(launch.endpoints)
+    if not launch.devices and (count == 1 or prepared.resolved.benchmark_context is None):
+        return
+    owner = benchmark_for_document(prepared.resolved.scientific_config['components']['benchmark'],
+                                   app.repository_root)
+    if not launch.devices:
+        if worker_gpu_required(app, owner, prepared.resolved, local_profile):
+            raise ExecutionCompatibilityError('GPU benchmark requires a device assignment for each worker')
+        return
+    require_worker_placement(owner, worker_count=count, gpu=True)
+    for index in launch.devices:
+        _worker_device(index, app.environment)
+
+
 @with_registry
 def _run_worker(app, launch, config, output_root, local_profile, rank, indices):
     from .benchmark_plugins import worker_runtime
@@ -212,7 +230,7 @@ def _run_worker(app, launch, config, output_root, local_profile, rank, indices):
     prepared = app._prepare_evaluation(config, output_root=output_root, local_profile=local_profile)
     prepared, units, store, _ = _bind_state(app, config, launch, prepared)
     device = _worker_device(launch.devices[rank], app.environment) if launch.devices else None
-    with worker_runtime(app, prepared, config, local_profile, device) as worker:
+    with worker_runtime(app, prepared, config, local_profile, device, worker_count=len(launch.endpoints)) as worker:
         for index in indices:
             runner = app._evaluation_runner(worker, config, endpoint=launch.endpoints[rank])
             try:
@@ -287,11 +305,13 @@ def coordinate(app, launch, config, output_root, local_profile):
                     raise RolloutWorkersRequired("unfinished rollout units require live policy services")
                 if not launch.endpoints:
                     raise ExecutionCompatibilityError("unfinished rollout units require TCP policy endpoints")
+                _check_worker_placement(app, prepared, launch, local_profile)
                 launch.check_peer_aliases()
                 _dispatch(app, launch, config, output_root, local_profile, pending)
                 from .benchmark_plugins import worker_runtime
                 device = _worker_device(launch.devices[0], app.environment) if launch.devices else None
-                with worker_runtime(app, prepared, config, local_profile, device) as assembler:
+                with worker_runtime(app, prepared, config, local_profile, device,
+                                    worker_count=len(launch.endpoints)) as assembler:
                     runner = app._evaluation_runner(assembler, config, endpoint=launch.endpoints[0])
                     try:
                         runner.run_from_units(store, block_size=launch.block_size)
