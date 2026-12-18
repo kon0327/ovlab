@@ -60,7 +60,8 @@ def test_internal_distribution_requirements_do_not_accept_an_older_release() -> 
 
 def test_container_images_publish_the_same_release_version() -> None:
     version = (REPOSITORY / "VERSION").read_text(encoding="utf-8").strip()
-    dockerfiles = sorted((REPOSITORY / "deploy/docker").glob("Dockerfile.*"))
+    dockerfiles = sorted(path for path in (REPOSITORY / "deploy/docker").glob("Dockerfile.*")
+                         if path.suffix != ".dockerignore")
     assert dockerfiles
     for dockerfile in dockerfiles:
         source = dockerfile.read_text(encoding="utf-8")

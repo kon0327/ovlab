@@ -2,8 +2,8 @@ name: ovlab-transport-smoke
 
 services:
   policy:
-    image: ovlab-transport-smoke:local
-    command: [deploy, serve, examples/experiments/mock-smoke.yaml, --socket, /run/ovlab/policy.sock]
+    image: ${OVLAB_SMOKE_IMAGE:-ovlab-transport-smoke:local}
+    command: [deploy, serve, configs/evaluation/cpu-plugin-example.yaml, --socket, /run/ovlab/policy.sock]
     user: "10001:10001"
     read_only: true
     network_mode: none
@@ -21,8 +21,8 @@ services:
       start_period: 2s
 
   benchmark:
-    image: ovlab-transport-smoke:local
-    command: [deploy, connect, --experiment, examples/experiments/mock-smoke.yaml, --json]
+    image: ${OVLAB_SMOKE_IMAGE:-ovlab-transport-smoke:local}
+    command: [deploy, connect, --experiment, configs/evaluation/cpu-plugin-example.yaml, --socket, /run/ovlab/policy.sock, --json]
     user: "10001:10001"
     read_only: true
     network_mode: none

@@ -151,7 +151,12 @@ graphics-device access; GLFW additionally requires the display server. Filesyste
 permission errors require correcting host ownership or ACLs rather than making
 artifact directories world-writable.
 
-The test-only [transport smoke](scripts/transport-smoke.sh) exercises container
-IPC and startup without loading a model. Its provider exists only in the smoke
-image and is excluded from production roles. It provides transport evidence,
-not benchmark or model-quality evidence.
+Run `bash deploy/scripts/transport-smoke.sh` to verify container startup and Unix
+socket negotiation with the versioned CPU policy and benchmark examples. The
+[smoke build](docker/Dockerfile.smoke.dockerignore) excludes local projects and
+profiles. Each invocation uses a separate Compose project and removes its own
+volume on exit. The handshake exercises the transport without loading a model.
+For a local build with the Python base already cached, set
+`OVLAB_SMOKE_NUMPY_WHEEL` to the CPython 3.10 Linux x86-64 NumPy wheel.
+The build checks its [pinned digest](locks/smoke.requirements.txt) and installs
+it offline. Without the variable, pip downloads the same pinned wheel.

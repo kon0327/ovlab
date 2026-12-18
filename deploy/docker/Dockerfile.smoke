@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1.7
+FROM scratch AS smoke_wheels
 FROM python:3.10.20-slim-bookworm@sha256:5cc3381b18ec240e4462510648ed7970917ac8eff4c3463320429fec285491be AS smoke
 
 ARG OVLAB_VERSION=0.2.0
@@ -9,26 +10,30 @@ LABEL org.opencontainers.image.version="$OVLAB_VERSION" \
       io.github.ovlab.production="false"
 ENV OVLAB_ROOT=/opt/ovlab \
     OVLAB_VERSION=$OVLAB_VERSION \
-    OVLAB_LOCAL_PROFILE=/opt/ovlab/deploy/config/container-profile.yaml \
+    OVLAB_EXTENSION_REGISTRY=/opt/ovlab/configs/extensions/cpu-example.json \
+    OVLAB_LOCAL_PROFILE=/opt/ovlab/configs/local/cpu-plugin-example.yaml \
     OVLAB_POLICY_SOCKET=/run/ovlab/policy.sock \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 WORKDIR /opt/ovlab
-RUN python -m pip install --no-cache-dir --no-deps \
-      'numpy==1.26.4' \
+COPY deploy/locks/smoke.requirements.txt /tmp/smoke.requirements.txt
+RUN --mount=type=bind,from=smoke_wheels,target=/tmp/wheels \
+    set -eu; \
+    if [ -f /tmp/wheels/*.whl ]; then \
+        set -- --no-index --find-links=/tmp/wheels; \
+    fi; \
+    python -m pip install --no-cache-dir --no-deps --require-hashes "$@" -r /tmp/smoke.requirements.txt \
     && groupadd --gid 10001 ovlab \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ovlab
 COPY code /opt/ovlab/code
-COPY configs /opt/ovlab/configs
 COPY config /opt/ovlab/config
-COPY examples/experiments /opt/ovlab/examples/experiments
-COPY deploy/config /opt/ovlab/deploy/config
+COPY examples /opt/ovlab/examples
+COPY modules /opt/ovlab/modules
 COPY deploy/docker/install-ovlab-packages.sh /tmp/install-ovlab-packages.sh
-RUN bash /tmp/install-ovlab-packages.sh \
-    && rm /tmp/install-ovlab-packages.sh \
-    && install -d -o 10001 -g 10001 -m 0700 /run/ovlab \
-    && install -d -o root -g root -m 0755 /usr/local/lib/python3.10/site-packages
-COPY deploy/smoke/sitecustomize.py /usr/local/lib/python3.10/site-packages/sitecustomize.py
+RUN --network=none bash /tmp/install-ovlab-packages.sh \
+    && python examples/benchmark-plugin/configure.py --data-root /tmp/ovlab-smoke \
+    && chmod -R a+rX /opt/ovlab/configs \
+    && install -d -o 10001 -g 10001 -m 0700 /run/ovlab
 USER 10001:10001
 ENTRYPOINT ["ovlab"]
 CMD ["--help"]

@@ -504,7 +504,22 @@ def test_test_provider_is_excluded_from_every_production_dockerfile():
     for name in ("Dockerfile.benchmark", "Dockerfile.openvla", "Dockerfile.openvla-oft"):
         assert "deploy/smoke" not in _dockerfile(name)
     smoke = _dockerfile("Dockerfile.smoke")
-    assert "deploy/smoke/sitecustomize.py" in smoke
+    assert "sitecustomize" not in smoke
+    assert "--require-hashes" in smoke and "--network=none" in smoke
+    assert _lock("smoke.requirements.txt").read_text().strip() in _lock("reporting.requirements.txt").read_text()
+    assert "examples/benchmark-plugin/configure.py" in smoke
+    assert "OVLAB_EXTENSION_REGISTRY=" in smoke
+    context = (DOCKER / "Dockerfile.smoke.dockerignore").read_text().splitlines()
+    assert next(line for line in context if not line.startswith("#")) == "**"
+    assert {line for line in context if line.startswith("!")} == {
+        "!code/packages/**", "!code/apps/benchctl/**", "!code/apps/runner/**", "!config/**",
+        "!examples/benchmark-plugin/**", "!examples/policy-plugin/**", "!modules/metrics-standard/**",
+        "!modules/reports-standard/**", "!deploy/docker/install-ovlab-packages.sh",
+        "!deploy/locks/smoke.requirements.txt",
+    }
+    compose = (ROOT / "deploy/compose/compose.smoke.yaml").read_text()
+    assert compose.count("configs/evaluation/cpu-plugin-example.yaml") == 2
+    assert compose.count("--socket, /run/ovlab/policy.sock") == 3
     assert 'io.github.ovlab.production="false"' in smoke
 
 

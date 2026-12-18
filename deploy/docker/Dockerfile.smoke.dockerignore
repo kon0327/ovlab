@@ -1,0 +1,24 @@
+# A direct smoke build must never receive local projects, personal profiles or results.
+**
+!code/packages/**
+!code/apps/benchctl/**
+!code/apps/runner/**
+!config/**
+!deploy/locks/smoke.requirements.txt
+!examples/benchmark-plugin/**
+!examples/policy-plugin/**
+!modules/metrics-standard/**
+!modules/reports-standard/**
+!deploy/docker/install-ovlab-packages.sh
+**/.git
+**/.env*
+**/.cache
+**/__pycache__
+**/.pytest_cache
+**/*.py[cod]
+**/*.egg-info
+**/*.dist-info
+**/build
+**/dist
+**/*.pem
+**/*.key
