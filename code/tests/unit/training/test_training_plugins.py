@@ -226,7 +226,7 @@ def test_registered_trainer_reloads_published_asymmetric_checkpoint(tmp_path, mo
                 from ovlab_policy_sdk.affine_int4 import validate_merged_identity
                 from ovlab_policy_sdk.training_support import inspect_safetensors
                 folder = root / "weights-or-adapter"
-                validate_merged_identity(json.loads((folder / "record.json").read_bytes()), allow_legacy=False)
+                validate_merged_identity(json.loads((folder / "record.json").read_bytes()))
                 return inspect_safetensors(folder / "weights.safetensors")
 
             class Asymmetric(Extension):
@@ -444,3 +444,12 @@ def test_training_template_discovery_uses_declared_paths_outside_conventional_di
     row, = OvlabApplication(root, environment={}).train_profiles()["profiles"]
     assert row["reference"] == "plugin://fixture/recipes/adaptation.yaml"
     assert row["valid"] is True and row["template"] is True
+
+
+def test_missing_trainer_is_rejected_without_consulting_installed_plugins(monkeypatch):
+    from ovlab_benchctl import training_plugins
+    from ovlab_benchctl.training_errors import CheckpointBundleError
+
+    monkeypatch.setattr(training_plugins, "_extensions", lambda *_: pytest.fail("guessed installed trainer"))
+    with pytest.raises(CheckpointBundleError, match="trainer identity"):
+        training_plugins.backend_for_plan({"scientific": {"profile": {}}})

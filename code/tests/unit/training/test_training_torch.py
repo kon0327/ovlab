@@ -136,12 +136,15 @@ def test_restore_refuses_different_determinism_policy(saved, monkeypatch):
 @pytest.mark.parametrize("field, message", [
     ("step", "step"), ("cursor", "cursor"), ("buffers", "tensor changed"), ("parameters", "inventory"),
     ("cuda_rng", "CUDA inventory"), ("torch_rng", "RNG"), ("optimizer_layout", "layout"),
+    ("numerics", "numerical settings"), ("both", "layout"),
 ])
 def test_bad_torch_state_is_rejected_before_weights_are_applied(saved, field, message, monkeypatch):
     torch = pytest.importorskip("torch")
     path = saved.point.path
     state = torch.load(path, map_location="cpu", weights_only=True)
-    if field == "buffers":
+    if field == "both":
+        del state["numerics"], state["optimizer_layout"]
+    elif field == "buffers":
         state[field]["calls"] = torch.zeros(1, dtype=torch.int64)
     elif field == "cursor":
         state[field]["batch"] = 0

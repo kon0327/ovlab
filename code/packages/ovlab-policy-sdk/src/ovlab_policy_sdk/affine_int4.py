@@ -164,16 +164,14 @@ def merged_linear_identity(module):
             "merged_probe_sha256": _tensor_digest(output)}
 
 
-def validate_merged_identity(record, *, allow_legacy=True):
+def validate_merged_identity(record):
     """Validate the entire fingerprint inventory without a model or Torch."""
     layers = record.get("layers")
     if not isinstance(layers, dict) or not layers or any(not isinstance(row, dict) for row in layers.values()):
         raise ValueError("invalid merged linear inventory")
     keys = ("merged_weight_sha256", "merged_probe_sha256")
     if "merged_identity" not in record:
-        if not allow_legacy or any(key in row for row in layers.values() for key in keys):
-            raise ValueError("missing merged linear identity version")
-        return "legacy-norm-only"
+        raise ValueError("missing merged linear identity version")
     if record["merged_identity"] != MERGED_IDENTITY:
         raise ValueError("unsupported merged linear identity")
     if any(not isinstance(row.get(key), str) or not SHA256_RE.fullmatch(row[key])
@@ -285,9 +283,8 @@ def apply(model, tensors, record, *, targets, method, group):
         layer = layers[name]
         module = model.get_submodule(name)
         weight = module.weight
-        if version == MERGED_IDENTITY:
-            if any(layer.get(key) != value for key, value in merged_linear_identity(module).items()):
-                raise ValueError(f"asymmetric artifact was calibrated on a different merged weight or bias: {name}")
+        if any(layer.get(key) != value for key, value in merged_linear_identity(module).items()):
+            raise ValueError(f"asymmetric artifact was calibrated on a different merged weight or bias: {name}")
         dtypes.add(weight.dtype)
         norm = float(weight.detach().float().norm())
         expected = layer.get("merged_weight_norm")

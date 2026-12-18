@@ -56,7 +56,7 @@ class TorchIndexedRecovery:
         self, recovery: TrainingRecovery | None, *, plan: TrainingBatchPlan,
         load_batch: Callable[[tuple[int, ...]], Any], parameters: Mapping[str, Any],
         buffers: Mapping[str, Any], optimizer: Any, accumulation: int, max_steps: int,
-        state_format: str = TORCH_STATE_FORMAT, allow_legacy_layout: bool = False,
+        state_format: str = TORCH_STATE_FORMAT,
         track_numpy: bool = True,
     ):
         if any(type(n) is not int or n < 1 for n in (accumulation, max_steps)):
@@ -74,7 +74,7 @@ class TorchIndexedRecovery:
         self._indices = None
         self._layout = self._optimizer_layout()
         if recovery is not None and recovery.point is not None:
-            self._restore(recovery.point.path, recovery.point.step, allow_legacy_layout)
+            self._restore(recovery.point.path, recovery.point.step)
 
     def _optimizer_layout(self):
         # Optimizer.load_state_dict pairs parameters by position, even for
@@ -135,7 +135,7 @@ class TorchIndexedRecovery:
             "evidence": self.evidence,
         }, path)
 
-    def _restore(self, path: Path, step: int, allow_legacy_layout: bool) -> None:
+    def _restore(self, path: Path, step: int) -> None:
         import torch
 
         state = torch.load(path, map_location="cpu", weights_only=True)
@@ -150,19 +150,16 @@ class TorchIndexedRecovery:
         consumed = step * self.accumulation
         if cursor != self.plan.advance(self.plan.start(), consumed):
             raise TrainingRuntimeError("recovery cursor does not match the saved optimizer step")
-        if "optimizer_layout" in state or "numerics" in state or not allow_legacy_layout:
-            if state.get("optimizer_layout") != self._layout:
-                raise TrainingRuntimeError("recovery optimizer type or parameter layout changed")
-        if "numerics" in state or not allow_legacy_layout:
-            numerics = torch_numerics()
-            saved_numerics = state.get("numerics")
-            if not isinstance(saved_numerics, dict):
-                raise TrainingRuntimeError("missing recovery PyTorch numerical settings")
-            if saved_numerics != numerics:
-                changed = sorted(k for k in set(saved_numerics) | set(numerics)
-                                 if k not in saved_numerics or k not in numerics or saved_numerics[k] != numerics[k])
-                raise TrainingRuntimeError(f"recovery PyTorch numerical settings changed: {', '.join(changed)}")
-
+        if state.get("optimizer_layout") != self._layout:
+            raise TrainingRuntimeError("recovery optimizer type or parameter layout changed")
+        numerics = torch_numerics()
+        saved_numerics = state.get("numerics")
+        if not isinstance(saved_numerics, dict):
+            raise TrainingRuntimeError("missing recovery PyTorch numerical settings")
+        if saved_numerics != numerics:
+            changed = sorted(k for k in set(saved_numerics) | set(numerics)
+                             if k not in saved_numerics or k not in numerics or saved_numerics[k] != numerics[k])
+            raise TrainingRuntimeError(f"recovery PyTorch numerical settings changed: {', '.join(changed)}")
         # Validate all inventories before copying even the first live tensor.
         inventories = (("parameters", self.parameters), ("buffers", self.buffers))
         for key, tensors in inventories:

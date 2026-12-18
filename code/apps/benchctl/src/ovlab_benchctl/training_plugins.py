@@ -75,13 +75,7 @@ def backend_for_plan(plan, repository_root=None):
     if isinstance(trainer, Mapping) and isinstance(trainer.get("id"), str):
         owner, declaration = training_registration(trainer["id"], repository_root)
         return _load(owner, declaration.get("entrypoint"), TrainingPlugin)
-    # Legacy immutable plans predate trainer metadata. A single installed
-    # provider can explicitly recognize them; ambiguous projects are rejected.
-    matches = list(_extensions(repository_root))
-    if len(matches) != 1:
-        raise CheckpointBundleError("legacy training plan lacks a unique registered trainer identity")
-    owner, declaration = matches[0]
-    return _load(owner, declaration.get("entrypoint"), TrainingPlugin)
+    raise CheckpointBundleError("training plan lacks a registered trainer identity")
 
 
 def checkpoint_registration(checkpoint, repository_root=None):

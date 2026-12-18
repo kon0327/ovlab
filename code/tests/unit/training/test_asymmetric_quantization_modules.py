@@ -68,7 +68,9 @@ def test_merged_identity_rejects_equal_norm_changes_before_applying(tmp_path):
     for layer in legacy["layers"].values():
         layer.pop("merged_weight_sha256")
         layer.pop("merged_probe_sha256")
-    assert runtime.apply(base, tensors, legacy, targets=TARGETS)["merged_identity"] == "legacy-norm-only"
+    with pytest.raises(ValueError, match="missing merged"):
+        runtime.apply(base, tensors, legacy, targets=TARGETS)
+    assert torch.equal(before, base.q_proj.weight)
 
 
 def test_merged_identity_canonicalizes_layout_but_preserves_dtype_and_shape():
