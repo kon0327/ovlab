@@ -24,6 +24,11 @@ jobs:
         run: |
           PATH="$PWD/.venv/bin:$PATH" bash deploy/scripts/test.sh \
             code/tests/unit/test_extension_updates.py \
+            code/tests/unit/test_source_checks.py \
+            code/tests/unit/test_rollout_offline.py \
+            code/tests/unit/test_sif_staging.py \
+            code/tests/integration/test_rollout_recovery.py \
+            code/tests/integration/test_extension_isolation.py \
             code/tests/unit/test_module_artifacts.py \
             code/tests/integration/test_extension_project_gate.py \
             code/tests/integration/test_module_extension_examples.py \

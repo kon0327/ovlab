@@ -60,12 +60,12 @@ def _runner(root):
     )
 
 
-def _store(root):
-    return FilesystemRolloutUnitStore(root / "units", _plan(), execution_sha256="e" * 64)
+def _store(root, storage):
+    return FilesystemRolloutUnitStore(root / "units", _plan(), execution_sha256="e" * 64, storage=storage)
 
 
-def _worker(root, rank, barrier):
-    store = _store(root)
+def _worker(root, rank, barrier, storage):
+    store = _store(root, storage)
     first, second = plan_rollout_units(_plan(), block_size=2)[rank::2]
     worker = _runner(root)
     predict = worker.policy._predict
@@ -81,8 +81,8 @@ def _worker(root, rank, barrier):
     if rank == 0:
         encode = store.codec.encode
 
-        def interrupted_encode(trace, destination):
-            encode(trace, destination)
+        def interrupted_encode(trace, destination, *, archive=None):
+            encode(trace, destination, archive=archive)
             # Abrupt worker loss after one of two traces, without cleanup handlers.
             os._exit(73)
 
@@ -90,9 +90,9 @@ def _worker(root, rank, barrier):
     _runner(root).run_unit(second, unit_store=store)
 
 
-def _assemble(root):
+def _assemble(root, storage):
     runner = _runner(root)
-    result = runner.run_from_units(_store(root), block_size=2)
+    result = runner.run_from_units(_store(root, storage), block_size=2)
     assert runner.benchmark.reset_contexts == []
     path = root / "canonical" / run_key(str(runner.plan.run_context.run_id))
     assert verify_run(path)["verified_episode_count"] == 6
@@ -116,15 +116,16 @@ def _assemble(root):
     return evidence.metric_input(), {p.relative_to(path): sha256(p) for p in (path / "tasks").rglob("*") if p.is_file()}
 
 
-def test_parallel_worker_loss_retries_only_incomplete_unit_and_matches_serial_run(tmp_path):
+@pytest.mark.parametrize("storage", ("files", "packed"))
+def test_parallel_worker_loss_retries_only_incomplete_unit_and_matches_serial_run(tmp_path, storage):
     serial, parallel = tmp_path / "serial", tmp_path / "parallel"
     grid = plan_rollout_units(_plan(), block_size=2)
     for unit in grid:
-        _runner(serial).run_unit(unit, unit_store=_store(serial))
+        _runner(serial).run_unit(unit, unit_store=_store(serial, storage))
 
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(2)
-    workers = [context.Process(target=_worker, args=(parallel, rank, barrier)) for rank in range(2)]
+    workers = [context.Process(target=_worker, args=(parallel, rank, barrier, storage)) for rank in range(2)]
     try:
         for worker in workers:
             worker.start()
@@ -137,9 +138,10 @@ def test_parallel_worker_loss_retries_only_incomplete_unit_and_matches_serial_ru
                 worker.kill()
                 worker.join()
 
-    store = _store(parallel)
+    store = _store(parallel, storage)
     partial = grid[2]
-    assert list(store.root.glob(f".{partial.unit_id}.*/unit/0/trace.json"))
+    partial_file = "traces.zip" if storage == "packed" else "0/trace.json"
+    assert list(store.root.glob(f".{partial.unit_id}.*/unit/{partial_file}"))
     assert not store.verify(partial)
     with pytest.raises(ArtifactError, match="1 rollout units missing"):
         _runner(parallel).run_from_units(store, block_size=2)
@@ -153,4 +155,4 @@ def test_parallel_worker_loss_retries_only_incomplete_unit_and_matches_serial_ru
             assert runner.benchmark.reset_contexts == []
             assert before["runtime"]["policy"]["pid"] == workers[grid.index(unit) % 2].pid
             assert store.evidence(unit) == before
-    assert _assemble(parallel) == _assemble(serial)
+    assert _assemble(parallel, storage) == _assemble(serial, storage)

@@ -413,6 +413,15 @@ def test_workflow_verification_rejects_missing_or_different_quantizer(resources,
     node = next(row for row in plan["nodes"] if row["path"] == "lora")
     node["configuration"]["train"]["quantizer_selection"] = {"selection_sha256": "a" * 64}
     plan_path.write_text(json.dumps(plan))
+    with pytest.raises(ExperimentIntegrityError, match="experiment plan digest does not match"):
+        workflow.verify(experiment)
+    # Construct a consistent plan to reach both independent evidence checks.
+    from ovlab_benchctl.experiment_workflow import _spec_hash
+
+    result_path = plan_path.parent / "result.json"
+    recorded = json.loads(result_path.read_bytes())
+    recorded["plan_sha256"] = _spec_hash(plan)
+    result_path.write_text(json.dumps(recorded))
     with pytest.raises(ExperimentIntegrityError, match="missing quantizer evidence"):
         workflow.verify(experiment)
     snapshot = root / "train/lora" / result["nodes"]["lora"]["train"]["run_id"] / "training-plan.json"

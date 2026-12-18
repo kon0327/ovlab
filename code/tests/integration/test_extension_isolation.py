@@ -123,7 +123,7 @@ def test_explicit_provider_selection_ignores_unused_remote_project(tmp_path, mon
 
 
 def test_runtime_projection_ignores_invalid_unselected_project(tmp_path):
-    from ovlab_benchctl.policy_plugins import registry_document
+    from ovlab_benchctl.policy_plugins import registry_document, registry_scope
 
     policy = _project(tmp_path / 'policy', category='plugin', identifier='isolation-policy')
     valid = json.loads((policy / 'extension.json').read_text())
@@ -136,7 +136,8 @@ def test_runtime_projection_ignores_invalid_unselected_project(tmp_path):
     root = tmp_path / 'host'
     catalog = _registry(root, {'isolation-policy': _local(policy), 'broken': _local(broken)})
 
-    projected = registry_document(root)
+    with registry_scope(root, {}):
+        projected = registry_document(root)
     assert set(projected['plugins']) == {POLICY_REF}
     assert set(projected['projects']) == {'isolation-policy'}
     assert set(catalog.config_roots()) == {'isolation-policy'}
@@ -220,7 +221,7 @@ def test_module_configuration_rejects_ambiguous_or_escaping_paths(tmp_path, refe
 
 
 def test_runtime_projection_preserves_equal_local_source_and_build_names(tmp_path):
-    from ovlab_benchctl.policy_plugins import registry_document
+    from ovlab_benchctl.policy_plugins import registry_document, registry_scope
     projects = {}
     for name in ('first', 'second'):
         source = _project(tmp_path / name, category='plugin', identifier=name)
@@ -237,7 +238,8 @@ def test_runtime_projection_preserves_equal_local_source_and_build_names(tmp_pat
         projects[name] = _local(source)
     root = tmp_path / 'host'
     _registry(root, projects)
-    projected = registry_document(root)
+    with registry_scope(root, {}):
+        projected = registry_document(root)
     assert set(projected['builds']) == {'first/benchmark', 'second/benchmark'}
     assert set(projected['sources']) == {'first/self', 'first/upstream', 'second/self', 'second/upstream'}
     assert {row['provider_ref'] for row in projected['benchmarks'].values()} == {
