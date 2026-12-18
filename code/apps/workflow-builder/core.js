@@ -78,6 +78,12 @@
     const selected = catalog.benchmarks?.[benchmark.provider];
     return selected?.config_type === benchmark.type ? selected : undefined;
   }
+  function trainingMethod(training) {
+    if (!object(training) || own(training, 'quantizer')) return undefined;
+    if (training.mode === 'full') return 'full';
+    if (training.mode === 'peft') return training.peft?.method;
+    return undefined;
+  }
   function resolve(entry, phase, catalog) {
     const state = entry.state[phase];
     if (!state || !state.profile) return null;
@@ -88,8 +94,13 @@
     if (document.kind !== (phase === 'train' ? 'training' : 'experiment') || document.schema_version !== (phase === 'train' ? 'ovlab.training-profile/v1' : '0.1.0')) return invalid('Patches must preserve the profile kind and schema version.');
     if (phase === 'train' && (!object(document.training) || !object(document.model) || !object(document.dataset) || typeof document.dataset.ref !== 'string' || (document.training.mode === 'peft' && !object(document.training.peft)))) return invalid('Training patches must preserve the training, model and dataset objects.');
     const trainingPlugin = phase === 'train' && Object.values(catalog.plugins || {}).find(item => item.project === document.trainer?.id && (item.capabilities?.training?.implementations || []).includes(document.trainer?.implementation));
-    const method = document.training?.mode === 'peft' ? document.training.peft?.method : 'full';
-    if (phase === 'train' && (!['full', 'peft'].includes(document.training.mode) || typeof method !== 'string' || (trainingPlugin && !(trainingPlugin.capabilities.training.methods || []).includes(method)))) return invalid('Choose a supported method declared by the training plugin.');
+    if (phase === 'train') {
+      if (own(state, 'checkpoint_from') || own(document.training, 'quantizer') || !['full', 'peft'].includes(document.training.mode)) {
+        return invalid('This editor cannot export PTQ, QAT or other unsupported training stages. Use the OVLAB CLI to plan the original workflow.');
+      }
+      const method = trainingMethod(document.training);
+      if (typeof method !== 'string' || !trainingPlugin || !(trainingPlugin.capabilities.training.methods || []).includes(method)) return invalid('Choose a supported method declared by the training plugin.');
+    }
     if (phase === 'evaluate' && (!object(document.components) || !object(document.experiment) || ['policy', 'benchmark', 'protocol', 'metrics', 'artifacts'].some(kind => typeof document.components[kind] !== 'string'))) return invalid('Evaluation defaults need experiment details and explicit policy, benchmark, protocol, metrics and artifacts components.');
     if (phase === 'evaluate') for (const [kind, reference] of Object.entries(document.components || {})) {
       const component = (catalog.components[kind] || []).find(item => item.ref === reference);
@@ -106,7 +117,7 @@
   }
   function family(resolved, phase) {
     if (!resolved || resolved.unavailable) return '';
-    if (phase === 'train') return resolved.document.training.mode === 'peft' ? resolved.document.training.peft.method : 'full';
+    if (phase === 'train') return trainingMethod(resolved.document.training);
     return resolved.plugin?.family || resolved.components.policy?.type || 'mock';
   }
   function bindingCompatible(trained, evaluated) {
@@ -137,7 +148,8 @@
         if (!object(node.config)) issue('error', path, 'Configuration must be an object.');
         else for (const [phase, value] of Object.entries(node.config)) {
           if (!PHASES.includes(phase) || !object(value)) { issue('error', path, `Invalid phase configuration: ${phase}`); continue; }
-          for (const key of Object.keys(value)) if (!(phase === 'train' ? ['profile', 'patch'] : ['profile', 'patch', 'component_patches', 'checkpoint_from']).includes(key)) issue('error', path, `Unknown ${phase} configuration field: ${key}`);
+          if (phase === 'train' && own(value, 'checkpoint_from')) issue('error', path, 'Training checkpoint_from (including PTQ and QAT) requires the OVLAB CLI. This editor supports handoff to evaluation only.');
+          for (const key of Object.keys(value)) if (!(phase === 'train' ? ['profile', 'patch', 'checkpoint_from'] : ['profile', 'patch', 'component_patches', 'checkpoint_from']).includes(key)) issue('error', path, `Unknown ${phase} configuration field: ${key}`);
           if (own(value, 'profile') && (typeof value.profile !== 'string' || !value.profile)) issue('error', path, 'Profile references cannot be empty.');
           for (const key of ['patch', 'component_patches']) if (own(value, key) && !object(value[key])) issue('error', path, `${phase}.${key} must be an object.`);
           if (value.component_patches && Object.keys(value.component_patches).some(key => !['benchmark', 'policy', 'protocol', 'metrics', 'artifacts'].includes(key) || !object(value.component_patches[key]))) issue('error', path, 'Component patches must be objects for supported component kinds.');
@@ -156,7 +168,8 @@
     if (root.schema_version !== 'ovlab.experiment/v1' || root.kind !== 'workflow') issue('error', '', 'Use an ovlab.experiment/v1 workflow document.');
     if (typeof root.name !== 'string' || !root.name.trim()) issue('error', '', 'Set a workflow name.');
     if (!object(root.reporting) || typeof root.reporting.config !== 'string' || !root.reporting.config.trim()) issue('error', '', 'Select an explicit report module configuration.');
-    if (root.execution !== undefined && (!object(root.execution) || Object.keys(root.execution).some(k => k !== 'max_workers') || (root.execution.max_workers !== undefined && (!Number.isInteger(root.execution.max_workers) || root.execution.max_workers < 1 || root.execution.max_workers > 32)))) issue('error', '', 'Worker count must be an integer between 1 and 32.');
+    const workerLimit = catalog.execution.max_workers;
+    if (root.execution !== undefined && (!object(root.execution) || Object.keys(root.execution).some(k => k !== 'max_workers') || (root.execution.max_workers !== undefined && (!Number.isInteger(root.execution.max_workers) || root.execution.max_workers < 1 || root.execution.max_workers > workerLimit)))) issue('error', '', `Worker count must be an integer between 1 and ${workerLimit}.`);
     inspect(root, '', 0);
     if (issues.some(item => item.severity === 'error')) return {issues, entries, rows};
     entries.push(...flatten(root));
@@ -237,10 +250,15 @@
       for (const dependencies of pending.values()) dependencies.delete(key);
     }
     if (!tasks.size) issue('warning', '', 'No phases execute yet. Add a training or evaluation node.');
-    if ((root.execution?.max_workers || 2) > 1 && tasks.size) issue('info', '', 'Parallel workers do not reserve GPUs or VRAM. Match the worker count to your hardware.');
+    const plan = catalog.workflows.find(item => sameDocument(item.document, root))?.plan;
+    if (plan) {
+      if (!sameDocument(plan.steps, rows.map(row => ({node: row.path, phase: row.phase})))) issue('error', '', 'The preview differs from the verified plan. Refresh the catalog.');
+      for (const row of rows) if (row.phase === 'train') row.gpuCount = plan.training[row.path]?.gpu_count;
+    }
+    if (!plan && tasks.size) issue('info', '', 'Preview only. Run ovlab run WORKFLOW --plan to validate the edited steps and resource requests.');
     const scheduled = new Set(rows.map(row => row.key));
     const blockedRows = [...tasks].filter(([key]) => !scheduled.has(key)).map(([key, task]) => ({...task, key, path: task.entry.path, checkpoint: task.phase === 'evaluate' ? task.entry.state.evaluate?.checkpoint_from : undefined, blocked: true}));
-    return {issues, rows, blockedRows, entries, phaseCount: tasks.size};
+    return {issues, rows, blockedRows, entries, phaseCount: tasks.size, plan};
   }
   function rewriteReferences(root, oldPath, newPath) {
     const rewrite = path => path === oldPath ? newPath : oldPath && path.startsWith(oldPath + '/') ? newPath + path.slice(oldPath.length) : path;
@@ -426,7 +444,7 @@
     if (!object(document)) throw new Error('The root must be a mapping.');
     return guard(document);
   }
-  const api = {PHASES, RESERVED, SAFE, own, object, clone, merge, get, set, flatten, profile, pluginForPolicy, pluginForBenchmark, resolve, family, bindingCompatible, sameDocument,
+  const api = {PHASES, RESERVED, SAFE, own, object, clone, merge, get, set, flatten, profile, pluginForPolicy, pluginForBenchmark, trainingMethod, resolve, family, bindingCompatible, sameDocument,
     analyze, rewriteReferences, uniqueId, moveNode, renameNode, dumpYaml, parse, guard};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.OVLABBuilder = api;

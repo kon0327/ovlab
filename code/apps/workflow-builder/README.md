@@ -75,8 +75,14 @@ Profiles and components come from the repository, including resolved `extends`
 chains. The catalog also contains LIBERO task names from its pinned source.
 Supported UI options follow those profiles: LoRA/QuIC training, Vanilla/LoRA/OFT/
 QuIC evaluation, native mock evaluation, and supported inference precision modes.
-Checkpoint handoff supports LoRA and QuIC. QuIC inference supports full precision;
-OFT training is unavailable.
+Checkpoint handoff supports LoRA and QuIC training followed by evaluation.
+The editor blocks export of PTQ, QAT and training `checkpoint_from` inputs.
+Use `ovlab run WORKFLOW --plan` directly for those workflows.
+
+Unchanged catalog workflows show the dependency order and training GPU requests
+validated by the OVLAB planner. Editing a workflow switches the plan to a
+browser preview. The worker limit controls concurrent phases. GPU placement
+and availability depend on the execution environment.
 
 Browser checks cover tree structure, inheritance, phase dependencies, cycles,
 known checkpoint compatibility, quantization restrictions and common numerical
@@ -86,26 +92,47 @@ files, dataset availability or adapter hashes on disk. These are checked by the
 CLI and runtime. Creating or exporting a workflow does not execute workloads.
 
 Only workflow documents (`kind: workflow`, `ovlab.experiment/v1`) can be imported.
-Select standalone training/evaluation YAMLs as profiles. Unknown profile paths
-must first be added to the repository and included in a refreshed catalog. YAML
+Select standalone training/evaluation YAMLs as profiles. Use a private export
+to include personal profiles from `experiments/`. YAML
 uses the same bounded subset as OVLAB: two-space indentation, mappings, sequences,
 inline scalar lists and quoted/plain scalars. Comments/formatting are normalized
 on export. Duplicate keys and unsupported YAML features are rejected.
 
 ## Refresh the repository catalog
 
-After changing profiles, components or workflow examples, run from the repository
-root:
+The checked-in catalog uses the public examples and components listed in
+`deploy/scripts/build-workflow-catalog.py`, the pinned `plugins/registry.json`
+and declared module templates. Regeneration requires the pinned plugin
+checkouts to be cached locally. After changing those inputs, run the following
+commands from the repository root.
 
 ```bash
 python deploy/scripts/build-workflow-catalog.py
+python deploy/scripts/build-workflow-catalog.py --check
 ```
 
-The generator uses the real Python configuration loaders, includes only supported
-documents and writes `catalog.js`. It records the source identity and lists
-excluded examples in **Catalog & supported features**. The browser reads a
-snapshot; it does not automatically observe filesystem changes. No model or GPU
-package is initialized during catalog generation.
+The generator validates examples with the Python planner before replacing
+`catalog.js`. The catalog identity covers the registry and normalized catalog
+contents. Local registry overrides, timestamps and absolute checkout paths
+stay out of the public snapshot. The check command compares bytes without
+writing files. Generation runs offline without loading models.
+
+### Export a private editor
+
+To include your own recipes, run one of these commands.
+
+```bash
+python deploy/scripts/build-workflow-catalog.py --private
+python deploy/scripts/build-workflow-catalog.py --private ~/my-private-ovlab-editor
+```
+
+The first command creates the ignored `code/apps/workflow-builder/.generated/`
+directory. The second uses a new directory outside the checkout. Both require
+a fresh destination. Open its `index.html` directly and keep the bundle private.
+The bundle includes the static editor and a catalog with local YAML and JSON
+recipes from `experiments/`. Invalid recipes appear under **Catalog & supported
+features**. Browser drafts are stored separately from public editor drafts.
+The original editor opened by `ovlab editor` continues to use the public catalog.
 
 ## Checks
 

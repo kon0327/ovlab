@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -16,6 +17,17 @@ BUILDER = ROOT / 'code/apps/workflow-builder'
 NODE = os.environ.get('OVLAB_NODE') or shutil.which('node')
 
 
+def _planner():
+    return ExperimentWorkflow(ROOT, environment={'OVLAB_EXTENSION_REGISTRY': str(ROOT / 'plugins/registry.json')})
+
+
+def test_checked_in_catalog_matches_pinned_inputs_with_overrides_present(tmp_path):
+    env = dict(os.environ, OVLAB_EXTENSION_REGISTRY=str(tmp_path / 'missing-registry.json'),
+               OVLAB_PLUGIN_REGISTRY=str(tmp_path / 'missing-plugin-registry.json'), PYTHONHASHSEED='123')
+    subprocess.run([sys.executable, ROOT / 'deploy/scripts/build-workflow-catalog.py', '--check'],
+                   cwd=tmp_path, env=env, check=True)
+
+
 @pytest.mark.skipif(not NODE, reason='Node.js is needed for browser-core/resolver parity')
 def test_exported_repository_workflows_match_the_real_resolver(tmp_path):
     script = r'''
@@ -25,7 +37,7 @@ vm.runInNewContext(fs.readFileSync('./catalog.js','utf8'),context);
 const catalog=JSON.parse(JSON.stringify(context.window.OVLAB_BUILDER_CATALOG));
 console.log(JSON.stringify(catalog.workflows.map(source=>{
  const analysis=C.analyze(source.document,catalog);
- return {ref:source.ref,yaml:C.dumpYaml(source.document),
+ return {ref:source.ref,yaml:C.dumpYaml(source.document),preview:analysis.plan,
    steps:analysis.rows.map(row=>({node:row.path,phase:row.phase})),
    resolved:analysis.entries.flatMap(entry=>['train','evaluate'].filter(phase=>entry.state[phase]?.profile).map(phase=>{
      const resolved=C.resolve(entry,phase,catalog);
@@ -40,9 +52,14 @@ console.log(JSON.stringify(catalog.workflows.map(source=>{
         path = tmp_path / f'workflow-{index}.yaml'
         path.write_text(source['yaml'])
         assert loads(source['yaml'])['kind'] == 'workflow'
-        plan = ExperimentWorkflow(ROOT).plan(path)
+        plan = _planner().plan(path)
         assert source['steps'] == plan['steps'], source['ref']
+        assert source['preview']['steps'] == plan['steps']
+        assert source['preview']['execution'] == plan['execution']
         nodes = {node['path']: node for node in plan['nodes']}
+        for node, request in source['preview']['training'].items():
+            training = nodes[node]['configuration']['train']['document']
+            assert request == {'mode': training['training']['mode'], 'gpu_count': training['resources']['gpu_count']}
         for selected in source['resolved']:
             configuration = nodes[selected['path']]['configuration'][selected['phase']]
             assert selected['document'] == configuration['document'], (source['ref'], selected['path'])
@@ -98,7 +115,7 @@ def export_plan(page, tmp_path):
         page.get_by_role('button', name='Export YAML', exact=True).click()
     target = tmp_path / download.value.suggested_filename
     download.value.save_as(target)
-    return ExperimentWorkflow(ROOT).plan(target)
+    return _planner().plan(target)
 
 
 def test_offline_default_export_uses_its_own_training_checkpoint(page, tmp_path):
@@ -153,7 +170,7 @@ def test_quic_options_and_invalid_advanced_patch_block_export(page):
     config.setdefault('evaluate', {}).setdefault('component_patches', {})['policy'] = {'settings': {'runtime': {'quantization': '4bit'}}}
     page.locator('#advanced-config').fill(json.dumps(config))
     page.get_by_role('button', name='Apply local configuration', exact=True).click()
-    assert 'full precision' in page.locator('#issues').inner_text()
+    assert 'Unsupported inference quantization' in page.locator('#issues').inner_text()
     assert page.get_by_role('button', name='Export YAML', exact=True).is_disabled()
     page.get_by_role('button', name='Undo', exact=True).click()
     assert not page.get_by_role('button', name='Export YAML', exact=True).is_disabled()
@@ -166,7 +183,7 @@ def test_yaml_import_preserves_advanced_fields_and_rejects_duplicate_keys(page, 
     page.get_by_role('button', name='Apply source', exact=True).click()
     assert 'Duplicate key' in page.locator('#source-error').inner_text()
     assert document(page) == before
-    before['config']['train']['patch']['training'] = {'max_steps': 2, 'seed': 19}
+    before['config']['train']['patch']['training'].update(max_steps=2, seed=19)
     before['name'] = '<img src=x onerror="window.polluted=true">'
     page.locator('#yaml-source').fill(json.dumps(before))
     page.get_by_role('button', name='Apply source', exact=True).click()
@@ -337,9 +354,13 @@ def test_cycle_plan_keeps_blocked_phases_and_honest_counts(page):
 
 
 def test_inherited_lora_handoff_creates_matching_training_and_evaluation(page, tmp_path):
+    training = document(page)['config']['train']
+    training['profile'] = 'plugin://openvla/train/default.yaml'
+    # The source recipe declares a QuIC-specific host normalization override.
+    del training['patch']['training']['normalization']
     source = {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow', 'id': 'lora-branches',
-              'name': 'LoRA branches', 'execution': {'max_workers': 1},
-              'config': {'train': {**document(page)['config']['train'], 'profile': 'plugin://openvla/train/default.yaml'}}}
+              'name': 'LoRA branches', 'execution': {'max_workers': 1}, 'reporting': document(page)['reporting'],
+              'config': {'train': training}}
     page.get_by_role('tab', name='YAML', exact=True).click()
     page.locator('#yaml-source').fill(json.dumps(source))
     page.get_by_role('button', name='Apply source', exact=True).click()
@@ -403,3 +424,32 @@ def test_large_tree_can_be_panned_and_navigated_without_changing_the_workflow(pa
     assert int(page.locator('#zoom-label').inner_text().strip('%')) <= 100
     assert document(page) == original
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+
+def test_private_editor_stays_offline_and_drafts_do_not_cross_catalogs(page, studio_checkout, tmp_path):
+    root, generator = studio_checkout
+    personal = root / 'experiments/workflows/personal.yaml'
+    example = root / 'examples/experiments' / generator.EXAMPLES[0]
+    personal.write_text(example.read_text().replace('Public', 'Private marker'))
+    output = tmp_path / 'private studio'
+    generator.main(['--private', str(output)], root=root)
+    initial = document(page)
+    page.goto((output / 'index.html').as_uri())
+    assert 'Private' in page.locator('#catalog-summary').inner_text()
+    page.locator('#preset').select_option('experiments/workflows/personal.yaml')
+    page.wait_for_function('OVLABStudio.getDocument().name === "Private marker"')
+    page.reload()
+    assert document(page)['name'] == 'Private marker'
+    page.goto((BUILDER / 'index.html').as_uri())
+    assert document(page) == initial
+    assert 'Private marker' not in page.content()
+
+
+@pytest.mark.parametrize('mode', ['ptq', 'qat'])
+def test_quantized_training_cannot_be_exported_as_full_training(page, mode):
+    source = document(page)
+    source['config']['train']['patch']['training']['mode'] = mode
+    page.evaluate('source => OVLABStudio.load(source)', source)
+    assert page.locator('#export').is_disabled()
+    assert 'PTQ' in page.locator('#issues').inner_text()
+    assert document(page) == source

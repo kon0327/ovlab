@@ -4,8 +4,8 @@
   const $ = selector => document.querySelector(selector);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
   const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
-  const storageKey = 'ovlab.workflow-studio.v1';
   if (!catalog || !C || !window.OVLABStudioDOM) { document.body.innerHTML = '<p class="fatal-error">Builder files are missing. Keep all editor files together and run python deploy/scripts/build-workflow-catalog.py from the repository.</p>'; return; }
+  const storageKey = catalog.private ? `ovlab.workflow-studio.private.${catalog.source_sha256}` : 'ovlab.workflow-studio.v1';
   const own = C.own;
   const methodLabel = method => String(method || '').replace(/_/g, ' ');
   let workflow, selected = '', view = 'builder', zoom = 1, analysis, sourceDirty = false, toastTimer;
@@ -13,11 +13,14 @@
   const history = [], future = [];
   const blank = () => ({schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'new-experiment', name: 'New experiment', reporting: {config: catalog.reports?.[0]?.ref || ''}, execution: {max_workers: 1}, children: []});
   const defaultPreset = catalog.workflows.find(item => C.flatten(item.document).some(node => (node.node.execute || []).includes('train'))) || catalog.workflows[0];
-  const phaseConfiguration = state => Object.fromEntries(['profile', 'patch', 'component_patches', 'checkpoint_from'].filter(key => own(state, key)).map(key => [key, C.clone(state[key])]));
+  function phaseConfiguration(state, phase) {
+    const keys = phase === 'train' ? ['profile', 'patch'] : ['profile', 'patch', 'component_patches', 'checkpoint_from'];
+    return Object.fromEntries(keys.filter(key => own(state, key)).map(key => [key, C.clone(state[key])]));
+  }
   function referenceConfigurations(phase) {
     const entries = catalog.workflows.flatMap(item => C.flatten(item.document));
     for (const source of catalog[phase === 'train' ? 'training' : 'evaluation']) entries.push({state: {[phase]: {profile: source.ref}}});
-    return entries.map(entry => ({resolved: C.resolve(entry, phase, catalog), config: phaseConfiguration(entry.state[phase] || {})})).filter(item => item.resolved && !item.resolved.unavailable);
+    return entries.map(entry => ({resolved: C.resolve(entry, phase, catalog), config: phaseConfiguration(entry.state[phase] || {}, phase)})).filter(item => item.resolved && !item.resolved.unavailable);
   }
   function evaluationFor(trained) {
     const choices = referenceConfigurations('evaluate');
@@ -134,7 +137,7 @@
     return `<div class="field"><div class="field-heading"><label for="field-${esc(path)}">${esc(label)}</label>${local !== undefined && reset ? `<button type="button" class="reset-field" data-reset="${esc(path)}" title="Remove this local override">Reset</button>` : ''}</div><input id="field-${esc(path)}" data-field="${esc(path)}" data-value-type="${integer ? 'integer' : type}" type="${type === 'number' ? 'number' : 'text'}" ${min !== undefined ? `min="${min}"` : ''} ${step !== undefined ? `step="${step}"` : ''} value="${esc(value)}" placeholder="${esc(shown !== undefined ? shown : 'Inherit')}" aria-describedby="help-${esc(path)}"><small id="help-${esc(path)}">${esc(hint || (configurable ? local === undefined ? 'Using the profile or parent value. Enter a value to override.' : 'Local override. Reset to use the profile or parent value.' : ''))}</small></div>`;
   }
   function profileMethod(source, phase) {
-    if (phase === 'train') return source.document.training.mode === 'peft' ? source.document.training.peft.method : 'full';
+    if (phase === 'train') return C.trainingMethod(source.document.training) || 'Unsupported training stage';
     const policy = catalog.components.policy.find(item => item.ref === source.document.components.policy);
     return C.pluginForPolicy(catalog, policy?.document)?.family || policy?.document.type || 'other';
   }
@@ -164,7 +167,7 @@
         body += `<div class="field"><span class="field-label">Training task groups <button class="reset-field" data-reset="config.train.patch.dataset.partition.groups">Reset override</button></span><small>${doc.dataset.partition.groups?.length ?? tasks.length} / ${tasks.length} selected · ${esc(suite)}</small></div><div class="task-shortcuts"><button data-task-action="all">All</button><button data-task-action="first-two">First 2</button><button data-task-action="clear">Clear</button></div><div class="task-options">${tasks.map((task, index) => `<label class="task-option"><input type="checkbox" data-train-task="${esc(task)}" ${!doc.dataset.partition.groups || doc.dataset.partition.groups.includes(task) ? 'checked' : ''}><span>${index} · ${esc(task.replace(/_/g, ' '))}</span></label>`).join('')}</div>`;
         body += '<div class="field-row">' + field('Episodes per group', 'config.train.patch.dataset.partition.max_episodes_per_group', doc.dataset.partition.max_episodes_per_group, {type: 'number', min: 1, integer: true}) + field('Frames per episode', 'config.train.patch.dataset.partition.max_frames_per_episode', doc.dataset.partition.max_frames_per_episode, {type: 'number', min: 1, integer: true}) + '</div>';
       }
-      body += '<p class="helper">The plugin declares supported training implementations. GPU and dataset availability are checked by the CLI.</p>';
+      body += '<p class="helper">Run the CLI planner to validate training resources. The browser cannot inspect available GPUs or datasets.</p>';
     }
     return `<details open data-section="train"><summary><span class="pill train">T</span>Training configuration<span class="section-chip">${esc(item.state.train?.profileSource !== item.path && item.state.train?.profile ? 'inherited' : 'local')}</span></summary><div class="details-body">${body}</div></details>`;
   }
@@ -213,7 +216,7 @@
     html += '<section class="inspector-section" data-inspector-key="identity">' + field('Display name', 'name', node.id, {reset: !!item.path}) + `<div class="field"><label for="node-id">Node ID</label><input id="node-id" data-rename value="${esc(node.id)}" maxlength="120"><small>Stable path segment. References update when you rename a node.</small></div>`;
     if (item.parent !== null) html += `<div class="field"><label for="node-parent">Parent node</label><select id="node-parent" data-parent>${options(analysis.entries.filter(other => other.path !== item.path && !other.path.startsWith(item.path + '/')).map(other => ({ref: other.path, label: other.path || '<root>'})), item.parent)}</select></div><div class="button-row"><button class="button small" data-action="up">↑ Move up</button><button class="button small" data-action="down">↓ Move down</button></div>`;
     else {
-      html += field('Concurrent workers', 'execution.max_workers', 2, {type: 'number', integer: true, min: 1, step: 1, hint: '1 = sequential. Maximum 32. Workers do not allocate GPUs.'});
+      html += field('Concurrent workers', 'execution.max_workers', catalog.execution.default_workers, {type: 'number', integer: true, min: 1, step: 1, hint: `1 = sequential. Maximum ${catalog.execution.max_workers}. This controls concurrent phases. GPU requests are separate.`});
       html += field('Report module configuration', 'reporting.config', '', {hint: 'Explicit module:// reference or a local report configuration. Presentation does not change scientific identity.'});
     }
     html += '</section><section class="inspector-section" data-inspector-key="execution"><h3>Execute at this node</h3><div class="execution-switches">' + C.PHASES.map(phase => `<label class="phase-toggle"><input type="checkbox" data-execute="${phase}" ${(node.execute || []).includes(phase) ? 'checked' : ''}>${phase === 'train' ? 'Train' : 'Evaluate'}</label>`).join('') + `</div><p class="execution-hint">${(node.execute || []).length ? 'Enabled phases create runs at this node, even when children execute too.' : 'Group only. Settings below are inherited by children without creating a run here.'}</p></section>`;
@@ -229,15 +232,16 @@
   }
   function renderPlan() {
     const errors = analysis.issues.filter(issue => issue.severity === 'error');
-    const workers = workflow.execution?.max_workers || 2;
+    const workers = analysis.plan?.execution.max_workers ?? workflow.execution?.max_workers ?? catalog.execution.default_workers;
     const rows = [...analysis.rows, ...(analysis.blockedRows || [])];
-    const header = `<div class="section-bar"><div><h2>Execution plan</h2><p>${analysis.phaseCount} phases · ${workers === 1 ? 'Sequential execution' : `Up to ${workers} concurrent phases`} · dependency order</p></div><span class="pill ${errors.length ? 'train' : 'bound'}">${errors.length ? errors.length + ' errors to resolve' : 'Browser checks passed'}</span></div>`;
+    const header = `<div class="section-bar"><div><h2>Execution plan</h2><p>${analysis.phaseCount} phases · ${workers === 1 ? 'Sequential execution' : `Up to ${esc(workers)} concurrent phases`} · ${analysis.plan ? 'Validated catalog plan' : 'Browser preview'}</p></div><span class="pill ${errors.length ? 'train' : 'bound'}">${errors.length ? errors.length + ' errors to resolve' : 'Browser checks passed'}</span></div>`;
     const tableRows = rows.map((row, index) => {
       let settings = 'Select or repair the phase profile.';
       if (row.resolved && !row.resolved.unavailable) {
         if (row.phase === 'train') {
           const profile = row.resolved.document;
-          settings = `${profile.training.max_steps} optimizer steps · batch ${profile.training.per_device_batch_size} · ${profile.training.precision}`;
+          settings = `${esc(profile.training.max_steps)} optimizer steps · batch ${esc(profile.training.per_device_batch_size)} · ${esc(profile.training.precision)}`;
+          if (Number.isInteger(row.gpuCount)) settings += ` · GPU request: ${row.gpuCount}`;
           settings += `<small>${esc(profile.dataset.ref)}${profile.dataset.partition?.groups ? ' · ' + profile.dataset.partition.groups.length + ' task groups' : ''}</small>`;
         } else {
           const components = row.resolved.components, taskSet = components.benchmark?.settings?.task_indices;
@@ -303,7 +307,7 @@
     if (!analysis.entries.some(item => item.path === selected)) selected = '';
     $('#workflow-title').textContent = workflow.name;
     $('#workflow-title').title = workflow.name;
-    $('#workflow-subtitle').textContent = workflow.id + ' · ' + (workflow.execution?.max_workers === 1 ? 'Sequential execution' : 'Parallel execution');
+    $('#workflow-subtitle').textContent = workflow.id + ' · ' + ((workflow.execution?.max_workers ?? catalog.execution.default_workers) === 1 ? 'Sequential execution' : 'Parallel execution');
     const inventory = [...analysis.rows, ...(analysis.blockedRows || [])];
     const trains = inventory.filter(row => row.phase === 'train').length, evaluations = inventory.filter(row => row.phase === 'evaluate').length;
     $('#workflow-counts').innerHTML = `<span class="metric"><strong>${trains}</strong>training</span><span class="metric"><strong>${evaluations}</strong>evaluation</span>`;
@@ -551,9 +555,9 @@
   });
   $('#edit-selected').addEventListener('click', () => { $('.inspector').scrollIntoView({block: 'start'}); $('#node-id').focus({preventScroll: true}); });
   window.addEventListener('beforeunload', event => { if (!storageAvailable && (history.length || hasDraft())) { event.preventDefault(); event.returnValue = ''; } });
-  $('#catalog-summary').textContent = `${catalog.training.length} training · ${catalog.evaluation.length} evaluation profiles`;
+  $('#catalog-summary').textContent = `${catalog.private ? 'Private · ' : ''}${catalog.training.length} training · ${catalog.evaluation.length} evaluation profiles`;
   $('#catalog-info').addEventListener('click', () => {
-    $('#catalog-detail').innerHTML = `<p>Built from resolved, validated repository YAMLs. ${catalog.training.length} training profiles, ${catalog.evaluation.length} evaluation profiles and ${Object.values(catalog.components).reduce((count, items) => count + items.length, 0)} reusable components.</p><p><strong>Supported:</strong> hierarchical groups, registered plugin training and evaluation, declared quantization choices, task selection, inherited patches, checkpoint handoff, dependencies, YAML/JSON workflow import, YAML export and local undo/redo.</p><p>Model capabilities and checkpoint compatibility come from the registered plugin manifests.</p><p>Browser checks do not replace the full CLI schema validation and cannot inspect your GPU, dataset or model files.</p><div class="command-box">Refresh after repository configuration changes:<br><code>python deploy/scripts/build-workflow-catalog.py</code></div><p class="muted">Generated: ${esc(catalog.generated_at)}<br>Source identity: ${esc(catalog.source_sha256.slice(0, 16))}</p>${catalog.excluded.length ? '<p>Excluded unsupported examples:</p><ul>' + catalog.excluded.map(item => '<li>' + esc(item.ref) + '</li>').join('') + '</ul>' : ''}`;
+    $('#catalog-detail').innerHTML = `<p>${catalog.private ? 'Private bundle with local recipes. Keep these files private.' : 'Public examples from the pinned repository registry.'} ${catalog.training.length} training profiles, ${catalog.evaluation.length} evaluation profiles and ${Object.values(catalog.components).reduce((count, items) => count + items.length, 0)} reusable components.</p><p><strong>Supported:</strong> hierarchical groups, full and PEFT training, evaluation, declared inference quantization choices, task selection, inherited patches, checkpoint handoff, dependencies, YAML/JSON workflow import, YAML export and local undo/redo.</p><p>Model capabilities and checkpoint compatibility come from the registered plugin manifests. PTQ, QAT and training checkpoint inputs require the CLI.</p><p>Browser checks do not replace the full CLI schema validation and cannot inspect your GPU, dataset or model files.</p><div class="command-box">Refresh after repository configuration changes:<br><code>python deploy/scripts/build-workflow-catalog.py${catalog.private ? ' --private NEW_DIRECTORY' : ''}</code></div><p class="muted">Catalog identity: ${esc(catalog.source_sha256.slice(0, 16))}</p>${catalog.excluded.length ? '<p>Excluded unsupported examples:</p><ul>' + catalog.excluded.map(item => '<li>' + esc(item.ref) + '</li>').join('') + '</ul>' : ''}`;
     $('#info-dialog').showModal();
   });
   window.OVLABStudio = {getDocument: () => C.clone(workflow), getAnalysis: () => C.analyze(workflow, catalog), load: document => replaceWorkflow(document, 'Workflow loaded.')};

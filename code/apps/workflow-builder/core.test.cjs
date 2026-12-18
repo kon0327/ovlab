@@ -230,3 +230,29 @@ test('benchmark provider selection is explicit even without a renderer override'
     assert.ok(errors(document).some(issue => issue.message.includes('benchmark provider')));
   }
 });
+
+test('PTQ, QAT and training handoff never appear as full fine-tuning', () => {
+  for (const mode of ['ptq', 'qat', 'future-mode']) {
+    const document = preset('plugin-pipeline-smoke.yaml');
+    C.set(document, 'config.train.patch.training.mode', mode);
+    assert.ok(errors(document).some(issue => issue.message.includes('PTQ')));
+    assert.equal(C.trainingMethod({mode}), undefined);
+    assert.equal(C.family(C.resolve(C.flatten(document)[0], 'train', catalog), 'train'), '');
+  }
+  const document = preset('plugin-pipeline-smoke.yaml');
+  C.set(document, 'config.train.patch.training.quantizer', {method: 'int4'});
+  assert.ok(errors(document).some(issue => issue.message.includes('QAT')));
+  document.config.train.checkpoint_from = '';
+  assert.ok(errors(document).some(issue => issue.message.includes('checkpoint_from')));
+});
+
+test('plan GPU counts apply only to the exact validated document and worker limits come from the catalog', () => {
+  const next = C.clone(catalog), document = preset('plugin-pipeline-smoke.yaml');
+  const checked = C.analyze(document, next);
+  assert.equal(checked.rows[0].gpuCount, checked.plan.training[''].gpu_count);
+  C.set(document, 'config.train.patch.resources.gpu_count', 2);
+  assert.equal(C.analyze(document, next).rows[0].gpuCount, undefined);
+  next.execution.max_workers = 3;
+  document.execution.max_workers = 4;
+  assert.ok(C.analyze(document, next).issues.some(issue => issue.message.includes('between 1 and 3')));
+});

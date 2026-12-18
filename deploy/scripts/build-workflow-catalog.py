@@ -1,183 +1,253 @@
 #!/usr/bin/env python3
-"""Refresh the offline workflow builder from validated repository configuration."""
+"""Build a public example catalog or a separate, explicitly private editor."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
+import shutil
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 for directory in (ROOT / 'code/apps', ROOT / 'code/packages'):
     for source in sorted(directory.glob('*/src')):
         sys.path.insert(0, str(source))
 
+from ovlab_benchctl.benchmark_plugins import extension_catalog
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
-from ovlab_benchctl.experiment_workflow import _validate_node
-from ovlab_benchctl.strict_yaml import load
+from ovlab_benchctl.experiment_workflow import ExperimentWorkflow, _DEFAULT_WORKERS, _MAX_WORKERS, _read_spec
+from ovlab_benchctl.module_catalog import load_module_config
+from ovlab_benchctl.policy_plugins import call_plugin, plugin_for_type, registry_scope, registry_document
+from ovlab_benchctl.source_checks import planning_sources
 from ovlab_benchctl.training_composition import load_training_document
-from ovlab_benchctl.policy_plugins import plugin_config_roots, plugin_project_root, registry_scope, registry_document
 
 
-def build_catalog(root=ROOT):
-    with registry_scope(root):
-        return _build_catalog(root)
+EDITOR = Path("code/apps/workflow-builder")
+ASSETS = ("index.html", "styles.css", "core.js", "dom.js", "app.js")
+# Deliberate distribution inputs. Do not glob a developer's working tree.
+EXAMPLES = ("mock-smoke.yaml", "openvla-eval.yaml", "openvla-oft-eval.yaml", "plugin-pipeline-smoke.yaml")
+COMPONENTS = {
+    "benchmark": ("benchmarks/mock.yaml",),
+    "policy": ("policies/mock.yaml",),
+    "protocol": ("protocols/default.yaml", "protocols/smoke.yaml"),
+    "metric_set": (),
+    "artifact_store": ("artifacts/default.yaml",),
+}
+COMPONENT_KEYS = {"metric_set": "metrics", "artifact_store": "artifacts"}
 
 
-def _build_catalog(root):
-    bundle = ConfigBundleBuilder(root)
-    catalog = {'version': 1, 'generated_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-               'training': [], 'evaluation': [], 'workflows': [], 'components': {}, 'tasks': {}, 'excluded': [],
-               'reports': [], 'plugins': registry_document(root)['plugins'], 'benchmarks': registry_document(root)['benchmarks']}
-    files = set()
+def _portable(value):
+    """Fail closed before replacing the distributed catalog."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            _portable(key)
+            _portable(child)
+    elif isinstance(value, (tuple, list)):
+        for child in value:
+            _portable(child)
+    elif isinstance(value, str):
+        if (value.startswith(("/", "~/", "file:", "experiments/", "configs/"))
+                or re.search(r"""[\s"'(=](?:/[^\s/]|[a-zA-Z]:[\\/]|file://|~/)""", value)
+                or PureWindowsPath(value).is_absolute()):
+            raise ValueError("the public catalog contains a local path")
 
-    def collect(path, callback, destination, reference):
-        if '.generated' in path.parts or path.name == 'example.yaml':
-            return
-        files.add(path)
-        try:
-            document = callback()
-            destination.append({'ref': reference, 'label': document.get('id') or
-                                document.get('experiment', {}).get('name') or path.stem,
-                                'document': document})
-        except (ValueError, RuntimeError, OSError) as exc:
-            catalog['excluded'].append({'ref': reference, 'reason': str(exc)})
 
-    for base in (root / 'examples/experiments', root / 'experiments'):
-        for path in sorted(base.rglob('*.yaml')):
-            if '.generated' in path.parts:
-                continue
-            reference = path.relative_to(root).as_posix()
-            kind = load(path).get('kind')
-            if kind == 'training':
-                collect(path, lambda p=path: load_training_document(p, repository_root=root),
-                        catalog['training'], reference)
-            elif kind == 'experiment':
-                collect(path, lambda r=reference: bundle.load_component(r, 'experiment'), catalog['evaluation'], reference)
-            elif kind == 'workflow':
-                def workflow(p=path):
-                    document = load(p)
-                    _validate_node(document)
-                    return document
-                collect(path, workflow, catalog['workflows'], reference)
-    for kind, directory, schema in [('benchmark', 'benchmarks', 'benchmark'), ('policy', 'policies', 'policy'),
-                                     ('protocol', 'protocols', 'protocol'), ('metrics', 'metrics', 'metric_set'),
-                                     ('artifacts', 'artifacts', 'artifact_store')]:
-        catalog['components'][kind] = []
-        for base, prefix in ((root / 'config', 'ovlab://'),):
-            for path in sorted((base / directory).rglob('*.yaml')):
-                reference = prefix + path.relative_to(base).as_posix()
-                collect(path, lambda r=reference, s=schema: bundle.load_component(r, s),
-                        catalog['components'][kind], reference)
-    component_kinds = {'benchmark': 'benchmark', 'policy': 'policy', 'protocol': 'protocol',
-                       'metric_set': 'metrics', 'artifact_store': 'artifacts'}
-    from ovlab_benchctl.benchmark_plugins import extension_catalog
-    extensions = extension_catalog(root)
-    project_roots = plugin_config_roots(root)
-    for project, config_root in project_roots.items():
-        files.add(extensions.project_root(project) / extensions.project_metadata(project)['manifest'])
-        for path in sorted(config_root.rglob('*.yaml')):
-            if path.is_symlink() or not path.resolve().is_relative_to(config_root):
-                continue
-            if 'examples' in path.relative_to(config_root).parts:
-                continue
-            files.add(path)
-            try:
-                kind = load(path).get('kind')
-            except ValueError:
-                continue
-            if kind in component_kinds:
-                reference = f'plugin://{project}/{path.relative_to(config_root).as_posix()}'
-                def component(r=reference, s=kind):
-                    document = bundle.load_component(r, s, validate_document=False)
-                    if s == 'policy':
-                        from ovlab_benchctl.policy_plugins import plugin_for_type, call_plugin
-                        owner = plugin_for_type(document['type'], root, provider=document.get('provider'))
-                        call_plugin(owner, 'validate_checkpoint_template', document, r)
-                    return document
-                collect(path, component,
-                        catalog['components'][component_kinds[kind]], reference)
-            elif kind == 'training':
-                reference = f'plugin://{project}/{path.relative_to(config_root).as_posix()}'
-                collect(path, lambda p=path: load_training_document(p, repository_root=root), catalog['training'], reference)
-            elif kind == 'experiment':
-                reference = f'plugin://{project}/{path.relative_to(config_root).as_posix()}'
-                collect(path, lambda r=reference: bundle.load_component(r, 'experiment', validate_document=False),
-                        catalog['evaluation'], reference)
-    # Modules use the same catalog, with their own configuration namespace.
-    # Control validation discovers capabilities without importing render stacks.
-    from ovlab_benchctl.module_catalog import load_module_config
-    module_roots = extensions.config_roots(category='module')
-    for project, config_root in module_roots.items():
-        files.add(extensions.project_root(project) / extensions.project_metadata(project)['manifest'])
-        for path in sorted(config_root.rglob('*.yaml')):
-            if path.is_symlink() or 'examples' in path.relative_to(config_root).parts:
-                continue
-            files.add(path)
-            kind = load(path).get('kind')
-            reference = f'module://{project}/{path.relative_to(config_root).as_posix()}'
-            if kind == 'metric_set':
-                collect(path, lambda r=reference: bundle.load_component(r, 'metric_set'),
-                        catalog['components']['metrics'], reference)
-            elif kind == 'report':
-                collect(path, lambda r=reference: load_module_config(extensions, r, expected_kind='report'),
-                        catalog['reports'], reference)
-    # Optional table metadata belongs to the registered project. Reading the
-    # pinned JSON resource does not import a simulator or inspect external/.
-    for project in project_roots:
-        manifest = extensions.project_manifest(project)
-        project_root = extensions.project_root(project)
-        for provider in manifest['providers'].values():
-            declaration = provider.get('authoring', {}).get('task_groups')
-            if not declaration:
-                continue
-            path = (project_root / declaration['path']).resolve()
-            if not path.is_relative_to(project_root) or not path.is_file():
-                raise ValueError('authoring task table escapes or is missing from its project')
-            files.add(path)
-            table = json.loads(path.read_text())
-            rows = table[declaration['collection']]
-            for row in rows:
-                group, label = row[declaration['group_by']], row[declaration['label']]
-                if not isinstance(group, str) or not isinstance(label, str):
-                    raise ValueError('authoring task groups and labels must be strings')
-                labels = catalog['tasks'].setdefault(group, [])
-                if label not in labels:
-                    labels.append(label)
-    # Include all component inputs (also inherited parents) and planner rules in
-    # the snapshot identity, without importing any model or GPU implementation.
-    files.update((root / 'config').rglob('*.yaml'))
-    for name in ('schema.py', 'experiment_workflow.py', 'training_profiles.py', 'workflow_checkpoints.py'):
-        files.add(root / 'code/apps/benchctl/src/ovlab_benchctl' / name)
-    digest = hashlib.sha256()
-    for path in sorted(files):
-        if '.generated' not in path.parts:
-            if path.is_relative_to(root):
-                reference = path.relative_to(root).as_posix()
-            elif path.name in {'plugin.json', 'extension.json'}:
-                reference = 'plugin-manifest:' + load_manifest_id(path)
-            else:
-                owner = next((project for project in (*project_roots, *module_roots) if path.is_relative_to(extensions.project_root(project))), None)
-                reference = ('project-source:' + owner + '/' + path.relative_to(extensions.project_root(owner)).as_posix()) if owner else bundle.references.reference(path)
-            digest.update(reference.encode() + b'\0' + path.read_bytes())
-    catalog['source_sha256'] = digest.hexdigest()
+def _input(base, name):
+    path = base / name
+    if path.resolve() != path or not path.is_file() or not path.is_relative_to(base):
+        raise ValueError("catalog input must be a regular file below its source root")
+    return path
+
+
+def _canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def build_catalog(root=ROOT, *, private=False):
+    root = Path(root).resolve()
+    registry = _input(root, "plugins/registry.json")
+    environment = {"OVLAB_EXTENSION_REGISTRY": str(registry)}
+    if (root / "configs/.ovlab-bundle.json").exists():
+        raise ValueError("build the editor from a source checkout, outside a frozen runtime bundle")
+    for project, declaration in json.loads(registry.read_bytes())["projects"].items():
+        source = declaration["source"]
+        if source["kind"] == "local":
+            directory = root / "modules" / project
+            if source["path"] != f"modules/{project}" or directory.resolve() != directory:
+                raise ValueError("catalog sources must be pinned Git projects or repository modules")
+    with registry_scope(root, environment, offline=True), planning_sources():
+        catalog = _build_catalog(root, environment, private=private)
+    if not private:
+        _portable(catalog)
+    # Only portable inputs enter the identity, never timestamps or absolute checkout paths.
+    digest = hashlib.sha256(registry.read_bytes() + b"\0" + _canonical(catalog).encode())
+    catalog["source_sha256"] = digest.hexdigest()
     return catalog
 
 
-def load_manifest_id(path):
-    return json.loads(path.read_text())['id']
+def _build_catalog(root, environment, *, private):
+    bundle = ConfigBundleBuilder(root, environment=environment)
+    workflow = ExperimentWorkflow(root, environment=environment)
+    registry = registry_document(root)
+    catalog = {
+        "version": 2, "private": private, "training": [], "evaluation": [], "workflows": [],
+        "components": {}, "tasks": {}, "excluded": [], "reports": [],
+        "plugins": registry["plugins"], "benchmarks": registry["benchmarks"],
+        "execution": {"default_workers": _DEFAULT_WORKERS, "max_workers": _MAX_WORKERS},
+    }
+
+    def collect(path, reference, *, local=False, plugin=False, module=False, kind=None):
+        try:
+            raw = None
+            if kind is None:
+                raw = _read_spec(path)
+                if not isinstance(raw, dict):
+                    raise ValueError("expected a configuration mapping")
+                kind = raw.get("kind")
+                if not local and not (plugin or module):
+                    _portable(raw)
+            extra = {}
+            if kind == "training":
+                destination = catalog["training"]
+                document = load_training_document(path, repository_root=root)
+            elif kind == "experiment":
+                destination = catalog["evaluation"]
+                document = bundle.load_component(reference, kind, validate_document=not plugin)
+            elif kind == "workflow" and not (plugin or module):
+                destination = catalog["workflows"]
+                document = raw
+                plan = workflow.plan(path)
+                # The full plan also contains local paths and execution context.
+                training = {}
+                for node in plan["nodes"]:
+                    selected = node["configuration"].get("train")
+                    if not selected:
+                        continue
+                    profile = selected["document"]
+                    settings = profile["training"]
+                    if ("checkpoint_from" in selected or "quantizer" in settings
+                            or settings.get("mode") not in {"full", "peft"}):
+                        raise ValueError("unsupported training stage")
+                    training[node["path"]] = {"mode": settings["mode"],
+                                              "gpu_count": profile.get("resources", {}).get("gpu_count")}
+                extra["plan"] = {"steps": plan["steps"], "execution": plan["execution"], "training": training}
+            elif kind in COMPONENTS and not local:
+                destination = catalog["components"][COMPONENT_KEYS.get(kind, kind)]
+                document = bundle.load_component(reference, kind, validate_document=not plugin)
+                if plugin and kind == "policy":
+                    owner = plugin_for_type(document["type"], root, provider=document.get("provider"))
+                    call_plugin(owner, "validate_checkpoint_template", document, reference)
+            elif module and kind == "report":
+                destination = catalog["reports"]
+                document = load_module_config(extensions, reference, expected_kind="report")
+            else:
+                return
+            destination.append({"ref": reference, "label": document.get("id") or
+                                document.get("experiment", {}).get("name") or path.stem,
+                                "document": document, **extra})
+        except (ValueError, RuntimeError, OSError) as exc:
+            if not local:
+                raise ValueError(f"cannot validate public catalog input {reference}") from exc
+            # Exceptions may contain absolute paths or fragments of private input.
+            catalog["excluded"].append({"ref": reference, "reason": "Unsupported or invalid local recipe"})
+
+    for name in EXAMPLES:
+        path = _input(root / "examples/experiments", name)
+        collect(path, path.relative_to(root).as_posix())
+    if private:
+        for path in sorted((root / "experiments").rglob("*")):
+            if (path.suffix.lower() not in {".yaml", ".yml", ".json"} or ".generated" in path.relative_to(root).parts
+                    or path.resolve() != path or not path.is_file()):
+                continue
+            collect(path, path.relative_to(root).as_posix(), local=True)
+    for kind, names in COMPONENTS.items():
+        catalog["components"][COMPONENT_KEYS.get(kind, kind)] = []
+        for name in names:
+            collect(_input(root / "config", name), "ovlab://" + name, kind=kind)
+
+    extensions = extension_catalog(root)
+    project_roots = extensions.config_roots(category="plugin")
+    for project, config_root in sorted(project_roots.items()):
+        # Pinned plugin checkouts are verified before and after the operation.
+        for path in sorted(config_root.rglob("*.yaml")):
+            name = path.relative_to(config_root)
+            if "examples" not in name.parts:
+                collect(_input(config_root, name), f"plugin://{project}/{name.as_posix()}", plugin=True)
+    for project, config_root in sorted(extensions.config_roots(category="module").items()):
+        # Local modules can also contain untracked experiments. Read only declared templates.
+        templates = extensions.project_manifest(project).get("configs", {}).get("templates", {})
+        for kind in ("metric_set", "report"):
+            for name in sorted(templates.get(kind, [])):
+                if "examples" not in Path(name).parts:
+                    collect(_input(config_root, name), f"module://{project}/{name}", module=True)
+
+    for project in sorted(project_roots):
+        manifest = extensions.project_manifest(project)
+        project_root = extensions.project_root(project)
+        for provider in manifest["providers"].values():
+            declaration = provider.get("authoring", {}).get("task_groups")
+            if not declaration:
+                continue
+            path = _input(project_root, declaration["path"])
+            table = json.loads(path.read_text(encoding="utf-8"))
+            for row in table[declaration["collection"]]:
+                group, label = row[declaration["group_by"]], row[declaration["label"]]
+                if not isinstance(group, str) or not isinstance(label, str):
+                    raise ValueError("authoring task groups and labels must be strings")
+                labels = catalog["tasks"].setdefault(group, [])
+                if label not in labels:
+                    labels.append(label)
+    return catalog
 
 
-if __name__ == '__main__':
-    catalog = build_catalog()
-    target = ROOT / 'code/apps/workflow-builder/catalog.js'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Script, rather than fetch(), lets the complete editor work through file://.
-    target.write_text('// Generated by deploy/scripts/build-workflow-catalog.py; do not edit.\n'
-                      + 'window.OVLAB_BUILDER_CATALOG = ' + json.dumps(catalog, ensure_ascii=False, separators=(',', ':'))
-                      .replace('<', '\\u003c').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029') + ';\n')
-    print(f'{target.relative_to(ROOT)}: {len(catalog["training"])} training profiles, '
-          f'{len(catalog["evaluation"])} evaluation profiles, {len(catalog["workflows"])} workflows; '
-          f'{len(catalog["excluded"])} unsupported examples excluded')
+def catalog_bytes(catalog):
+    # A local script keeps the editor usable without fetch() or a file:// server.
+    payload = _canonical(catalog).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    return ("// Generated by deploy/scripts/build-workflow-catalog.py; do not edit.\n"
+            f"window.OVLAB_BUILDER_CATALOG = {payload};\n").encode()
+
+
+def main(argv=None, *, root=ROOT):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--private", nargs="?", const=root / EDITOR / ".generated", type=Path, metavar="NEW_DIRECTORY",
+                      help="export a standalone editor with local recipes to a new directory (default .generated/)")
+    mode.add_argument("--check", action="store_true", help="compare the checked-in public snapshot without writing")
+    args = parser.parse_args(argv)
+    source = root / EDITOR
+    target = source / "catalog.js"
+    if args.private:
+        destination = args.private.expanduser().absolute()
+        if destination.exists() or destination.is_symlink() or destination.resolve() != destination:
+            parser.error("--private requires a new directory outside symlinks")
+        if destination.is_relative_to(root) and not destination.is_relative_to(source / ".generated"):
+            parser.error("keep private bundles in the ignored .generated directory or outside the checkout")
+    catalog = build_catalog(root, private=args.private is not None)
+    data = catalog_bytes(catalog)
+    if args.private:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+            stage = Path(tmp)
+            for name in ASSETS:
+                shutil.copyfile(_input(source, name), stage / name)
+            (stage / "catalog.js").write_bytes(data)
+            stage.rename(destination)
+        print(f"Private editor: {destination / 'index.html'}")
+    elif args.check:
+        if target.read_bytes() != data:
+            parser.error("public catalog is stale, run deploy/scripts/build-workflow-catalog.py")
+    else:
+        with tempfile.TemporaryDirectory(dir=source) as tmp:
+            snapshot = Path(tmp) / "catalog.js"
+            snapshot.write_bytes(data)
+            snapshot.replace(target)
+    print(f'{len(catalog["training"])} training profiles, {len(catalog["evaluation"])} evaluation profiles, '
+          f'{len(catalog["workflows"])} workflows, {len(catalog["excluded"])} excluded')
+
+
+if __name__ == "__main__":
+    main()
