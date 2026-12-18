@@ -163,7 +163,7 @@ def test_unified_training_report_exposes_complete_evidence_without_derived_tree(
 
 
 def test_interactive_training_uses_actual_counts_and_forward_pass_evidence(tmp_path):
-    from ovlab_benchctl.training_evidence import action_token_counts, capture_data_flow
+    from ovlab_openvla_training.training_evidence import action_token_counts, capture_data_flow
     from types import SimpleNamespace
     torch = pytest.importorskip("torch")
 

@@ -15,7 +15,8 @@ def test_tfds_partition_runtime_preserves_temporal_standardization(tmp_path, mon
     pytest.importorskip("torch")
     from prismatic.vla.datasets.rlds.oxe.configs import OXE_DATASET_CONFIGS
     from prismatic.vla.datasets.rlds.oxe.transforms import OXE_STANDARDIZATION_TRANSFORMS
-    from ovlab_benchctl.training_data import make_partitioned_datasets, verify_episode_manifest
+    from ovlab_openvla_training.training_data import make_partitioned_datasets
+    from ovlab_policy_sdk.episodes import verify_episode_manifest
     tf.config.set_visible_devices([], "GPU")
 
     class OvlabEpisodeFixture(tfds.core.GeneratorBasedBuilder):
@@ -76,8 +77,9 @@ def test_fitted_normalization_excludes_validation_extremes_and_freezes_stats(tmp
     import json
     from prismatic.vla.datasets.rlds.oxe.configs import ActionEncoding, OXE_DATASET_CONFIGS
     from prismatic.vla.datasets.rlds.oxe.transforms import OXE_STANDARDIZATION_TRANSFORMS
-    from ovlab_benchctl.training_data import build_episode_manifest, make_partitioned_datasets, verify_episode_manifest
-    from ovlab_benchctl.training_errors import TrainingRuntimeError
+    from ovlab_openvla_training.training_data import make_partitioned_datasets
+    from ovlab_policy_sdk.episodes import build_episode_manifest, verify_episode_manifest
+    from ovlab_policy_sdk.training_errors import TrainingRuntimeError
     tf.config.set_visible_devices([], "GPU")
 
     class OvlabNormalizationFixture(tfds.core.GeneratorBasedBuilder):

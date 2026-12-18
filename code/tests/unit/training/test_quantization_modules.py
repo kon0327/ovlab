@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from ovlab_benchctl.errors import ConfigCompatibilityError
-from ovlab_benchctl.training_errors import TrainingPlanError, TrainingRuntimeError
+from ovlab_policy_sdk.training_errors import TrainingPlanError, TrainingRuntimeError
 from ovlab_benchctl.training_quantization import freeze_training_quantizer, plan_quantizer, training_quantizer
 from ovlab_policy_sdk.training import TrainingPlugin
 

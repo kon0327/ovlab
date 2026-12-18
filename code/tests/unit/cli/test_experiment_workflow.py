@@ -248,7 +248,7 @@ def test_dependency_cycle_is_rejected(tmp_path):
 def test_workflow_binds_quantizer_selection_across_processes(tmp_path, monkeypatch):
     from copy import deepcopy
     from ovlab_benchctl import training_plugins
-    from ovlab_benchctl.training_errors import TrainingRuntimeError
+    from ovlab_policy_sdk.training_errors import TrainingRuntimeError
     from ovlab_benchctl.training_quantization import check_workflow_quantizer, selection_digest, WORKFLOW_QUANTIZER
 
     spec = _spec()

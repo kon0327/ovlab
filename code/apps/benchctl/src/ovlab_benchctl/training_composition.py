@@ -9,7 +9,7 @@ import os
 from .config_references import ConfigReferences
 
 from .strict_yaml import load
-from .training_errors import TrainingProfileError
+from ovlab_policy_sdk.training_errors import TrainingProfileError
 
 
 def merge_documents(parent: dict, child: dict) -> dict:

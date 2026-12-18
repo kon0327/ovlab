@@ -8,7 +8,7 @@ from ovlab_benchctl.compose_execution import ComposeDeployment
 from ovlab_benchctl.evaluation_plan import EvaluationDeploymentError
 from ovlab_benchctl.gpu_leases import lease_gpus
 from ovlab_benchctl.training_deployment import TrainingDeployment, _same_resume_plan
-from ovlab_benchctl.training_identity import identity
+from ovlab_core.artifact_identity import identity
 from ovlab_execution_sdk import ExecutionCompatibilityError, RuntimeRequirements
 
 

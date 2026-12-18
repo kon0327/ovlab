@@ -1,32 +1,28 @@
-"""Trainer contract, canonical training runs, and immutable checkpoint bundles."""
+"""Canonical training runs and immutable checkpoint bundles."""
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import datetime, timezone
 import errno
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
 import shutil
 import stat
-import struct
 from typing import Mapping
 import uuid
 
 from ovlab_core.experiment_scope import ExperimentScope
 
-from ovlab_policy_sdk.training_support import (TrainingRunContext, TrainerAdapter, inspect_safetensors, safetensors_header as _safetensors_header)
+from ovlab_policy_sdk.training_support import TrainingRunContext
 
 from .run_references import RunReferenceError, resolve_run_reference_tree
 from .strict_yaml import dumps
-from .training_errors import CheckpointBundleError, TrainingRuntimeError
-from .training_identity import atomic_json, canonical_json, identity, inventory, safe_relative, sha256_file
+from ovlab_policy_sdk.training_errors import CheckpointBundleError, TrainingRuntimeError
+from ovlab_core.artifact_identity import atomic_json, canonical_json, identity, inventory, safe_relative, sha256_file
 
 
 TRAINING_RUN_SCHEMA = "ovlab.training-run/v1"
@@ -498,12 +494,3 @@ class CheckpointBundleStore:
             "verified_file_count": len(manifest.get("files", ())),
             "host_path": str(root),
         }
-
-
-
-
-def __getattr__(name):
-    # Compatibility exports are supplied by a registered project, never by a
-    # model import in OVLAB's storage/orchestration layer.
-    from .training_plugins import extension_symbol
-    return extension_symbol("training_runs", name)

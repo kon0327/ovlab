@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from ovlab_policy_sdk.training import CheckpointPreparationPlugin, TrainingPlugin
 
 from .policy_plugins import registered_plugins
-from .training_errors import CheckpointBundleError, TrainingProfileError, TrainingRuntimeError
+from ovlab_policy_sdk.training_errors import CheckpointBundleError, TrainingProfileError, TrainingRuntimeError
 
 
 def _extensions(repository_root=None):
@@ -107,25 +107,6 @@ def training_image(document, repository_root=None):
     if not isinstance(image, dict) or any(not isinstance(image.get(key), str) for key in ("role", "image", "image_env")):
         raise TrainingProfileError(f"trainer {implementation!r} has no declared training image")
     return image
-
-
-def extension_symbol(namespace, name, repository_root=None):
-    """Resolve old helper imports through declared module exports, without model names."""
-    if name.startswith("__"):
-        raise AttributeError(name)
-    modules = {}
-    for owner, declaration in _extensions(repository_root):
-        module_name = declaration.get("modules", {}).get(namespace)
-        if module_name:
-            modules[module_name] = owner
-    if len(modules) != 1:
-        raise AttributeError(f"registered project helper {namespace}.{name} has no unique provider")
-    module_name, owner = next(iter(modules.items()))
-    owner.expose_sources()
-    try:
-        return getattr(importlib.import_module(module_name), name)
-    except AttributeError as exc:
-        raise AttributeError(name) from exc
 
 
 class _BoundExtension:

@@ -232,7 +232,7 @@ class SelectedRunReporter:
             self._run(run_id, isolated=True)
 
     def record_failure(self, run_id, scope, exc):
-        from .training_identity import atomic_json
+        from ovlab_core.artifact_identity import atomic_json
         _, _, exports = self.app._data_roots()
         directory = exports / "postprocessing-errors" / _identifier(str(run_id), "run ID")
         directory.mkdir(parents=True, exist_ok=True)

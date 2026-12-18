@@ -19,14 +19,10 @@ from ovlab_benchctl.checkpointing import (
     checkpoint_spec_by_id,
     resolve_finalized_training_checkpoint,
 )
-from ovlab_benchctl.training_errors import CheckpointBundleError, TrainingRuntimeError
-from ovlab_benchctl.training_runs import (
-    CheckpointBundleStore,
-    TrainingRunContext,
-    TrainingRunStore,
-    inspect_safetensors,
-    _save_training_weights,
-)
+from ovlab_policy_sdk.training_errors import CheckpointBundleError, TrainingRuntimeError
+from ovlab_benchctl.training_runs import CheckpointBundleStore, TrainingRunStore
+from ovlab_policy_sdk.training_support import TrainingRunContext, inspect_safetensors
+from ovlab_openvla_training.training_runs import _save_training_weights
 
 
 def _safetensors(path: Path, values=(1.0, 2.0)):
@@ -291,7 +287,7 @@ def test_checkpoint_cannot_exist_in_both_local_and_legacy_locations(tmp_path):
 
 def test_quic_action_head_bundle_verifies_both_tensor_files(tmp_path):
     from ovlab_benchctl.training_runs import CHECKPOINT_MANIFEST_SCHEMA
-    from ovlab_benchctl.training_identity import inventory
+    from ovlab_core.artifact_identity import inventory
 
     checkpoint_id = "checkpoint-" + "a" * 32
     root = tmp_path / "checkpoints/local" / checkpoint_id

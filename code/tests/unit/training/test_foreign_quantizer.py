@@ -9,7 +9,7 @@ import uuid
 import pytest
 
 from ovlab_benchctl import training_quantization
-from ovlab_benchctl.training_errors import TrainingRuntimeError
+from ovlab_policy_sdk.training_errors import TrainingRuntimeError
 from ovlab_benchctl.registry import registry_scope
 from ovlab_benchctl.training_plugins import backend_for_profile
 from ovlab_benchctl.training_profiles import TrainingProfile, TrainingPlanner
@@ -120,7 +120,7 @@ def test_external_provider_and_independent_trainer_round_trip(tmp_path, monkeypa
 
 
 def test_provider_without_protocol_is_rejected_at_planning_and_replay(tmp_path, monkeypatch):
-    from ovlab_benchctl.training_errors import TrainingPlanError
+    from ovlab_policy_sdk.training_errors import TrainingPlanError
 
     monkeypatch.setattr(sys, "path", list(sys.path))
     root, source = _projects(tmp_path)

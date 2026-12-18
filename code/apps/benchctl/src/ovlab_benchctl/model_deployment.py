@@ -22,7 +22,7 @@ from .config_paths import resolve_config_path
 from .errors import ConfigCompatibilityError, ConfigReferenceError
 from .image_metadata import IMAGE_CONTRACT_LABEL
 from .strict_yaml import load
-from .training_identity import atomic_json
+from ovlab_core.artifact_identity import atomic_json
 
 
 _CONTRACT = "policy-rpc-v2-config-bundle-v3"

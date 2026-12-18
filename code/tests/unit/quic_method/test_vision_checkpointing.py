@@ -9,7 +9,7 @@ pytest.importorskip("timm")
 from torch import nn
 from timm.models.vision_transformer import VisionTransformer
 from quic_petf_vla import inject
-from ovlab_benchctl.quic_experiments import resolve_targets
+from ovlab_openvla_training.quic_experiments import resolve_targets
 
 
 def test_checkpointed_eval_vision_preserves_outputs_gradients_names_and_saves_less(monkeypatch):

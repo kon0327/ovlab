@@ -14,8 +14,8 @@ from typing import Mapping
 
 from .strict_yaml import dumps
 from .training_composition import load_training_document, load_training_profile
-from .training_errors import TrainingProfileError, TrainingRuntimeError
-from .training_identity import atomic_json, canonical_json, identity
+from ovlab_policy_sdk.training_errors import TrainingProfileError, TrainingRuntimeError
+from ovlab_core.artifact_identity import atomic_json, canonical_json, identity
 
 ABLATION_SCHEMA = "ovlab.training-ablation/v1"
 ABLATION_PLAN_SCHEMA = "ovlab.training-ablation-plan/v1"

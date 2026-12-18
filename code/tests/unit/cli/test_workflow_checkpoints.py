@@ -16,13 +16,13 @@ from helpers.metric_modules import standard_registry
 from helpers.evaluation_fixtures import write_evaluation_fixtures
 from ovlab_core.experiment_scope import ExperimentScope
 from ovlab_benchctl.checkpointing import checkpoint_spec_from_snapshot, CheckpointResolutionError
-from ovlab_benchctl.checkpoint_preparation import finish_snapshot
+from ovlab_openvla_training.checkpoint_preparation import finish_snapshot
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.errors import ConfigCompatibilityError
 from ovlab_benchctl.experiment_workflow import ExperimentSpecError, ExperimentWorkflow
 from ovlab_benchctl.strict_yaml import dumps, load
 from ovlab_benchctl.training_composition import load_training_profile
-from ovlab_benchctl.training_identity import atomic_json, inventory, sha256_file
+from ovlab_core.artifact_identity import atomic_json, inventory, sha256_file
 from ovlab_benchctl.training_runs import CheckpointBundleStore, TrainingRunStore
 from ovlab_benchctl import workflow_checkpoints as handoff
 from ovlab_openvla_common import OpenVlaRuntimeArtifact, method_descriptor_from_registry

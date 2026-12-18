@@ -8,7 +8,7 @@ import pytest
 from helpers.training_profiles import training_document
 from ovlab_benchctl.strict_yaml import load
 from ovlab_benchctl.training_composition import load_training_document
-from ovlab_benchctl.training_errors import TrainingProfileError, TrainingResourceError
+from ovlab_policy_sdk.training_errors import TrainingProfileError, TrainingResourceError
 from ovlab_benchctl.training_profiles import TrainingProfile, TrainingPlanner
 
 

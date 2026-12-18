@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from .training_plugins import extension_symbol, preparation_for_checkpoint
+from .training_plugins import preparation_for_checkpoint
 
 
 def main(argv=None):
@@ -26,10 +26,6 @@ def main(argv=None):
     preparer.prepare(args.base, args.checkpoint, args.output, dtype=args.dtype)
     print(json.dumps({'status': 'completed', 'converter': declaration['converter_version']}))
     return 0
-
-
-def __getattr__(name):
-    return extension_symbol('checkpoint_preparation', name)
 
 
 if __name__ == '__main__':

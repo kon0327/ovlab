@@ -11,13 +11,13 @@ from typing import Mapping
 
 from .checkpointing import checkpoint_spec_by_id, verify_checkpoint
 from .datasets import DatasetRequest, DatasetStore
-from .training_errors import (
-    DatasetUnavailableError,
+from ovlab_core.dataset_errors import DatasetUnavailableError
+from ovlab_policy_sdk.training_errors import (
     TrainingPlanError,
     TrainingProfileError,
     TrainingResourceError,
 )
-from .training_identity import canonical_json, identity
+from ovlab_core.artifact_identity import canonical_json, identity
 from .source_checks import planning_sources
 from .registry import with_registry
 

@@ -8,10 +8,11 @@ import pytest
 
 from helpers.training_profiles import training_document
 from ovlab_benchctl.training_composition import load_training_profile
-from ovlab_benchctl.training_errors import CheckpointBundleError, TrainingProfileError
+from ovlab_policy_sdk.training_errors import CheckpointBundleError, TrainingProfileError
 from ovlab_benchctl.training_profiles import TrainingProfile, TrainingPlanner
-from ovlab_benchctl.training_quic import validate_staged_adapter
-from ovlab_benchctl.training_runs import CheckpointBundleStore, TrainingRunContext
+from ovlab_openvla_training.training_quic import validate_staged_adapter
+from ovlab_benchctl.training_runs import CheckpointBundleStore
+from ovlab_policy_sdk.training_support import TrainingRunContext
 from ovlab_policy_sdk.episodes import build_episode_manifest, episode_usage
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -100,7 +101,7 @@ def staged(tmp_path, *, fitted=False, names=("linear",), convolution=False):
         {"seed": 42, "validation_fraction": .5, "action_normalization": "train-q99" if fitted else "host"},
         source_identity=scientific["dataset"])
     if fitted:
-        from ovlab_benchctl.training_identity import identity
+        from ovlab_core.artifact_identity import identity
         partition["normalization"] = {"source": "train-q99", "fit_split": "train", "statistics": normalization["action_statistics"]}
         partition["manifest_id"] = identity("episode-partition", {key: value for key, value in partition.items() if key != "manifest_id"}, 32)
     (context.root / "data-partition.json").write_text(json.dumps(partition))
@@ -137,7 +138,7 @@ def test_conv_bundle_finalizes_with_complete_geometry_and_version_two(tmp_path):
 @pytest.mark.parametrize("mutation", [{"groups": 2}, {"kernel_size": [14]},
                                      {"stride": [0, 14]}, {"padding_mode": "unknown"}])
 def test_finalizer_rejects_invalid_conv_geometry_without_importing_torch(mutation):
-    from ovlab_benchctl.training_quic import _validate_target_geometry
+    from ovlab_openvla_training.training_quic import _validate_target_geometry
     entry = {"module_type": "Conv2d", "in_features": 3, "out_features": 32,
              "in_channels": 3, "out_channels": 32, "kernel_size": [14, 14],
              "stride": [14, 14], "padding": [0, 0], "dilation": [1, 1],
@@ -211,7 +212,7 @@ def test_fitted_normalization_bundle_finalizes_and_keeps_bound_contract(tmp_path
     ("partition-statistics", "train-only partition statistics"),
 ])
 def test_fitted_finalizer_rejects_mode_host_binding_or_partition_statistics_drift(tmp_path, tamper, match):
-    from ovlab_benchctl.training_identity import identity
+    from ovlab_core.artifact_identity import identity
     context, weights, payload = staged(tmp_path, fitted=True)
     scientific = context.plan["scientific"]
     if tamper == "planned-mode":

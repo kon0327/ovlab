@@ -23,10 +23,11 @@ from .datasets import DatasetRequest, DatasetStore
 from .gpu_leases import lease_gpus, resolve_devices, slurm_allocation
 from .image_metadata import IMAGE_CONTRACT_LABEL
 from .strict_yaml import load
-from .training_errors import DatasetUnavailableError, TrainingRuntimeError
+from ovlab_core.dataset_errors import DatasetUnavailableError
+from ovlab_policy_sdk.training_errors import TrainingRuntimeError
 from .training_profiles import TrainingProfile, TrainingPlanner
 from .training_runs import TrainingRunStore
-from .training_identity import atomic_json, canonical_json, identity
+from ovlab_core.artifact_identity import atomic_json, canonical_json, identity
 from .versioning import repository_revision, repository_dirty
 from .wandb_tracking import track_run
 
@@ -317,7 +318,6 @@ class TrainingDeployment:
         if selection := plan["scientific"].get("quantizer"):
             from ovlab_execution_sdk import RuntimeMount
             from .module_execution import module_store_root
-            from .training_identity import identity
             from .training_quantization import QUANTIZER_MOUNT, freeze_training_quantizer
 
             artifact = freeze_training_quantizer(self.repository_root, selection, module_store_root(

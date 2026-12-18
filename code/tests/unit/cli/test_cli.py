@@ -555,7 +555,7 @@ def test_dataset_launcher_rejects_unsafe_name_before_filesystem_use(tmp_path):
 
 
 def test_plugin_inspect_reports_current_profiles_sources_and_runtime_status():
-    from ovlab_benchctl.quic_experiments import PROFILES
+    from ovlab_openvla_training.quic_experiments import PROFILES
     result = _run("plugin", "inspect", "openvla-quic", "--json")
     assert result.returncode == 0 and result.stderr == ""
     payload = json.loads(result.stdout)

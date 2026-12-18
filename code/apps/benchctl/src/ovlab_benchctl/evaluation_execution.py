@@ -248,7 +248,7 @@ class EngineEvaluation(EvaluationPreparation):
             published=run_job(request,environment=report_env,stdout=sys.stderr,stderr=sys.stderr)
             receipts['report']=published.receipt
             if published.returncode: raise EvaluationDeploymentError(f'canonical run remains at {run}; reporting job failed')
-        from .training_identity import atomic_json
+        from ovlab_core.artifact_identity import atomic_json
         # Operational receipts are derived artifacts, never additions to canonical runs.
         receipt_root=exports/'execution';receipt_root.mkdir(parents=True,exist_ok=True)
         receipt = receipt_root / (run.name + '.json')

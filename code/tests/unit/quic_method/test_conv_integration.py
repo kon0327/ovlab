@@ -7,7 +7,7 @@ import pytest
 torch = pytest.importorskip("torch")
 from torch import nn
 
-from ovlab_benchctl.quic_experiments import resolve_targets, target_coverage
+from ovlab_openvla_training.quic_experiments import resolve_targets, target_coverage
 
 
 ROOT = Path(__file__).resolve().parents[4]

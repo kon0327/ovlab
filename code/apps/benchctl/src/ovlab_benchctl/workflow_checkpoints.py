@@ -21,7 +21,7 @@ from .checkpointing import (
 )
 from .errors import ConfigCompatibilityError
 from .schema import validate
-from .training_identity import atomic_json, canonical_json, sha256_file
+from ovlab_core.artifact_identity import atomic_json, canonical_json, sha256_file
 from .training_runs import CheckpointBundleStore, TrainingRunStore
 
 

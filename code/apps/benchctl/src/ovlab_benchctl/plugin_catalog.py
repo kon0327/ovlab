@@ -71,7 +71,7 @@ def _check_templates(root, templates, *, category, name):
     from .registry import registry_scope
     from .schema import VALIDATORS, validate, validate_experiment, validate_policy
     from .strict_yaml import load
-    from .training_errors import TrainingProfileError
+    from ovlab_policy_sdk.training_errors import TrainingProfileError
 
     builder = ConfigBundleBuilder(root)
     aliases = {"evaluate": "experiment", "train": "training", "deploy": "deployment",

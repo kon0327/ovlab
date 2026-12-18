@@ -985,7 +985,7 @@ class OvlabApplication:
     @with_registry
     @planning_sources()
     def train_validate(self, profile, *, fit_action_normalization=False):
-        from .training_identity import identity
+        from ovlab_core.artifact_identity import identity
         path, parsed = self._training_profile(profile)
         from .training_profiles import with_fitted_action_normalization
         parsed = with_fitted_action_normalization(parsed, fit_action_normalization)

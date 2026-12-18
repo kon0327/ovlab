@@ -19,7 +19,7 @@ from ovlab_benchctl.datasets import (
     LocalDatasetBridge,
     UrlDatasetBridge,
 )
-from ovlab_benchctl.training_errors import (
+from ovlab_core.dataset_errors import (
     DatasetIntegrityError,
     DatasetInterruptedError,
     DatasetRequestError,

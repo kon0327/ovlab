@@ -22,14 +22,14 @@ from urllib.request import Request, build_opener
 import uuid
 import zipfile
 
-from .training_errors import (
+from ovlab_core.dataset_errors import (
     DatasetIntegrityError,
     DatasetInterruptedError,
     DatasetRequestError,
     DatasetSecurityError,
     DatasetUnavailableError,
 )
-from .training_identity import (
+from ovlab_core.artifact_identity import (
     SAFE_ID_RE,
     SHA256_RE,
     atomic_json,

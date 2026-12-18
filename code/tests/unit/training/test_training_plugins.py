@@ -13,8 +13,9 @@ from ovlab_benchctl.registry import registry_scope
 from ovlab_benchctl.training_plugins import (backend_for_profile, preparation_for_checkpoint,
                                             training_image, finalizer_image)
 from ovlab_benchctl.training_profiles import TrainingProfile, TrainingPlanner
-from ovlab_benchctl.training_runs import CheckpointBundleStore, TrainingRunContext
-from ovlab_benchctl.training_errors import CheckpointBundleError, TrainingProfileError
+from ovlab_benchctl.training_runs import CheckpointBundleStore
+from ovlab_policy_sdk.training_support import TrainingRunContext
+from ovlab_policy_sdk.training_errors import CheckpointBundleError, TrainingProfileError
 from ovlab_benchctl.training_worker import _train
 
 
@@ -449,7 +450,6 @@ def test_training_template_discovery_uses_declared_paths_outside_conventional_di
 
 def test_missing_trainer_is_rejected_without_consulting_installed_plugins(monkeypatch):
     from ovlab_benchctl import training_plugins
-    from ovlab_benchctl.training_errors import CheckpointBundleError
 
     monkeypatch.setattr(training_plugins, "_extensions", lambda *_: pytest.fail("guessed installed trainer"))
     with pytest.raises(CheckpointBundleError, match="trainer identity"):

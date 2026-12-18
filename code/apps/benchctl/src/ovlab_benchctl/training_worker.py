@@ -12,13 +12,12 @@ import sys
 from ovlab_policy_sdk.training_resume import (
     PAUSED_EXIT_CODE, TrainingPaused, TrainingRecovery, periodic_recovery_options, recovery_lock,
 )
-from ovlab_policy_sdk.training_support import ResumableTrainerAdapter
+from ovlab_policy_sdk.training_support import ResumableTrainerAdapter, TrainingRunContext
 
-from .training_errors import TrainingRuntimeError
-from .training_identity import atomic_json, sha256_file
+from ovlab_policy_sdk.training_errors import TrainingRuntimeError
+from ovlab_core.artifact_identity import atomic_json, sha256_file
 from .training_runs import (
     CheckpointBundleStore,
-    TrainingRunContext,
     TrainingRunStore,
 )
 

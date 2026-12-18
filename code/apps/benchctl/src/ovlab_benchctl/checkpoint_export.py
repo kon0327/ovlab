@@ -9,8 +9,8 @@ import shutil
 import tarfile
 import tempfile
 
-from .training_errors import CheckpointBundleError
-from .training_identity import sha256_file, safe_relative
+from ovlab_policy_sdk.training_errors import CheckpointBundleError
+from ovlab_core.artifact_identity import sha256_file, safe_relative
 from .training_runs import CheckpointBundleStore
 
 

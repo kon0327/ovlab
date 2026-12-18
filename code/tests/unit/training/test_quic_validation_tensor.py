@@ -6,7 +6,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from ovlab_benchctl.training_quic import _validation, checked_action_transform
+from ovlab_openvla_training.training_quic import _validation, checked_action_transform
 
 
 class Tokenizer:

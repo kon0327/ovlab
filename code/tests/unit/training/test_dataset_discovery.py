@@ -8,7 +8,7 @@ import pytest
 
 from ovlab_benchctl import cli
 from ovlab_benchctl.datasets import DatasetBridgeRegistry, DatasetRequest, DatasetStore, dataset_image
-from ovlab_benchctl.training_errors import DatasetRequestError
+from ovlab_core.dataset_errors import DatasetRequestError
 
 
 def _provider(root, name, *, alias=None, broken=False, implementation_id=None, version="1.0.0"):
