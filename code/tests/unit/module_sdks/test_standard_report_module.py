@@ -124,8 +124,15 @@ class Block:
 sys.meta_path.insert(0, Block())
 from ovlab_reports_standard.plugin import plugin
 definition = plugin.describe()
-assert len(definition.assets) >= 8
-assert plugin.normalize_config({{}}, 'settings')['presentation']['id'] == 'standard'
+assert sorted(asset.path for asset in definition.assets) == [
+    'report_assets/profiles/evaluate-key-parameters.json',
+    'report_assets/profiles/standard.yaml',
+    'report_assets/profiles/train-key-parameters.json',
+    'report_assets/static/dashboard.css',
+    'report_assets/static/dashboard.js',
+]
+presentation = plugin.normalize_config({{}}, 'settings')['presentation']
+assert presentation['id'] == 'standard' and 'template' not in presentation
 '''
     checked = subprocess.run([sys.executable, "-I", "-S", "-c", script], capture_output=True, text=True)
     assert checked.returncode == 0, checked.stderr
@@ -133,6 +140,7 @@ assert plugin.normalize_config({{}}, 'settings')['presentation']['id'] == 'stand
 
 @pytest.mark.parametrize("settings", [
     {"figure_backend": "unsupported"},
+    {"presentation": {"template": "benchmark/task-v1"}},
     {"unknown": True}, {"group_name": "../escape"}, {"presentation": {"template": "../arbitrary"}},
     {"presentation": {"charts": [{"id": "chart", "builder": "exec"}]}},
     {"training_key_parameters": {"file": "/etc/passwd"}},
@@ -326,8 +334,8 @@ import sys
 sys.path[:0] = {paths!r}
 class Block:
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {{'ovlab_metrics_standard', 'ovlab_libero', 'ovlab_openvla', 'ovlab_openvla_training', 'ovlab_openvla_oft', 'ovlab_openvla_quic', 'torch'}}:
-            raise AssertionError('scientific provider imported by renderer: ' + fullname)
+        if fullname.split('.')[0] in {{'ovlab_metrics_standard', 'ovlab_libero', 'ovlab_openvla', 'ovlab_openvla_training', 'ovlab_openvla_oft', 'ovlab_openvla_quic', 'torch', 'jinja2', 'markupsafe'}}:
+            raise AssertionError('unexpected renderer dependency: ' + fullname)
 sys.meta_path.insert(0, Block())
 from pathlib import Path
 from ovlab_benchctl.module_artifacts import artifact_catalog

@@ -4,7 +4,7 @@ This independent package presents recorded evaluation and training evidence
 through report provider API `"1"`. Its only provider is
 `module:report:reports-standard/standard`; its declared profile is `standard`.
 Importing the control entrypoint requires only the standard library and
-`ovlab-report-sdk`. Numerical, template and plotting dependencies load only
+`ovlab-report-sdk`. Numerical and plotting dependencies load only
 when the report runtime is requested.
 
 Register this project explicitly through the common extension registry. Nothing
@@ -15,7 +15,7 @@ training and workflow configurations beside it. The example in
 raw recorded provenance. User overrides can live in ignored local config
 directories and use the same explicit `module://` parent reference.
 
-The module owns charts, report models, templates, browser pages, parameter
+The module owns charts, report models, browser pages, parameter
 presentation and grouped-comparison rules. It consumes canonical run views and
 recorded metric results; it never imports a model, native benchmark or concrete
 metric implementation. Optional standard metric contracts identify the method,
@@ -42,10 +42,12 @@ provides full PNG/PDF plots. The selected backend participates in the
 derived build identity. Training exports and workflow overviews keep their
 own rendering paths.
 
-Presentation overrides retain profile `standard` and the packaged
-`benchmark/task-v1` template. Local template paths, imports and executable
-expressions are not configuration. The key-parameter source allowlists refer to
-recorded canonical documents and accept dotted JSON field paths only.
+Presentation overrides retain profile `standard`. The module reads its
+defaults from `report_assets/profiles/standard.yaml` and renders HTML with
+the packaged dashboard CSS and JavaScript. The provider rejects
+`presentation.template`, local template paths and executable expressions.
+Supply custom key parameters inline. Source allowlists refer to recorded
+canonical documents and accept dotted JSON field paths only.
 
 The four declared output kinds are `html`, `isolated`, `grouped` and `overview`.
 Core selects the requested job, supplies read-only canonical inputs and creates
@@ -64,7 +66,7 @@ render request, rather than scientific training configuration or a metric
 selection.
 
 The original statistical methods and eligibility rules are documented in
-[METHODS.md](METHODS.md). All scripts/styles/templates and declarative defaults
+[METHODS.md](METHODS.md). Dashboard scripts, styles and declarative defaults
 are package assets declared with SHA-256 checksums by the control contract.
 Changing an asset or normalized setting must change the derived-output identity;
 it must not change scientific identity or policy/training image identity.

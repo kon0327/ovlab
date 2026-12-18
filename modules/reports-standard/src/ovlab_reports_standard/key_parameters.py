@@ -1,4 +1,4 @@
-"""Resolve template-selected parameters from recorded report evidence."""
+"""Resolve configured parameters from recorded report evidence."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ import importlib.resources
 import json
 
 import math
-
-from pathlib import Path
 
 import re
 
@@ -77,14 +75,6 @@ def _json_document(text: str, label: str):
         return json.loads(text, object_pairs_hook=unique)
     except json.JSONDecodeError as exc:
         raise ArtifactError(f"invalid key parameter JSON in {label}: {exc}") from exc
-
-def load_key_parameters(path: str | Path, mode: str) -> dict[str, object]:
-    path = Path(path).expanduser()
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise ArtifactError(f"cannot read key parameter configuration: {path}") from exc
-    return validate_key_parameters(_json_document(text, str(path)), mode)
 
 def default_key_parameters(mode: str) -> dict[str, object]:
     if mode not in _SOURCES:

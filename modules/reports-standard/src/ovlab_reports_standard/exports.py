@@ -659,14 +659,6 @@ def _action_metric_boxplots(
     figure.tight_layout()
     _save_figure(figure, root / filename)
 
-def _outcome_value(model: dict[str, object]) -> float | None:
-    outcome = model["outcome"]
-    if outcome["presentation"] == "success_rate":
-        return outcome["success_rate"]
-    if outcome["presentation"] == "binary_success":
-        return float(bool(outcome["success"]))
-    return None
-
 def _metric_rows(records: list[dict[str, object]]) -> list[dict[str, object]]:
     rows = []
     for record in records:

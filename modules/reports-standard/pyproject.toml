@@ -9,7 +9,7 @@ description = "Independent standard reports over recorded OVLAB scientific evide
 readme = "README.md"
 authors = [{ name = "Jiří Konečný" }]
 requires-python = ">=3.10"
-dependencies = ["ovlab-report-sdk>=0.2.0", "ovlab-runner>=0.2.0", "numpy>=1.24", "Jinja2>=3.1,<4"]
+dependencies = ["ovlab-report-sdk>=0.2.0", "ovlab-runner>=0.2.0", "numpy>=1.24"]
 
 [project.optional-dependencies]
 figures = ["matplotlib>=3.10,<4"]
@@ -18,4 +18,4 @@ figures = ["matplotlib>=3.10,<4"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-ovlab_reports_standard = ["report_assets/profiles/*.yaml", "report_assets/profiles/*.json", "report_assets/templates/**/*.html", "report_assets/static/*.css", "report_assets/static/*.js"]
+ovlab_reports_standard = ["report_assets/profiles/*.yaml", "report_assets/profiles/*.json", "report_assets/static/*.css", "report_assets/static/*.js"]

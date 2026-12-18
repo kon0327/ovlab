@@ -1,7 +1,6 @@
 {
   "schema_version": "ovlab.report-profile/v1",
   "id": "standard",
-  "template": "benchmark/task-v1",
   "sections": [
     "overview", "episode_results", "task_metrics", "action_metrics",
     "system_metrics", "action_trajectories", "latency", "videos", "provenance"

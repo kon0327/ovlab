@@ -10,15 +10,11 @@ from collections import Counter
 
 from collections.abc import Mapping
 
-from dataclasses import dataclass
-
 import base64
 
 import hashlib
 
 import html
-
-import importlib.resources
 
 import json
 
@@ -26,27 +22,15 @@ import math
 
 from pathlib import Path
 
-import re
-
-import uuid
-
 import numpy as np
 
 from ovlab_runner.artifacts.codec import TraceCodec
 
-from ovlab_runner.errors import ArtifactError, ReportingRendererError
+from ovlab_runner.errors import ArtifactError
 
-from .key_parameters import evaluation_parameters, load_key_parameters, validate_key_parameters
-
-REPORT_PROFILE_SCHEMA = "ovlab.report-profile/v1"
+from .key_parameters import evaluation_parameters
 
 REPORT_SCHEMA = "ovlab.report/v1"
-
-REPORT_MANIFEST_SCHEMA = "ovlab.report-manifest/v1"
-
-REPORT_RENDERER_ID = "ovlab-jinja-static-html"
-
-REPORT_RENDERER_VERSION = "1.8.0"
 
 CHART_BUILDERS = {
     "action_timeseries": "1.2.0",
@@ -54,13 +38,6 @@ CHART_BUILDERS = {
     "episode_outcomes": "1.2.0",
     "vram_timeseries": "1.1.0",
     "estimated_compute_timeseries": "1.1.0",
-}
-
-_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-
-_SECTIONS = {
-    "overview", "episode_results", "task_metrics", "action_metrics",
-    "system_metrics", "action_trajectories", "latency", "videos", "provenance",
 }
 
 def _plain(value):
@@ -75,9 +52,6 @@ def _plain(value):
 def _canonical_bytes(value) -> bytes:
     return json.dumps(_plain(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
-def _digest_value(value) -> str:
-    return hashlib.sha256(_canonical_bytes(value)).hexdigest()
-
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -90,139 +64,6 @@ def _json(path: Path):
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ArtifactError(f"cannot read canonical reporting source: {path}") from exc
-
-def _atomic_json(path: Path, value) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    temporary.write_bytes(_canonical_bytes(value))
-    temporary.replace(path)
-
-def _inside(path: Path, root: Path, label: str) -> Path:
-    root = root.expanduser().resolve()
-    resolved = path.expanduser().resolve()
-    if not resolved.is_relative_to(root):
-        raise ArtifactError(f"{label} escapes its configured root: {path}")
-    return resolved
-
-@dataclass(frozen=True, slots=True)
-class ReportProfile:
-    identifier: str
-    template: str
-    sections: tuple[str, ...]
-    charts: tuple[dict[str, str], ...]
-    options: dict[str, bool]
-    local_template_root: Path | None = None
-    key_parameters: dict[str, object] | None = None
-
-    @classmethod
-    def from_mapping(cls, document, *, template_base: str | Path | None = None) -> "ReportProfile":
-        doc = _plain(document)
-        if not isinstance(doc, dict) or doc.get("schema_version") != REPORT_PROFILE_SCHEMA:
-            raise ArtifactError(f"report profile schema_version must equal {REPORT_PROFILE_SCHEMA}")
-        allowed = {"schema_version", "id", "template", "sections", "charts", "options", "key_parameters"}
-        unknown = sorted(set(doc) - allowed)
-        if unknown:
-            raise ArtifactError(f"report profile contains unknown keys: {', '.join(unknown)}")
-        for key in ("id", "template", "sections", "charts", "options"):
-            if key not in doc:
-                raise ArtifactError(f"report profile is missing required key: {key}")
-        identifier = doc["id"]
-        if not isinstance(identifier, str) or not _SAFE_ID.fullmatch(identifier):
-            raise ArtifactError("report profile id must be a portable identifier")
-        template = doc["template"]
-        if not isinstance(template, str) or not template:
-            raise ArtifactError("report profile template must be a built-in ID or local bundle path")
-        local_template_root = None
-        if template != "benchmark/task-v1":
-            if template_base is None:
-                raise ArtifactError("a local report template requires an explicit profile/template root")
-            base = Path(template_base).expanduser().resolve()
-            candidate = Path(template).expanduser()
-            if not candidate.is_absolute():
-                candidate = base / candidate
-            local_template_root = candidate.resolve()
-            if not local_template_root.is_relative_to(base):
-                raise ArtifactError("local report template escapes its selected template root")
-            if not local_template_root.is_dir():
-                raise ArtifactError("local report template bundle does not exist")
-            for name in ("run-v1.html", "task-v1.html", "style.css"):
-                asset = (local_template_root / name).resolve()
-                if not asset.is_relative_to(local_template_root) or not asset.is_file():
-                    raise ArtifactError(f"local report template bundle is missing safe asset: {name}")
-        sections = doc["sections"]
-        if not isinstance(sections, list) or not sections or len(sections) != len(set(sections)):
-            raise ArtifactError("report profile sections must be a non-empty unique list")
-        invalid_sections = [value for value in sections if value not in _SECTIONS]
-        if invalid_sections:
-            raise ArtifactError(f"unsupported report sections: {', '.join(invalid_sections)}")
-        charts = doc["charts"]
-        if not isinstance(charts, list):
-            raise ArtifactError("report profile charts must be a list")
-        normalized_charts = []
-        seen = set()
-        for index, chart in enumerate(charts):
-            if not isinstance(chart, dict) or set(chart) != {"id", "builder"}:
-                raise ArtifactError(f"report profile charts[{index}] must contain only id and builder")
-            if not isinstance(chart["id"], str) or not _SAFE_ID.fullmatch(chart["id"]):
-                raise ArtifactError(f"report profile charts[{index}].id is invalid")
-            if chart["id"] in seen:
-                raise ArtifactError("report profile chart ids must be unique")
-            if chart["builder"] not in CHART_BUILDERS:
-                raise ArtifactError(f"unknown report chart builder: {chart['builder']}")
-            seen.add(chart["id"])
-            normalized_charts.append({"id": chart["id"], "builder": chart["builder"]})
-        options = doc["options"]
-        expected_options = {"show_units", "show_unavailable", "include_raw_provenance"}
-        if not isinstance(options, dict) or set(options) != expected_options:
-            raise ArtifactError("report profile options must contain show_units, show_unavailable, and include_raw_provenance")
-        if any(type(value) is not bool for value in options.values()):
-            raise ArtifactError("report profile options must be booleans")
-        parameters = None
-        if "key_parameters" in doc:
-            selected = doc["key_parameters"]
-            if isinstance(selected, str):
-                if template_base is None:
-                    raise ArtifactError("a key parameter JSON path requires a profile directory")
-                base = Path(template_base).expanduser().resolve()
-                selected_path = (base / selected).resolve()
-                if not selected_path.is_relative_to(base):
-                    raise ArtifactError("key parameter JSON escapes its profile directory")
-                parameters = load_key_parameters(selected_path, "evaluate")
-            else:
-                parameters = validate_key_parameters(selected, "evaluate")
-        return cls(identifier, template, tuple(sections), tuple(normalized_charts), dict(options), local_template_root, parameters)
-
-    def document(self) -> dict[str, object]:
-        result = {
-            "schema_version": REPORT_PROFILE_SCHEMA,
-            "id": self.identifier,
-            "template": "local-template-bundle" if self.local_template_root is not None else self.template,
-            "sections": list(self.sections),
-            "charts": [dict(item) for item in self.charts],
-            "options": dict(self.options),
-        }
-        if self.key_parameters is not None:
-            result["key_parameters"] = validate_key_parameters(self.key_parameters, "evaluate")
-        return result
-
-def builtin_profile(identifier: str = "standard") -> ReportProfile:
-    if identifier != "standard":
-        raise ArtifactError(f"unknown built-in report profile: {identifier}")
-    resource = importlib.resources.files("ovlab_reports_standard").joinpath(
-        "report_assets/profiles/standard.yaml"
-    )
-    return ReportProfile.from_mapping(json.loads(resource.read_text(encoding="utf-8")))
-
-def report_profiles() -> tuple[dict[str, object], ...]:
-    profile = builtin_profile()
-    return ({
-        "id": profile.identifier,
-        "schema_version": REPORT_PROFILE_SCHEMA,
-        "template": profile.template,
-        "sections": list(profile.sections),
-        "charts": [dict(item) for item in profile.charts],
-        "source": "built-in",
-    },)
 
 def _final_manifest(run_path: Path):
     candidates = [path for path in (run_path / "manifest.completed.json", run_path / "manifest.failed.json") if path.is_file()]
@@ -992,26 +833,3 @@ def _chart_svg(chart_id: str, builder: str, model: dict[str, object]) -> str:
         '<text id="tooltip-text" class="tooltip-text"/></g>'
         f'<script id="chart-data" type="application/json">{payload}</script>{script}</svg>\n'
     )
-
-def _render_html(template_name: str, model, profile, charts, *, task=None, task_links=None) -> str:
-    try:
-        from jinja2 import DictLoader, Environment, PackageLoader, StrictUndefined, select_autoescape
-    except ImportError as exc:
-        raise ReportingRendererError("Jinja2 is required by the offline report renderer") from exc
-    if profile.local_template_root is None:
-        loader = PackageLoader("ovlab_reports_standard", "report_assets/templates")
-    else:
-        loader = DictLoader({
-            "benchmark/run-v1.html": (profile.local_template_root / "run-v1.html").read_text(encoding="utf-8"),
-            "benchmark/task-v1.html": (profile.local_template_root / "task-v1.html").read_text(encoding="utf-8"),
-        })
-    environment = Environment(
-        loader=loader,
-        autoescape=select_autoescape(enabled_extensions=("html",), default_for_string=True),
-        undefined=StrictUndefined,
-    )
-    try:
-        template = environment.get_template(template_name)
-        return template.render(model=model, profile=profile.document(), charts=charts, task=task, task_links=task_links or {})
-    except Exception as exc:
-        raise ReportingRendererError(f"offline HTML renderer failed for {template_name}: {exc}") from exc

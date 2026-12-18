@@ -29,15 +29,6 @@ url = "https://files.pythonhosted.org/packages/04/59/a639c0e136441ee91a65b56fdf8
 sha256 = "d7e5c9973aa04c95650c96e5f5ad865fbf42d62079163ecfab1e01cbc2504c22"
 
 [[packages]]
-name = "jinja2"
-version = "3.1.6"
-[[packages.wheels]]
-name = "jinja2-3.1.6-py3-none-any.whl"
-url = "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl"
-[packages.wheels.hashes]
-sha256 = "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
-
-[[packages]]
 name = "kiwisolver"
 version = "1.5.0"
 [[packages.wheels]]
@@ -45,15 +36,6 @@ name = "kiwisolver-1.5.0-cp310-cp310-manylinux_2_12_x86_64.manylinux2010_x86_64.
 url = "https://files.pythonhosted.org/packages/f1/0e/ba4ae25d03722f64de8b2c13e80d82ab537a06b30fc7065183c6439357e3/kiwisolver-1.5.0-cp310-cp310-manylinux_2_12_x86_64.manylinux2010_x86_64.whl"
 [packages.wheels.hashes]
 sha256 = "62f59da443c4f4849f73a51a193b1d9d258dcad0c41bc4d1b8fb2bcc04bfeb22"
-
-[[packages]]
-name = "markupsafe"
-version = "3.0.3"
-[[packages.wheels]]
-name = "markupsafe-3.0.3-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
-url = "https://files.pythonhosted.org/packages/af/cd/ce6e848bbf2c32314c9b237839119c5a564a59725b53157c856e90937b7a/markupsafe-3.0.3-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
-[packages.wheels.hashes]
-sha256 = "f42d0984e947b8adf7dd6dde396e720934d12c506ce84eea8476409563607591"
 
 [[packages]]
 name = "matplotlib"

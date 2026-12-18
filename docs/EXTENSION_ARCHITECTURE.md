@@ -183,12 +183,10 @@ This subprocess test complements a clean installed/image gate. The general test
 launcher intentionally includes local source roots for development, so it cannot
 alone establish package completeness.
 
-`ovlab-tester` supplies the lightweight pytest/NumPy environment; it does not
-include the Jinja2/matplotlib dependencies needed by the report/export smoke.
-Use an existing reporting-capable environment for that gate (the local
-`/home/kony/miniconda3/envs/openvla-quic/bin/python` is available during this
-migration), or the isolated reporting image. Do not silently install dependencies
-into a user's environment. Test invocations set `PYTHONDONTWRITEBYTECODE=1`, disable
+`ovlab-tester` supplies pytest and NumPy for dashboard and compact SVG
+export smoke tests. Run the PNG/PDF cases with the report module's
+`figures` extra or the isolated reporting image. Only the Matplotlib cases
+should skip in a minimal environment. Test invocations set `PYTHONDONTWRITEBYTECODE=1`, disable
 the pytest cache provider and use explicitly owned temporary paths under `/tmp`.
 
 ## Smoke verification checklist

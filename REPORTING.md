@@ -23,17 +23,17 @@ The current YAML or JSON experiment workflow writes
 `runs/<experiment-id>/{train,evaluate}/<node-path>/<run-id>/` and
 `exports/<experiment-id>/{train,evaluate}/<node-path>/`. Each experiment has a
 lightweight navigable `exports/<experiment-id>/index.html`; each completed node
-has `isolated/` data and one complete `interactive/` HTML report. Parents with
-multiple completed child branches also get `grouped/` comparisons. There is no
+has `isolated/` data and an `html/` dashboard when reporting is enabled. Parents
+with multiple completed child branches also get `grouped/` comparisons. There is no
 public `derived/` directory for these new experiment-scoped reports. The
 [experiment workflow guide](docs/EXPERIMENT_WORKFLOW.md) describes the JSON
 schema, commands, inheritance and comparison rules.
 
-The paths and `derived` commands in the remaining sections document legacy
-standalone `train`, `eval`, `report` and `export` calls. Existing legacy outputs
-remain readable and are not moved by the experiment workflow.
+Standalone reports use separate category directories. Verification also
+recognizes historical `derived/` and `interactive/` builds in their original
+locations.
 
-## Legacy standalone storage contract
+## Standalone storage contract
 
 The recommended host workspace is outside the source repository:
 
@@ -46,11 +46,11 @@ The recommended host workspace is outside the source repository:
     ├── evaluate/
     │   ├── grouped/     # explicitly selected comparison exports
     │   ├── isolated/    # per-run publication exports
-    │   ├── derived/     # regenerable evaluation HTML reports
-    │   └── interactive/ # offline graphical report companions
+    │   └── html/        # evaluation dashboards
     └── train/
-        ├── derived/     # regenerable training HTML reports
-        └── interactive/ # offline graphical training reports
+        ├── grouped/     # training comparisons
+        ├── isolated/    # training exports
+        └── html/        # training dashboards
 ```
 
 New generated outputs are separated by run type under `exports/train/` and
@@ -83,7 +83,7 @@ explicitly:
 ```yaml
 reporting:
   enabled: true
-  profile: libero-task-default
+  config: module://reports-standard/report/evaluation.yaml
   on_task_finalize: true
   on_run_finalize: true
   failure_policy: warn
@@ -92,8 +92,8 @@ reporting:
 In Docker deployment, the benchmark process only finalizes the canonical run.
 After benchmark and policy teardown, the orchestrator starts the dedicated
 `ovlab-reporting` image and hands it the single new run ID. That container mounts
-`runs/` read-only and atomically publishes the complete HTML report, interactive
-dashboard and isolated run export under `exports/`.
+`runs/` read-only and atomically publishes the interactive HTML dashboard
+and isolated run export under `exports/`.
 
 `reporting.enabled: false` skips the HTML report but retains the automatic
 isolated export. The historical task-finalization fields remain accepted for
@@ -143,7 +143,7 @@ RUN_HASH=fd24dff0
 
 ./ovlab report publish \
   --run "$RUN_ID" \
-  --profile libero-task-default
+  --config module://reports-standard/report/evaluation.yaml
 ```
 
 All benchmark report and export selectors accept either `RUN_ID` or the
@@ -157,64 +157,48 @@ Generate a task-scoped report when investigating one task:
 ./ovlab report publish \
   --run "$RUN_ID" \
   --task libero-10-0-2ef7121ebcbf \
-  --profile libero-task-default
+  --config module://reports-standard/report/evaluation.yaml
 ```
 
 The command returns both the generated report and isolated export. In JSON,
-the report directory and deterministic `derived_build_id` are under `result.report`.
+the report directory `output` and deterministic `build_id` are under `result.report`.
 Add `--json` for automation:
 
 ```bash
 ./ovlab report publish \
   --run "$RUN_ID" \
-  --profile libero-task-default \
+  --config module://reports-standard/report/evaluation.yaml \
   --json
 ```
 
-An unchanged source run, profile, template bundle, and renderer version reuse
-the same build instead of creating a semantically duplicate report.
+A build is reused when the canonical evidence, normalized settings, module
+assets and rendering environment match. Changes to dashboard assets or the
+selected export backend create a new derived identity.
 
 ## Report output layout
 
-Reports are stored by canonical run ID, profile, and deterministic build ID:
+The standard provider writes one interactive HTML report per build. Standalone
+evaluation and training reports share this layout.
 
 ```text
-exports/evaluate/derived/<run-id>/<profile-id>/
+exports/<evaluate-or-train>/html/<run-id>/
 ├── latest.json
-└── <derived-build-id>/
+└── <build-id>/
     ├── index.html
     ├── report.json
+    ├── model.json
     ├── manifest.json
-    ├── assets/
-    │   ├── style.css
-    │   └── charts/*.svg
-    └── tasks/<task-key>/index.html
+    ├── assets/dashboard.{css,js}
+    ├── data/model.js
+    ├── data/episodes/<episode-key>.js   # evaluation
+    ├── tasks/<task-key>/index.html      # evaluation
+    └── data/training.js                 # training
 ```
 
-Open `index.html` directly in a browser. Reports are self-contained and do not
-use a CDN, external font, analytics service, or remote JavaScript. Episode video
-links are relative links to the canonical MP4 files under the sibling `runs/`
-tree, so keep `runs/` and `exports/` under the same data root when moving them.
-
-Charts are self-contained interactive SVG documents with labeled X/Y axes and
-units. Hover or move the pointer over the plot for the nearest displayed sample
-and exact values, use the mouse wheel for horizontal zoom, drag to pan, and
-double-click to restore the full range. The action chart shows all seven
-canonical applied-action components. The SVG remains readable as a static chart
-when scripting is disabled.
-
-Each chart is followed by a descriptive-statistics table computed from the full
-canonical series, not from the downsampled display points. Tables record task and
-episode scope, series, unit, finite `n`, non-finite count, minimum, P05, median,
-mean, sample standard deviation, P95, and maximum. Sample standard deviation is
-reported as unavailable for `n < 2`; the exact population and quantile semantics
-are preserved in `report.json`.
-
-Task pages also expand canonical action and system metric aggregates into
-statistical columns (valid/excluded/unavailable counts, minimum, median, mean,
-sample standard deviation and maximum). Aggregate mappings are retained in
-`report.json` for machine use but are not printed as JSON/Python literals in the
-HTML report.
+Open `index.html` directly in a browser. Reports work offline. For episode
+video links, keep `runs/` and `exports/` under the same data root when moving
+them. The dashboard JSON is in `report.json`. The complete evidence model in
+`model.json` includes the statistics computed from full recorded series.
 
 The run outcome section reports both success rate and its complete complement as
 `Non-success`. It also lists canonical terminal-state counts and one row per
@@ -228,40 +212,15 @@ verification.
 
 ## Interactive dashboards
 
-The `report publish` and `train report` commands
-generate both report variants automatically. Their JSON result includes
-`interactive_output`, `interactive_build_id`, and `interactive_integrity`.
-
-```text
-exports/
-├── evaluate/interactive/<run-id>/<profile-id>/
-│   ├── latest.json
-│   └── <interactive-build-id>/
-│       ├── index.html
-│       ├── report.json
-│       ├── manifest.json
-│       ├── assets/dashboard.{css,js}
-│       ├── data/episodes/<episode-key>.js
-│       └── tasks/<task-key>/index.html
-└── train/interactive/<training-run-id>/system-performance/
-    ├── latest.json
-    └── <interactive-build-id>/
-        ├── index.html
-        ├── report.json
-        ├── manifest.json
-        ├── assets/dashboard.{css,js}
-        └── data/training.js
-```
-
-Open `interactive_output/index.html` directly in a browser. The report works
-without a web server or network access. The overview loads only summary data;
-select an episode and choose **Load run details**, or use **Open run** in the
-episode table, to load that episode's complete evidence. Task pages use the same
+Use the returned `output` directory under `result.report` for `report publish`
+or under `result` for `train report`. The overview loads only summary data.
+To inspect an evaluation, select an episode and choose **Load run details**,
+or use **Open run** in the episode table. Task pages use the same
 on-demand loading. Training dashboards load batch evidence and metric series
 when **Load training results** is selected. Large tables show 100 rows at a time
 with controls for navigating every recorded row. `report.json` retains the
 complete dashboard evidence. Keep the `data/` directory with the report when
-moving it. Sidebar links lead to task dashboards and the existing HTML reports.
+moving it. Sidebar links lead to task dashboards and recorded evidence.
 
 Dashboards show counts for the full run, a graphical input → model → output
 flow, actual batch and record evidence, searchable hyperparameters, and charts
@@ -274,7 +233,7 @@ Observations, prediction calls, predicted actions and executed actions have
 separate counts. A policy call is one observation; it does not claim knowledge
 of an unrecorded internal model tensor batch.
 
-Both the interactive and derived reports highlight recorded settings alongside
+Dashboards highlight recorded settings alongside
 their source fields: evaluation includes policy, checkpoint, precision,
 quantization, seed and action execution; training includes the dataset,
 adaptation method, batch, learning rate, objective and parameter counts. A
@@ -306,41 +265,28 @@ counts or fabricated samples. Robot task success is shown for eval; train
 reports show loss and action-token accuracy, with robot task success unavailable.
 A single eval episode has a binary outcome rather than a statistical rate.
 
-Dashboard builds have deterministic identities and file manifests. Existing
-`report verify` and `train report --verify` commands also verify the companion
-dashboard for new builds, including missing, extra and modified files. Previous
-HTML builds remain verifiable without a dashboard. Keep each category’s `derived/` and `interactive/` directories together when
-relocating reports.
+Verification checks the dashboard and its data files together. Keep each
+historical build in its original directory structure for verification.
 
 ## Verify a report
 
-Verify the latest build for a run/profile:
+Verify the latest build for a run:
 
 ```bash
-./ovlab report verify \
-  --run "$RUN_ID" \
-  --profile libero-task-default
+./ovlab report verify --run "$RUN_ID"
 ```
 
 Verify an exact immutable derived build:
 
 ```bash
-./ovlab report verify \
-  --run "$RUN_ID" \
-  --profile libero-task-default \
+./ovlab report verify --run "$RUN_ID" \
   --build DERIVED_BUILD_ID \
   --json
 ```
 
-Verification checks:
-
-- the canonical run or task checksums used to build the report;
-- the deterministic build identity;
-- the report manifest payload checksum;
-- every generated HTML, JSON, CSS, and SVG checksum and size;
-- missing or unexpected files;
-- internal asset and canonical-video links;
-- absence of external URLs in generated HTML.
+Verification checks the canonical source inventory, build identity, context
+and manifest checksums. It compares all generated files against the recorded
+sizes and checksums and detects missing or unexpected files.
 
 Any mismatch exits with code `7`. Do not repair a failed verification by editing
 the derived build. Remove or archive the damaged derived build and regenerate it
@@ -348,7 +294,7 @@ from the still-valid canonical run.
 
 ## Report contents and interpretation
 
-The built-in `libero-task-default` profile includes:
+The built-in `standard` profile includes:
 
 - experiment, policy, benchmark, run status, and configuration hashes;
 - task instruction, episode seed, initial-state identity, and terminal status;
@@ -393,7 +339,7 @@ checkpoint finalizer succeeds. The commands above regenerate or verify it
 without starting a trainer.
 
 Output is stored under
-`exports/train/derived/<training-run-id>/system-performance/<build-id>/`. Training
+`exports/train/html/<training-run-id>/<build-id>/`. Training
 reports show optimizer-step VRAM tracking and peaks, exact total/trainable/
 frozen/adapter counts, step duration and loss statistics, and estimated GFLOPs
 per optimizer step and in total. The estimator is the documented dense-model
@@ -403,34 +349,39 @@ to measure Tensor Core utilization, optimizer work, vision preprocessing or
 gradient-checkpoint recomputation. See [`TRAINING.md`](TRAINING.md) for the
 canonical training evidence contract.
 
-## Report profiles and templates
+## Report profiles and settings
 
-The built-in profile uses schema `ovlab.report-profile/v1`. The default
-highlighted parameters are separate JSON documents for evaluation and training:
+The `reports-standard` provider supplies the `standard` presentation profile
+and its assets under `modules/reports-standard/src/ovlab_reports_standard/report_assets/`.
 
 ```text
-code/apps/runner/src/ovlab_runner/report_assets/
-├── profiles/libero-task-default.yaml
-├── profiles/evaluate-key-parameters.json
-├── profiles/train-key-parameters.json
-├── templates/benchmark/run-v1.html
-├── templates/benchmark/task-v1.html
-└── static/style.css
+profiles/standard.yaml
+profiles/evaluate-key-parameters.json
+profiles/train-key-parameters.json
+static/dashboard.css
+static/dashboard.js
 ```
 
-A local evaluation profile may be passed as a YAML or JSON path:
+Use `--config` to select a report module configuration. For example, save the
+following as `configs/local/reporting/compact.yaml`.
+
+```yaml
+extends: module://reports-standard/report/evaluation.yaml
+id: compact-evaluation
+settings:
+  figure_backend: svg
+  presentation:
+    options:
+      include_raw_provenance: true
+```
 
 ```bash
-./ovlab report publish \
-  --run "$RUN_ID" \
-  --profile configs/local/my-report-profile.yaml
+./ovlab report publish --run "$RUN_ID" --config configs/local/reporting/compact.yaml
 ```
 
-Local profile and template paths are resolved beneath the profile directory.
-Path traversal, unsupported builders, unknown fields, executable YAML, and
-remote templates are rejected. Keep reusable portable profiles in the
-repository and machine-specific experiments in the gitignored `configs/local/`
-tree.
+The standard provider accepts declarative sections, chart builders and
+display options. Remove `settings.presentation.template` from older overrides.
+The provider rejects template paths and executable expressions.
 
 ### Highlighted parameters
 
@@ -444,36 +395,20 @@ zero and `false` are retained. Source paths are declarative lookups, not code.
 The complete underlying evidence and other settings remain available in the
 interactive report.
 
-For example, copy the default files into a local configuration directory and
-edit them without changing Python:
+Copy the contents of the relevant default JSON document into
+`settings.presentation.key_parameters` for evaluation or
+`settings.training_key_parameters` for training. Supply the document inline.
+Allowed evaluation sources are `plan.json`, `connection.json` and computed
+`report.json`. Training sources are `training-plan.json`, `result.json`,
+`manifest.json` and `data-flow.json`.
 
 ```bash
-mkdir -p configs/local/reporting
-cp code/apps/runner/src/ovlab_runner/report_assets/profiles/libero-task-default.yaml configs/local/reporting/evaluation-profile.json
-cp code/apps/runner/src/ovlab_runner/report_assets/profiles/evaluate-key-parameters.json configs/local/reporting/evaluate-key-parameters.json
-cp code/apps/runner/src/ovlab_runner/report_assets/profiles/train-key-parameters.json configs/local/reporting/train-key-parameters.json
+./ovlab train report --run "$TRAINING_RUN_ID" --config module://reports-standard/report/training.yaml
+./ovlab train report --run "$TRAINING_RUN_ID" --verify --build BUILD_ID
 ```
 
-Set a distinct `id` such as `my-evaluation` and add
-`"key_parameters": "evaluate-key-parameters.json"` to the copied JSON
-evaluation profile, then adjust its parameter file. A distinct ID keeps its
-latest-build pointer separate from the built-in profile. The reference must
-remain within the profile directory. Alternatively, place the parameter
-document inline as the profile's `key_parameters` object. Then select it:
-
-```bash
-./ovlab report publish --run "$EVALUATION_RUN_ID" --profile configs/local/reporting/evaluation-profile.json
-./ovlab report verify --run "$EVALUATION_RUN_ID" --profile configs/local/reporting/evaluation-profile.json
-./ovlab train report --run "$TRAINING_RUN_ID" --parameters configs/local/reporting/train-key-parameters.json
-./ovlab train report --run "$TRAINING_RUN_ID" --parameters configs/local/reporting/train-key-parameters.json --verify
-```
-
-With Docker reporting, training parameter files must be under `configs/`
-(`OVLAB_CONFIGS_ROOT` if overridden). Evaluation sources are `plan.json`,
-`connection.json` and computed `report.json`; training sources are
-`training-plan.json`, `result.json`, `manifest.json` and `data-flow.json`.
-Custom configuration is recorded in the report identity: changing it creates
-a distinct build. Verify a customized build with the same configuration.
+The normalized settings participate in the build identity. Verification
+reads the stored manifest and requires no current renderer configuration.
 
 ## Isolated and grouped exports
 
@@ -711,7 +646,7 @@ docker compose \
   -f deploy/compose/compose.yaml \
   --profile reporting \
   run --rm reporting \
-  report verify --run "$RUN_ID" --profile libero-task-default --build DERIVED_BUILD_ID
+  report verify --run "$RUN_ID" --build DERIVED_BUILD_ID
 ```
 
 Generate and verify a grouped export:
@@ -755,16 +690,16 @@ with code `4`.
 
 ### Configuration or profile is rejected
 
-Unknown keys, invalid schemas, unsafe paths, or unsupported templates exit with
-code `3`. Validate that the report profile uses `ovlab.report-profile/v1`, the
-export kind is `isolated` or `grouped`, and every name is portable.
+Check that the selected report configuration names a registered provider
+and profile. The standard provider validates the presentation against
+`ovlab.report-profile/v1` and rejects unknown keys and unsafe identifiers.
 
 ### Renderer dependency is unavailable
 
-Local report generation requires the locked Jinja2 renderer and PDF generation
-requires the locked Matplotlib backend. Use the production reporting container
-when the host Python environment does not contain them. Renderer failures exit
-with code `6` and do not affect the benchmark result.
+Use `settings.figure_backend: svg` for compact exports with NumPy. For PNG/PDF
+downloads and extended plots, use the reporting image or the module's
+`figures` extra. The dashboard uses packaged CSS and JavaScript.
+Renderer failures leave canonical benchmark results intact.
 
 ### Integrity verification fails
 
@@ -783,7 +718,7 @@ canonical `video.json`, then run `ovlab report verify` for the affected build.
 Before sharing a result:
 
 1. run `ovlab run RUN_ID --verify` on every canonical source run;
-2. regenerate the report from its profile or the export from its template and selection;
+2. regenerate the report or export with its selected module configuration and source runs;
 3. retain the derived report build ID where applicable;
 4. run `ovlab report verify` with that build ID or `ovlab export verify` with the export kind and name;
 5. confirm that source run IDs and checksums appear in the report manifest or export metadata;

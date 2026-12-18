@@ -424,12 +424,28 @@ def test_interrupted_partial_run_renders_available_evidence(tmp_path):
     assert "assets/dashboard.js" in task_html
 
 
-def test_isolated_episode_and_run_exports_are_readable_atomic_units(tmp_path):
+@pytest.fixture(params=("svg", "matplotlib"))
+def figure_backend(request):
+    if request.param == "matplotlib":
+        pytest.importorskip("matplotlib", minversion="3.10")
+    return request.param
+
+
+def _assert_figure_backend(target, metadata, backend):
+    manifest = json.loads((target / "manifest.json").read_text())
+    assert manifest["identity_inputs"]["config"]["figure_backend"] == backend
+    assert metadata["figure_backend"] == backend
+    assert any("compact SVG" in item for item in metadata["omitted_figures"]) == (backend == "svg")
+    formats = {Path(item["path"]).suffix for item in manifest["files"]} & {".png", ".pdf", ".svg"}
+    assert formats == ({".svg"} if backend == "svg" else {".png", ".pdf"})
+
+
+def test_isolated_episode_and_run_exports_are_readable_atomic_units(tmp_path, figure_backend):
     runs, exports = tmp_path / "runs", tmp_path / "exports"
     run_id, _ = _canonical_run(runs, name="isolated", rollouts=2, alternating=True)
     model = build_report_model(runs / run_id)
     episode_id = model["tasks"][0]["episodes"][0]["episode_id"]
-    engine = ReportFixture(runs, exports)
+    engine = ReportFixture(runs, exports, settings={"figure_backend": figure_backend})
 
     episode_result = engine.generate_isolated(run_id, episode_id=episode_id)
     target = Path(episode_result["output"])
@@ -438,15 +454,20 @@ def test_isolated_episode_and_run_exports_are_readable_atomic_units(tmp_path):
     assert metadata["export_type"] == "isolated"
     assert metadata["source"]["scope"] == "episode"
     assert metadata["source"]["episodes"] == [episode_id]
+    _assert_figure_backend(target, metadata, figure_backend)
     _assert_isolated_page_covers_export(target, metadata)
     assert set(metadata) >= {"source", "experiment", "model", "checkpoint", "config", "template", "datetime"}
     assert len(list((target / "episodes/tables").glob("*__statistics.csv"))) == 1
     assert len(list((target / "episodes/tables").glob("*__timeseries.csv"))) == 1
     assert len(list((target / "episodes/tables").glob("*__action-metrics.csv"))) == 1
-    assert list((target / "episodes/figures").glob("*__actions-over-time.png"))
-    assert list((target / "episodes/figures").glob("*__actions-over-time.pdf"))
-    assert list((target / "episodes/figures").glob("*__action-metrics.png"))
-    assert list((target / "episodes/figures").glob("*__action-metrics.pdf"))
+    figures = target / "episodes/figures"
+    if figure_backend == "svg":
+        assert list(figures.glob("*__actions-over-time.svg"))
+        assert list(figures.glob("*__inference-latency.svg"))
+    else:
+        for extension in ("png", "pdf"):
+            assert list(figures.glob(f"*__actions-over-time.{extension}"))
+            assert list(figures.glob(f"*__action-metrics.{extension}"))
     assert not (target / "overview").exists()
     assert (target / "manifest.json").is_file() and not (target / "export.json").exists()
 
@@ -455,16 +476,19 @@ def test_isolated_episode_and_run_exports_are_readable_atomic_units(tmp_path):
     metadata = json.loads((target / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["source"]["scope"] == "run"
     assert len(metadata["source"]["episodes"]) == 2
+    _assert_figure_backend(target, metadata, figure_backend)
     _assert_isolated_page_covers_export(target, metadata)
     assert (target / "overview/tables/episode-summary.csv").is_file()
     assert (target / "overview/tables/descriptive-statistics.csv").is_file()
     assert (target / "overview/tables/metric-summary.csv").is_file()
     assert (target / "overview/tables/action-metrics-by-episode.csv").is_file()
     assert (target / "overview/tables/action-metrics-summary.csv").is_file()
-    assert (target / "overview/figures/success-by-task.png").is_file()
-    assert (target / "overview/figures/action-boxplots.pdf").is_file()
-    assert (target / "overview/figures/action-metrics-by-episode.png").is_file()
-    assert (target / "overview/figures/action-metrics-by-task.pdf").is_file()
+    if figure_backend == "svg":
+        assert (target / "overview/figures/episode-outcomes.svg").is_file()
+    else:
+        for name in ("success-by-task", "action-boxplots", "action-metrics-by-episode", "action-metrics-by-task"):
+            assert (target / f"overview/figures/{name}.png").is_file()
+            assert (target / f"overview/figures/{name}.pdf").is_file()
     with (target / "overview/tables/action-metrics-by-episode.csv").open(newline="") as stream:
         action_rows = list(csv.DictReader(stream))
     assert {row["metric_id"] for row in action_rows} == {
@@ -637,24 +661,28 @@ def test_standard_report_rejects_unknown_template_and_executable_builder():
             plugin.normalize_config({"presentation": presentation}, "report")
 
 
-def test_grouped_explicit_reports_preserve_tables_figures_and_stable_order(tmp_path):
+def test_grouped_explicit_reports_preserve_tables_figures_and_stable_order(tmp_path, figure_backend):
     runs = tmp_path / "runs"
     first, _ = _canonical_run(runs, name="group-one", rollouts=2, alternating=True)
     second, _ = _canonical_run(runs, name="group-two", rollouts=2, alternating=True)
-    publisher = ReportFixture(runs, tmp_path / "exports")
+    publisher = ReportFixture(runs, tmp_path / "exports", settings={"figure_backend": figure_backend})
     generated = publisher.generate_grouped("comparison", run_ids=[second, first])
     target = Path(generated["output"])
     metadata = json.loads((target / "metadata.json").read_text())
     assert metadata["source"]["runs"] == sorted([first, second])
     assert metadata["source"]["selection"]["mode"] == "manual"
+    _assert_figure_backend(target, metadata, figure_backend)
     for table in ("run-summary", "episode-summary", "descriptive-statistics", "metric-summary",
                   "action-metrics-by-episode", "action-metrics-summary"):
         assert (target / f"tables/{table}.csv").is_file()
-    for name in ("success-comparison", "task-success-heatmap", "inference-latency-boxplots",
-                 "inference-latency-ecdf", "success-latency-pareto", "terminal-outcome-composition",
-                 "action-metrics-by-run", "action-metrics-by-model"):
-        assert (target / f"figures/{name}.png").is_file()
-        assert (target / f"figures/{name}.pdf").is_file()
+    if figure_backend == "svg":
+        assert len(list((target / "figures").glob("*__episode-outcomes.svg"))) == 2
+    else:
+        for name in ("success-comparison", "task-success-heatmap", "inference-latency-boxplots",
+                     "inference-latency-ecdf", "success-latency-pareto", "terminal-outcome-composition",
+                     "action-metrics-by-run", "action-metrics-by-model"):
+            assert (target / f"figures/{name}.png").is_file()
+            assert (target / f"figures/{name}.pdf").is_file()
     with (target / "tables/action-metrics-summary.csv").open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert {row["scope"] for row in rows} == {"run", "model", "group"}

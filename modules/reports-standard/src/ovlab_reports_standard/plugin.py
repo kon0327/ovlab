@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 import hashlib
 import importlib.resources
+import json
 import math
 import re
 
@@ -25,20 +26,10 @@ _BUILDERS = (
 )
 _OPTIONS = ("show_units", "show_unavailable", "include_raw_provenance")
 _FIGURE_BACKENDS = ("auto", "matplotlib", "svg")
-_PRESENTATION = {
-    "schema_version": "ovlab.report-profile/v1",
-    "id": "standard",
-    "template": "benchmark/task-v1",
-    "sections": list(_SECTIONS),
-    "charts": [
-        {"id": "action_components", "builder": "action_timeseries"},
-        {"id": "inference_latency", "builder": "latency_distribution"},
-        {"id": "vram_tracking", "builder": "vram_timeseries"},
-        {"id": "estimated_compute", "builder": "estimated_compute_timeseries"},
-        {"id": "episode_outcomes", "builder": "episode_outcomes"},
-    ],
-    "options": {"show_units": True, "show_unavailable": True, "include_raw_provenance": False},
-}
+_PRESENTATION = json.loads(
+    importlib.resources.files("ovlab_reports_standard")
+    .joinpath("report_assets/profiles/standard.yaml").read_text(encoding="utf-8")
+)
 _METRICS = (
     ("task.success", "boolean", ("episode", "task")),
     ("task.success_rate", "ratio", ("task",)),
@@ -132,7 +123,7 @@ def _presentation(value, path):
     if not isinstance(value, Mapping) or set(value) - {*_PRESENTATION, "key_parameters"}:
         _error(path, "contains unsupported presentation settings")
     document = {**deepcopy(_PRESENTATION), **_plain(value, path)}
-    for field in ("schema_version", "id", "template"):
+    for field in ("schema_version", "id"):
         if document[field] != _PRESENTATION[field]:
             _error(f"{path}.{field}", f"must equal {_PRESENTATION[field]!r}")
     sections = document["sections"]

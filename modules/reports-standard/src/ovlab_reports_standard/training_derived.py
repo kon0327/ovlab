@@ -4,10 +4,6 @@ from __future__ import annotations
 
 import hashlib
 
-import html
-
-import json
-
 import math
 
 from pathlib import Path
@@ -19,16 +15,6 @@ from ovlab_runner.canonical_readers import read_json as _read_json, read_metrics
 from .key_parameters import training_parameters
 
 TRAINING_REPORT_SCHEMA = "ovlab.training-performance-report/v1"
-
-TRAINING_REPORT_MANIFEST_SCHEMA = "ovlab.training-performance-report-manifest/v1"
-
-TRAINING_REPORT_RENDERER = "ovlab-training-performance-html@1.2.0"
-
-def _canonical(value) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-def _digest(value) -> str:
-    return hashlib.sha256(_canonical(value)).hexdigest()
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -173,49 +159,3 @@ def _chart_model(model: dict[str, object]) -> dict[str, object]:
             "estimated_gflops_statistics": _descriptive_statistics(series["estimated_gflops"]),
         },
     }]}]}
-
-def _html(model: dict[str, object], chart_statistics: dict[str, dict[str, object]]) -> str:
-    counts = model["parameter_counts"]
-    system = model["system_metrics"]
-    parameter_groups = []
-    for group in model["key_parameters"]:
-        items = []
-        for item in group["items"]:
-            value = "Unavailable" if item["value"] is None else str(item["value"])
-            source = item["source"] or "Not recorded"
-            items.append(
-                '<div class="parameter-item"><dt>' + html.escape(item["label"]) + '</dt>'
-                '<dd class="parameter-value">' + html.escape(value) + '</dd>'
-                '<dd class="parameter-source">' + html.escape(source) + '</dd></div>'
-            )
-        parameter_groups.append(
-            '<div class="parameter-group"><h3>' + html.escape(group["title"]) + '</h3><dl>'
-            + ''.join(items) + '</dl></div>'
-        )
-    rows = []
-    for chart_id in ("vram_tracking", "estimated_compute"):
-        rows.append(
-            f'<h3>{html.escape(chart_id.replace("_", " ").title())}</h3>'
-            f'<object class="chart" type="image/svg+xml" data="assets/{chart_id}.svg"></object>'
-            '<table><thead><tr><th>Series</th><th>Unit</th><th>n</th><th>Min</th><th>Median</th><th>Mean</th><th>P95</th><th>Max</th></tr></thead><tbody>'
-            + "".join(
-                "<tr>" + "".join(f"<td>{html.escape(str(value))}</td>" for value in (
-                    row.get("series"), row.get("unit"), row.get("n"), row.get("minimum"),
-                    row.get("median"), row.get("mean"), row.get("p95"), row.get("maximum"),
-                )) + "</tr>"
-                for row in chart_statistics[chart_id]["rows"]
-            ) + "</tbody></table>"
-        )
-    estimator = system.get("compute_estimator")
-    estimator_html = "" if not isinstance(estimator, dict) else (
-        f'<p><strong>{html.escape(str(estimator.get("method")))}</strong>: '
-        f'<code>{html.escape(str(estimator.get("formula")))}</code>. '
-        f'{html.escape(str(estimator.get("qualification")))}</p>'
-    )
-    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OVLAB training performance {html.escape(str(model["training_run_id"]))}</title><style>
-body{{font-family:system-ui,sans-serif;background:#f2f4f7;color:#172033;margin:0}}main{{max-width:1180px;margin:auto;padding:28px}}section{{background:#fff;border:1px solid #d0d5dd;border-radius:10px;padding:18px;margin:16px 0}}table{{border-collapse:collapse;width:100%}}th,td{{border-bottom:1px solid #e4e7ec;padding:8px;text-align:left}}code{{overflow-wrap:anywhere}}.chart{{width:100%;height:430px}}.parameter-groups{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px;align-items:start}}.parameter-group{{border:1px solid #cfdaeb;border-top:3px solid #2563a6;border-radius:6px;background:#f7faff;padding:14px;min-width:0}}.parameter-group h3{{margin:0 0 10px}}.parameter-group dl{{margin:0}}.parameter-item{{border-top:1px solid #dbe5f0;padding:8px 0;overflow-wrap:anywhere}}.parameter-item dt{{font-size:13px;color:#465b71}}.parameter-item dd{{margin:2px 0 0}}.parameter-value{{font-weight:700;color:#174e8a;font-variant-numeric:tabular-nums}}.parameter-source{{color:#52677c;font:11px/1.4 ui-monospace,monospace}}section>table{{display:block;max-width:100%;overflow-x:auto}}
-</style></head><body><main><h1>OVLAB training performance report</h1><section><h2>Identity</h2><p><strong>Training run:</strong> <code>{html.escape(str(model["training_run_id"]))}</code><br><strong>Status:</strong> {html.escape(str(model["status"]))}<br><strong>Checkpoint:</strong> <code>{html.escape(str(model["checkpoint_id"]))}</code></p></section>
-<section><h2>Key parameters</h2><p>Recorded configuration and model details. Source paths beginning with run/ refer to canonical run evidence; unavailable values were not recorded.</p><div class="parameter-groups">{''.join(parameter_groups)}</div></section>
-<section><h2>Model complexity</h2><table><thead><tr><th>Total</th><th>Trainable</th><th>Frozen</th><th>Adapter</th><th>Trainable adapter</th></tr></thead><tbody><tr><td>{counts.get("total", "unavailable")}</td><td>{counts.get("trainable", "unavailable")}</td><td>{counts.get("frozen", "unavailable")}</td><td>{counts.get("adapter", "unavailable")}</td><td>{counts.get("trainable_adapter", "unavailable")}</td></tr></tbody></table></section>
-<section><h2>System telemetry</h2><p>VRAM source: {html.escape(str(system["vram_source"]))}; {html.escape(str(system["vram_qualification"]))}. Compute: {html.escape(str(system["compute_qualification"]))}.</p>{estimator_html}<p><strong>Peak allocated:</strong> {system.get("peak_allocated_bytes", "unavailable")} bytes · <strong>Peak reserved:</strong> {system.get("peak_reserved_bytes", "unavailable")} bytes · <strong>Estimated total:</strong> {system.get("estimated_total_gflops", "unavailable")} GFLOPs</p>{''.join(rows)}</section>
-<section><h2>Provenance</h2><p>Canonical training evidence is read-only. Full data, estimator formulas and source checksums are in <a href="report.json">report.json</a>.</p></section></main></body></html>'''
