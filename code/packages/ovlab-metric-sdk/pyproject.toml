@@ -12,7 +12,7 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-runtime = ["ovlab-metrics>=0.2.0"]
+runtime = ["ovlab-core>=0.2.0", "ovlab-metrics>=0.2.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
