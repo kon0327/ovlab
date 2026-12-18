@@ -14,12 +14,7 @@ from ovlab_core.artifact_identity import atomic_json
 from ovlab_execution_sdk import Endpoint, ExecutionCompatibilityError
 
 from .registry import with_registry
-
-
-class RolloutWorkersRequired(RuntimeError):
-    """A managed assembly-only invocation found unfinished units."""
-
-    exit_code = 76
+from .rollout_protocol import RolloutWorkersRequired, stable_backend
 
 
 def storage_mode(environment):
@@ -133,26 +128,6 @@ class RolloutLaunch:
         }
 
 
-def stable_backend(value):
-    """Keep immutable artifacts and site bindings, excluding only scheduler placement."""
-    try:
-        backend = json.loads(value)
-    except (ValueError, TypeError) as exc:
-        raise ExecutionCompatibilityError("invalid backend identity") from exc
-    if not isinstance(backend, dict):
-        raise ExecutionCompatibilityError("invalid backend identity")
-    backend.pop("scheduler_gpu", None)
-    return json.dumps(backend, sort_keys=True, separators=(",", ":"))
-
-
-def stable_handshake(handshake):
-    """Keep live and recorded TCP identities independent of scheduler placement."""
-    versions = dict(handshake["runtime_versions"])
-    if backend := versions.get("deployment_execution_backend"):
-        versions["deployment_execution_backend"] = stable_backend(backend)
-    return {**handshake, "runtime_versions": versions}
-
-
 def _bind_state(app, config, launch, prepared, *, initialize=False):
     from ovlab_core.contracts import RunId
     from ovlab_runner import FilesystemRolloutUnitStore, plan_rollout_units
@@ -239,9 +214,8 @@ def _run_worker(app, launch, config, output_root, local_profile, rank, indices):
                 runner.close()
 
 
-def _spawn_worker(root, environment, *args):
-    from .application import OvlabApplication
-    _run_worker(OvlabApplication(root, environment=environment), *args)
+def _spawn_worker(factory, root, environment, *args):
+    _run_worker(factory(root, environment=environment), *args)
 
 
 def _dispatch(app, launch, config, output_root, local_profile, pending):
@@ -250,7 +224,7 @@ def _dispatch(app, launch, config, output_root, local_profile, pending):
     try:
         for rank in range(min(len(launch.endpoints), len(pending))):
             process = ctx.Process(target=_spawn_worker, name=f"ovlab-rollout-{rank}",
-                args=(app.repository_root, dict(app.environment), launch, config, output_root, local_profile,
+                args=(type(app), app.repository_root, dict(app.environment), launch, config, output_root, local_profile,
                       rank, pending[rank::len(launch.endpoints)]))
             process.start()
             active[process.sentinel] = process

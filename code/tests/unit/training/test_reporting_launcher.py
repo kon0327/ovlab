@@ -36,8 +36,8 @@ print(json.dumps(sys.argv[1:]))
     python = binaries / "report-python"
     python.write_text(f"#!{sys.executable}\n" + """import sys
 from types import SimpleNamespace
-from ovlab_benchctl import report_launch
-report_launch.selected_launch_execution = lambda *args, **kwargs: (SimpleNamespace(document=lambda: {'provider':'module:report:fixture/report'}), {'report':{'image_id':'sha256:'+'a'*64}})
+from ovlab_benchctl import report_launch, report_requests
+report_requests.selected_launch_execution = lambda *args, **kwargs: (SimpleNamespace(document=lambda: {'provider':'module:report:fixture/report'}), {'report':{'image_id':'sha256:'+'a'*64}})
 raise SystemExit(report_launch.main(sys.argv[3:]))
 """)
     python.chmod(0o755)

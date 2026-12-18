@@ -15,8 +15,9 @@ from ovlab_core.artifact_identity import atomic_json
 from ovlab_policy_sdk.training_resume import TrainingPaused
 from ovlab_policy_sdk.training_support import append_jsonl, utc_now
 
-from .experiment_workflow import (
-    ExperimentExecutionError, ExperimentIntegrityError, ExperimentSpecError, ExperimentWorkflow, _spec_hash,
+from .experiment_workflow import ExperimentWorkflow
+from .workflow_plan import (
+    ExperimentExecutionError, ExperimentIntegrityError, ExperimentSpecError, _spec_hash,
 )
 
 _PLACEMENT = ("OVLAB_GPU_POOL", "OVLAB_ROLLOUT_WORKERS", "OVLAB_ROLLOUT_BLOCK_SIZE")

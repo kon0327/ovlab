@@ -137,7 +137,7 @@ def test_managed_process_is_reaped_on_benchmark_failure(tmp_path, monkeypatch):
 
 def test_neutral_benchmark_hook_does_not_require_legacy_container_declaration():
     from types import SimpleNamespace
-    from ovlab_benchctl.execution_bindings import benchmark_requirements
+    from ovlab_benchctl.benchmark_plugins import benchmark_requirements
     needs = RuntimeRequirements(gpu=False, transports=('tcp',))
     def forbidden(*args, **kwargs):
         pytest.fail('neutral plugin must not need a legacy container hook')

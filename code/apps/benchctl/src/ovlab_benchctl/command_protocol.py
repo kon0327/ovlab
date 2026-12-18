@@ -60,7 +60,7 @@ def classify(exc: BaseException) -> tuple[int, str]:
     if name == "KeyboardInterrupt":
         return ExitCode.INTERRUPTED, "interrupted"
     if name == "RolloutWorkersRequired":
-        from .rollout_coordinator import RolloutWorkersRequired
+        from .rollout_protocol import RolloutWorkersRequired
         return RolloutWorkersRequired.exit_code, "rollout_workers_required"
     if name in {"TrainingPaused", "WorkflowPaused"}:
         from ovlab_policy_sdk.training_resume import PAUSED_EXIT_CODE

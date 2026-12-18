@@ -160,7 +160,6 @@ def _deployment_options(app, execution, local_profile):
 def worker_gpu_required(app, owner, resolved, local_profile):
     """Unassigned native workers must honor profile-specific GPU requirements."""
     from ovlab_runner.canonical_readers import plain
-    from .execution_bindings import benchmark_requirements
 
     plugin = type(owner.implementation)
     if (plugin.resolve_deployment is BenchmarkPlugin.resolve_deployment
@@ -173,7 +172,6 @@ def worker_gpu_required(app, owner, resolved, local_profile):
 
 
 def _worker_environment(owner, document, settings, options, device):
-    from .execution_bindings import benchmark_requirements
     from .plugin_mounts import validate_runtime_environment
 
     if owner.implementation.worker_placement_api is None:
@@ -229,3 +227,28 @@ def worker_runtime(app, prepared, config, local_profile, device, *, worker_count
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+
+
+def benchmark_requirements(owner, document, *, execution_profile, local_execution, devices, environment, deployment):
+    from ovlab_execution_sdk import RuntimeMount, RuntimeRequirements
+    from .plugin_mounts import validate_runtime_environment, validate_runtime_mounts
+    # The plugin describes needs without knowing OVLAB's selected engine.
+    deployment = {key: value for key, value in deployment.items() if key not in {'execution','backend'}}
+    custom = call_benchmark(owner, 'execution_requirements', document,
+        execution_profile=execution_profile, local_execution=local_execution, devices=devices,
+        environment=environment, deployment=deployment)
+    if custom is None:
+        runtime = call_benchmark(owner, 'resolve_deployment', document,
+            execution_profile=execution_profile, local_execution=local_execution, devices=devices,
+            environment=environment, deployment=deployment)
+        custom = RuntimeRequirements(gpu=runtime.requires_gpu, environment=runtime.environment,
+            mounts=tuple(RuntimeMount(m.source, m.target, m.read_only, m.required_files) for m in runtime.mounts))
+    else:
+        from ovlab_benchmarks import BenchmarkDeploymentSpec
+        declared = owner.descriptor['deployment']
+        runtime = BenchmarkDeploymentSpec(declared['role'], declared['image'], declared['image_env'])
+    if not isinstance(custom, RuntimeRequirements):
+        raise ConfigCompatibilityError('benchmark execution_requirements must return RuntimeRequirements')
+    validate_runtime_environment(custom.environment)
+    validate_runtime_mounts([{'source': m.source, 'target': m.target, 'required_files': list(m.required_files)} for m in custom.mounts], protect_tmp=False)
+    return runtime, custom

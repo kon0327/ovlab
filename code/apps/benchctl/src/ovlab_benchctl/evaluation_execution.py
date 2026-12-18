@@ -19,7 +19,8 @@ from .execution_bindings import policy_requirements
 from .execution_jobs import bind_job, run_job
 from .registry import with_registry
 from .strict_yaml import dumps
-from .rollout_coordinator import RolloutLaunch, RolloutWorkersRequired, storage_mode
+from .rollout_coordinator import RolloutLaunch, storage_mode
+from .rollout_protocol import RolloutWorkersRequired
 
 
 def _try_assembly(rollout, request, policies, environment, binding):
@@ -237,7 +238,7 @@ class EngineEvaluation(EvaluationPreparation):
             from .wandb_tracking import track_run
             tracking=track_run('eval',run,self.environment)
             # Reporting remains a separate immutable batch job; its engine is independently selected.
-            from .report_launch import report_request
+            from .report_requests import report_request
             report_env={**self.environment,'OVLAB_RUNS_ROOT':str(runs),'OVLAB_EXPORTS_ROOT':str(exports)}
             if report:
                 selection,execution=report

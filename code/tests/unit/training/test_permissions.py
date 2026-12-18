@@ -157,8 +157,8 @@ def test_isolated_lifecycle_preserves_run_id_and_records_early_failure(tmp_path,
     monkeypatch.setattr(deployment, "_prepare_report_execution", lambda *args: (
         SimpleNamespace(document=lambda: {"provider": "module:report:fixture/report"}),
         {"report": {"image_id": "sha256:" + "b" * 64}}))
-    from ovlab_benchctl import report_launch
-    monkeypatch.setattr(report_launch, "selected_launch_execution", lambda *args, **kwargs:
+    from ovlab_benchctl import report_requests
+    monkeypatch.setattr(report_requests, "selected_launch_execution", lambda *args, **kwargs:
         (SimpleNamespace(document=lambda: {"provider":"module:report:fixture/report"}),
          {"report":{"image_id":"sha256:"+"b"*64}}))
     from ovlab_benchctl import training_plugins

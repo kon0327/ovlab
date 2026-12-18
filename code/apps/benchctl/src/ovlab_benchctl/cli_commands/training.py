@@ -80,10 +80,14 @@ def register(commands):
 def _train(args):
     app = shared.application()
     if args.train_command == "ablate":
+        deployment = None
+        if args.ablate_command == "run":
+            from ..training_deployment import TrainingDeployment
+            deployment = TrainingDeployment(app.repository_root, environment=app.environment)
         return app.train_ablate(
             args.suite, resolve=args.ablate_command != "validate",
             output=args.output if args.ablate_command in {"materialize", "run"} else None,
-            execute=args.ablate_command == "run",
+            deployment=deployment,
             fit_action_normalization=args.fit_action_normalization,
         )
     if args.train_command == "profiles":

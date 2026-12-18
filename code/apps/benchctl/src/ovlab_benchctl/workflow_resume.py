@@ -12,7 +12,7 @@ from pathlib import Path
 from ovlab_core.experiment_scope import ExperimentScope
 
 from .experiment_references import find_experiment
-from .experiment_workflow import (
+from .workflow_plan import (
     PLAN_SCHEMA, RESULT_SCHEMA, ExperimentExecutionError, ExperimentIntegrityError,
     ExperimentSpecError, _COMPONENTS, _MAX_WORKERS, _SAFE, _dependency_graph,
     _object_pairs, _spec_hash, _topological_steps, _write_json,

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
-from ovlab_benchctl.paired_comparison import read_rollout_evidence
+from ovlab_benchctl.rollout_evidence import read_rollout_evidence
 from ovlab_benchctl.rollout_budget import estimate_rollout_budget
 from ovlab_benchctl.strict_yaml import dumps
 from ovlab_core.contracts import TaskId

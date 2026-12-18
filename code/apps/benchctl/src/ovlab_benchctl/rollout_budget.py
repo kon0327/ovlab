@@ -17,7 +17,7 @@ from ovlab_runner.errors import ArtifactError
 from .strict_yaml import loads
 
 if TYPE_CHECKING:
-    from .paired_comparison import RolloutEvidence
+    from .rollout_evidence import RolloutEvidence
 
 
 def _mapping(value):
@@ -85,7 +85,7 @@ def estimate_rollout_budget(path: Path, *, pairs: int, evidence: RolloutEvidence
         raise ValueError("the rollout budget requires a positive integer pair count")
     path = Path(path).resolve()
     if evidence is None:
-        from .paired_comparison import read_rollout_evidence
+        from .rollout_evidence import read_rollout_evidence
         evidence = read_rollout_evidence(path)
 
     # Recheck just the consumed files against the already verified seal. The

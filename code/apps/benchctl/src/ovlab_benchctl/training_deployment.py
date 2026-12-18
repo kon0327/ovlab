@@ -18,7 +18,6 @@ from ovlab_policy_sdk.training_resume import PAUSED_EXIT_CODE, TrainingPaused, p
 from ovlab_policy_sdk.training_support import TrainingRunContext, append_jsonl, utc_now
 
 from .registry import with_registry
-from .application import OvlabApplication
 from .datasets import DatasetRequest, DatasetStore
 from .gpu_leases import lease_gpus, resolve_devices, slurm_allocation
 from .image_metadata import IMAGE_CONTRACT_LABEL
@@ -492,7 +491,7 @@ class TrainingDeployment:
         interactive_root.mkdir(exist_ok=True)
         if interactive_root.stat().st_uid == os.getuid():
             interactive_root.chmod(0o2770)
-        from .report_launch import report_request
+        from .report_requests import report_request
         from .execution_jobs import run_job
         report_environment={**self.environment,'OVLAB_RUNS_ROOT':str(self.runs_root),'OVLAB_EXPORTS_ROOT':str(exports_root),
             'OVLAB_MODEL_DATA_ROOT':str(self.model_data_root),'OVLAB_REPORT_SELECTION':json.dumps(selected_report.document()),

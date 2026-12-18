@@ -8,7 +8,8 @@ from helpers.contexts import make_run_context
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
 from ovlab_benchctl.application import OvlabApplication
 from ovlab_benchctl.cli import main
-from ovlab_benchctl.paired_comparison import compare_evaluation_runs, read_rollout_evidence
+from ovlab_benchctl.paired_comparison import compare_evaluation_runs
+from ovlab_benchctl.rollout_evidence import read_rollout_evidence
 from ovlab_benchctl.run_references import run_hash
 from ovlab_benchctl.strict_yaml import dumps
 from ovlab_runner import ArtifactError, DeterministicClock, ExperimentRunner, FilesystemRunArtifactStore, RunConfigurationSnapshot

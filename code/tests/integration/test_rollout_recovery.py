@@ -9,7 +9,7 @@ import pytest
 
 from helpers.metric_modules import standard_registry
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
-from ovlab_benchctl.paired_comparison import read_rollout_evidence
+from ovlab_benchctl.rollout_evidence import read_rollout_evidence
 from ovlab_benchctl.strict_yaml import dumps
 from ovlab_core.contracts import TaskId
 from ovlab_runner import (

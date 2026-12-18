@@ -960,7 +960,7 @@ class OvlabApplication:
         return {"schema_version": "ovlab.training-profiles/v1", "profiles": profiles}
 
     @with_registry
-    def train_ablate(self, suite, *, resolve=False, output=None, execute=False, fit_action_normalization=False):
+    def train_ablate(self, suite, *, resolve=False, output=None, deployment=None, fit_action_normalization=False):
         from .training_ablations import TrainingAblation
         from .training_profiles import TrainingPlanner
         path = self._config_path(suite)
@@ -977,9 +977,8 @@ class OvlabApplication:
                 "image_identity": self.environment.get("OVLAB_TRAINING_IMAGE_DIGEST", "unavailable"),
             }
         plan = ablation.plan(planner, **kwargs)
-        if execute:
-            from .training_deployment import TrainingDeployment
-            return ablation.run(Path(output), TrainingDeployment(self.repository_root, environment=self.environment), plan=plan)
+        if deployment is not None:
+            return ablation.run(Path(output), deployment, plan=plan)
         return ablation.materialize(Path(output), plan=plan) if output is not None else plan
 
     @with_registry

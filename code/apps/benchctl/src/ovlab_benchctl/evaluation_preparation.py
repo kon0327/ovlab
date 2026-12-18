@@ -66,7 +66,7 @@ class EvaluationPreparation(EvaluationPlanner):
         if profile and profile.get("provider") != str(owner.ref):
             raise EvaluationDeploymentError("execution profile belongs to a different benchmark provider")
         local = load(plan.local_profile) if plan.local_profile else {}
-        from .execution_bindings import benchmark_requirements
+        from .benchmark_plugins import benchmark_requirements
         runtime, needs = benchmark_requirements(owner, self._benchmark_document(plan),
             execution_profile=profile, local_execution=local.get("execution", {}),
             devices=local.get("devices", {"primary_gpu": "cuda:0"}), environment=self.environment,

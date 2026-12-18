@@ -8,7 +8,7 @@ def _check_handshake(identity, remote, policy_sha256, expected_backend):
     from ovlab_execution_sdk import Endpoint
     from ovlab_remote_policy.protocol import PROTOCOL_VERSION
     from ovlab_runner.canonical_readers import digest
-    from .rollout_coordinator import stable_backend, stable_handshake
+    from .rollout_protocol import stable_backend, stable_handshake
 
     handshake = stable_handshake(remote)
     transport = handshake.pop("transport")

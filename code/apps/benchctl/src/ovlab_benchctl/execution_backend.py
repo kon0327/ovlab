@@ -86,7 +86,7 @@ def remote_policy_adapter(root, reference, environment, *, config_root=None):
         raise ExecutionCompatibilityError('invalid execution backend provenance') from exc
     class ExecutionPolicyAdapter(RemotePolicyAdapter):
         def rollout_identity(self):
-            from .rollout_coordinator import stable_handshake
+            from .rollout_protocol import stable_handshake
             return stable_handshake(super().rollout_identity())
 
     return ExecutionPolicyAdapter(TcpPolicyClient(endpoint.host, endpoint.port), identity_validator=validate,

@@ -4,7 +4,8 @@ import socket
 
 import pytest
 
-from ovlab_benchctl.rollout_coordinator import RolloutLaunch, _worker_device, stable_backend
+from ovlab_benchctl.rollout_coordinator import RolloutLaunch, _worker_device
+from ovlab_benchctl.rollout_protocol import stable_backend
 from ovlab_execution_sdk import Endpoint, ExecutionCompatibilityError
 
 
@@ -106,7 +107,7 @@ def test_conflicting_coordinator_and_error_policy_cannot_start(env):
     assert not (launch.store / 'state.json').exists()
 
 
-def _lost_process(root, environment, launch, config, output_root, local_profile, rank, indices):
+def _lost_process(factory, root, environment, launch, config, output_root, local_profile, rank, indices):
     import os
     import time
     (root / f'worker-{rank}').write_text(json.dumps(indices))
