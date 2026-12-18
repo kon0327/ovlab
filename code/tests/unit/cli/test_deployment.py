@@ -751,15 +751,28 @@ def test_scoped_compose_run_publishes_exact_nested_canonical_path(tmp_path):
     assert runner.calls[-1]["env"]["OVLAB_EXPERIMENT_NODE"] == "model-a/task-1"
 
 
-def test_dry_run_has_no_docker_side_effects():
+def test_dry_run_has_no_docker_side_effects(monkeypatch):
+    from collections import Counter
+    from ovlab_benchctl.source_checks import PinnedCheckout
+
+    counts = Counter()
+    check = PinnedCheckout._check
+
+    def counted(self):
+        counts[self] += 1
+        check(self)
+
+    monkeypatch.setattr(PinnedCheckout, "_check", counted)
     runner = _Runner()
     deployment = ComposeDeployment(REPOSITORY, runner=runner)
     plan = deployment.plan(
         LORA, profile="openvla", renderer="egl", env_file=ENV_FILE,
         project_name="ovlab-test-plan",
     )
-
+    assert all(n == 2 for n in counts.values())
+    counts.clear()
     result = deployment.run(plan, dry_run=True)
+    assert all(n == 2 for n in counts.values())
 
     assert result["deployment"] == "docker-compose"
     assert result["side_effects_performed"] is False

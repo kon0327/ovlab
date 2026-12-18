@@ -16,6 +16,7 @@ import uuid
 from ovlab_core.contracts import OVLAB_VERSION
 from ovlab_core.experiment_scope import ExperimentScope
 
+from .source_checks import planning_sources
 from .policy_plugins import with_registry
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError
@@ -263,6 +264,7 @@ class OvlabApplication:
         return path.resolve(), load_training_profile(path, config_root=(self.repository_root / "experiments" if path.is_relative_to(self.repository_root / "experiments") else self.config_root))
 
     @with_registry
+    @planning_sources()
     def resolve(
         self, config: str | Path, *, mode: str = "descriptor",
         local_profile: str | Path | None = None,
@@ -981,6 +983,7 @@ class OvlabApplication:
         return ablation.materialize(Path(output), plan=plan) if output is not None else plan
 
     @with_registry
+    @planning_sources()
     def train_validate(self, profile, *, fit_action_normalization=False):
         from .training_identity import identity
         path, parsed = self._training_profile(profile)
@@ -997,6 +1000,7 @@ class OvlabApplication:
         }
 
     @with_registry
+    @planning_sources()
     def train_plan(self, profile, *, allow_dataset_download=False, fit_action_normalization=False):
         from .training_profiles import TrainingPlanner, with_fitted_action_normalization
         _, parsed = self._training_profile(profile)

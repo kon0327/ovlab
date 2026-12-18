@@ -8,31 +8,11 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 
 from .errors import ConfigReferenceError, ConfigCompatibilityError
 from .policy_plugins import registry_document
-
-_EXCLUDED = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".ovlab-source.json"}
-_GENERATED_METADATA_SUFFIXES = (".egg-info", ".dist-info")
-
-
-def _excluded_source_path(relative):
-    """Match generated source artifacts excluded from the Docker context."""
-    path = Path(relative)
-    if any(part in _EXCLUDED or part.endswith(_GENERATED_METADATA_SUFFIXES) for part in path.parts):
-        return True
-    if path.suffix in {".pyc", ".pyo"}:
-        return True
-    return "rollouts" in path.parts[:-1] and path.suffix == ".mp4"
-
-
-def _git(path, *args, check=True):
-    result = subprocess.run(["git", "-C", str(path), *args], text=True, capture_output=True)
-    if check and result.returncode:
-        raise ConfigReferenceError(f"Git source operation failed: {result.stderr.strip()}")
-    return result.stdout.strip()
+from .source_checks import excluded_source_path, git_output, uncommitted_files
 
 
 def tree_identity(path):
@@ -47,11 +27,11 @@ def tree_identity(path):
 
     for directory, dirs, files in os.walk(root, followlinks=False, onerror=unreadable):
         parent = Path(directory).relative_to(root)
-        dirs[:] = sorted(d for d in dirs if not _excluded_source_path(parent / d))
+        dirs[:] = sorted(d for d in dirs if not excluded_source_path(parent / d))
         names = sorted(files + [d for d in dirs if (Path(directory) / d).is_symlink()])
         for name in names:
             file = Path(directory) / name
-            if _excluded_source_path(file.relative_to(root)): continue
+            if excluded_source_path(file.relative_to(root)): continue
             relative = file.relative_to(root).as_posix()
             digest.update(relative.encode() + b"\0")
             if file.is_symlink():
@@ -106,8 +86,8 @@ def inspect_sources(repository_root, source_ids=None, *, registry=None, staged=F
         if content_path.is_dir():
             row.update(tree_identity(content_path))
             if source["kind"] == "git":
-                row.update(revision=_git(path, "rev-parse", "HEAD", check=False),
-                           dirty=bool(_uncommitted_files(path)))
+                row.update(revision=git_output(path, "rev-parse", "HEAD", check=False),
+                           dirty=bool(uncommitted_files(path)))
                 row["matches_commit"] = row["revision"] == source["commit"]
         rows.append(row)
     return rows
@@ -127,28 +107,15 @@ def _source_lock(root, name):
         yield
 
 
-def _uncommitted_files(path):
-    """Include Git-ignored files that our source snapshot would also include."""
-    changed = _git(path, "diff", "--name-only", "-z", "HEAD").split("\0")
-    untracked = _git(path, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
-    ignored = _git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0")
-    # Never discard tracked edits, including edits to files excluded from the
-    # build: a checkout of another revision must not overwrite local work.
-    return sorted({name for name in changed if name} | {
-        name for name in (*untracked, *ignored) if name and not _excluded_source_path(name)
-    })
-
-
-
 def _sync_git(root, name, source, offline, git_cache_root=None):
     path = _destination(root, name)
     if path.exists():
         if not path.is_dir() or not (path / ".git").exists():
             raise ConfigCompatibilityError(f"source destination is not a Git checkout: {path}")
-        origin = _git(path, "remote", "get-url", "origin")
+        origin = git_output(path, "remote", "get-url", "origin")
         if origin.removesuffix(".git").rstrip("/") != source["url"].removesuffix(".git").rstrip("/"):
             raise ConfigCompatibilityError(f"source {name} origin differs from registry; preserve or move {path} before syncing")
-        changes = _uncommitted_files(path)
+        changes = uncommitted_files(path)
         if changes:
             examples = ", ".join(repr(item) for item in changes[:5])
             suffix = f" (and {len(changes) - 5} more)" if len(changes) > 5 else ""
@@ -156,12 +123,12 @@ def _sync_git(root, name, source, offline, git_cache_root=None):
                 f"source {name} has local changes: {examples}{suffix}; "
                 "register it as a local source or preserve changes before syncing"
             )
-        if _git(path, "rev-parse", "HEAD") == source["commit"]: return
-        exists = _git(path, "cat-file", "-t", source["commit"], check=False) == "commit"
+        if git_output(path, "rev-parse", "HEAD") == source["commit"]: return
+        exists = git_output(path, "cat-file", "-t", source["commit"], check=False) == "commit"
         if not exists:
             if offline: raise ConfigReferenceError(f"source {name}@{source['commit']} is unavailable offline")
-            _git(path, "fetch", "--no-tags", "origin", source["commit"])
-        _git(path, "checkout", "--detach", source["commit"])
+            git_output(path, "fetch", "--no-tags", "origin", source["commit"])
+        git_output(path, "checkout", "--detach", source["commit"])
         return
     fetch_from = "origin"
     if offline:
@@ -177,7 +144,7 @@ def _sync_git(root, name, source, offline, git_cache_root=None):
             except ConfigReferenceError:
                 cached = None
         if (cached is None or not (cached / ".git").exists()
-                or _git(cached, "cat-file", "-t", source["commit"], check=False) != "commit"):
+                or git_output(cached, "cat-file", "-t", source["commit"], check=False) != "commit"):
             raise ConfigReferenceError(f"source {name}@{source['commit']} is unavailable offline; sync it first")
         # Consume immutable objects only. Dirty files in the development checkout
         # are neither copied nor modified by an isolated offline build.
@@ -185,11 +152,11 @@ def _sync_git(root, name, source, offline, git_cache_root=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=f".{Path(name).name}-", dir=path.parent))
     try:
-        _git(temporary, "init", "--quiet")
-        _git(temporary, "remote", "add", "origin", source["url"])
-        _git(temporary, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", fetch_from, source["commit"])
-        _git(temporary, "checkout", "--detach", source["commit"])
-        if _git(temporary, "rev-parse", "HEAD") != source["commit"]:
+        git_output(temporary, "init", "--quiet")
+        git_output(temporary, "remote", "add", "origin", source["url"])
+        git_output(temporary, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", fetch_from, source["commit"])
+        git_output(temporary, "checkout", "--detach", source["commit"])
+        if git_output(temporary, "rev-parse", "HEAD") != source["commit"]:
             raise ConfigCompatibilityError(f"source {name} resolved to an unexpected commit")
         tree_identity(temporary)
         temporary.rename(path)
@@ -226,7 +193,7 @@ def _sync_local(root, name, source):
     try:
         def ignore_generated(directory, names):
             relative = Path(directory).relative_to(original)
-            return {item for item in names if _excluded_source_path(relative / item)}
+            return {item for item in names if excluded_source_path(relative / item)}
 
         shutil.copytree(original, temporary, dirs_exist_ok=True, symlinks=True,
                         ignore=ignore_generated)

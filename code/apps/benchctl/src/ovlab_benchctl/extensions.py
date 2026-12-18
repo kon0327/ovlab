@@ -19,6 +19,7 @@ from threading import RLock
 from urllib.parse import urlsplit
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
+from .source_checks import PinnedCheckout
 
 REGISTRY_SCHEMA = "ovlab.extensions/v1"
 MANIFEST_SCHEMA = "ovlab.extension/v1"
@@ -436,15 +437,7 @@ class ExtensionCatalog:
         if path.is_symlink() or (cache / "external").is_symlink():
             raise ConfigReferenceError("extension checkout cannot be a symlink")
         if path.is_dir():
-            from .plugin_sources import _git, _uncommitted_files
-            if not (path / ".git").exists():
-                raise ConfigCompatibilityError(f"extension cache is not a Git checkout: {path}")
-            origin = _git(path, "remote", "get-url", "origin")
-            normalize = lambda value: value.rstrip("/").removesuffix(".git")
-            if normalize(origin) != normalize(source["url"]):
-                raise ConfigCompatibilityError("cached extension origin differs from its registered source")
-            if _git(path, "rev-parse", "HEAD") != source["commit"] or _uncommitted_files(path):
-                raise ConfigCompatibilityError("cached extension differs from its pinned commit; register edited code as a local source")
+            PinnedCheckout(path, source["url"], source["commit"]).verify(reuse=not acquire)
             return path
         if not acquire:
             raise ConfigReferenceError(f"extension source {source['url']}@{source['commit']} has no cached manifest; acquire it explicitly")

@@ -417,7 +417,8 @@ def test_bundled_experiment_resolves_and_serves_without_git_or_source_inspection
     def no_inspection(*args, **kwargs):
         pytest.fail('a bundled worker must not inspect source trees or invoke Git')
 
-    monkeypatch.setattr(plugin_sources, '_git', no_inspection)
+    monkeypatch.setattr(plugin_sources, "git_output", no_inspection)
+    monkeypatch.setattr("ovlab_benchctl.source_checks.git_output", no_inspection)
     monkeypatch.setattr(plugin_identity, 'inspect_sources', no_inspection)
     captured = {}
 

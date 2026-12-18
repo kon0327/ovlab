@@ -13,6 +13,7 @@ import shutil
 import tempfile
 from typing import Iterator
 
+from .source_checks import excluded_source_path, planning_sources
 from .policy_plugins import with_registry
 
 from .schema import validate
@@ -51,18 +52,17 @@ def _sha256(path: Path) -> str:
 
 def _module_source_files(root):
     """Retain selected resources beside module controls, excluding generated files."""
-    from .plugin_sources import _excluded_source_path
     def unreadable(error):
         raise ValueError(f"module source cannot be read: {error.filename}") from error
     for directory, dirs, files in os.walk(root, followlinks=False, onerror=unreadable):
         parent = Path(directory)
-        dirs[:] = sorted(name for name in dirs if not _excluded_source_path((parent / name).relative_to(root)))
+        dirs[:] = sorted(name for name in dirs if not excluded_source_path((parent / name).relative_to(root)))
         for name in dirs:
             if (parent / name).is_symlink():
                 raise ValueError(f"module source cannot be a symlink: {parent / name}")
         for name in sorted(files):
             source = parent / name
-            if _excluded_source_path(source.relative_to(root)):
+            if excluded_source_path(source.relative_to(root)):
                 continue
             if source.is_symlink() or not source.is_file():
                 raise ValueError(f"module source must be a regular file: {source}")
@@ -174,11 +174,13 @@ class ConfigBundleBuilder:
         return resolved
 
     @with_registry
+    @planning_sources()
     def load_component(self, reference: str, expected_kind: str, *, validate_document: bool = True) -> dict[str, object]:
         """Resolve inheritance for host orchestration using only the stdlib."""
         return self._extends_closure(reference, expected_kind, set(), validate_document=validate_document)
 
     @with_registry
+    @planning_sources()
     def build(
         self, experiment: str, execution_profile: str | None, *, quantization: str | None = None,
         kind: str = "experiment", report_references: tuple[str, ...] = (),

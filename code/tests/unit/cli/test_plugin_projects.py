@@ -491,7 +491,7 @@ def test_image_controls_keep_git_identities_without_git_or_host_sources(project,
     shutil.rmtree(root / 'plugins/.cache')
     shutil.rmtree(source)
     shutil.rmtree(support)
-    monkeypatch.setattr('ovlab_benchctl.plugin_sources._git',
+    monkeypatch.setattr('ovlab_benchctl.source_checks.git_output',
                         lambda *args, **kwargs: pytest.fail('image control required Git'))
     baked = ExtensionCatalog.from_runtime_registry(image, resolved)
     assert baked.project_root('example-policy') == image / managed_source_relative(names[0])

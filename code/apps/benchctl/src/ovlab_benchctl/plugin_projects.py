@@ -61,8 +61,8 @@ def acquire_project(root, name, source, *, offline=False):
     source_id = f"plugin-{name}"
     project = cache / "external" / source_id
     if project.is_dir() and (project / "plugin.json").is_file():
-        from .plugin_sources import _git, _uncommitted_files
-        if _git(project, "rev-parse", "HEAD") != source["commit"] or _uncommitted_files(project):
+        from .source_checks import git_output, uncommitted_files
+        if git_output(project, "rev-parse", "HEAD") != source["commit"] or uncommitted_files(project):
             raise ConfigCompatibilityError(f"cached plugin {name} differs from its pinned commit; register edited code as a local project")
         return project
     if offline:

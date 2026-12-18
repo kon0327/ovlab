@@ -18,6 +18,7 @@ from .training_errors import (
     TrainingResourceError,
 )
 from .training_identity import canonical_json, identity
+from .source_checks import planning_sources
 from .policy_plugins import with_registry
 
 
@@ -207,6 +208,7 @@ class TrainingPlanner:
         return self._estimated_vram(profile)
 
     @with_registry
+    @planning_sources()
     def plan(self, profile: TrainingProfile, **options) -> dict[str, object]:
         from .training_plugins import backend_for_profile
         from .training_quantization import plan_quantizer

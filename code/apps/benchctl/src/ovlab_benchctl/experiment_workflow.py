@@ -28,6 +28,7 @@ from .strict_yaml import dumps, loads as load_yaml
 from .training_composition import load_training_document, load_training_profile
 from .training_profiles import TrainingProfile
 from .schema import validate
+from .source_checks import planning_sources
 from .policy_plugins import with_registry
 from ovlab_core.experiment_scope import ExperimentScope
 
@@ -486,6 +487,7 @@ class ExperimentWorkflow:
         return result
 
     @with_registry
+    @planning_sources()
     def plan(self, spec: str | Path, *, node: str | None = None, node_only=False,
              sequential=False, max_workers=None):
         if sequential and max_workers is not None:

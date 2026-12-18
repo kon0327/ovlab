@@ -19,6 +19,7 @@ from ovlab_runner import (
     MetricAvailabilityPolicy, TraceRecordingPolicy,
 )
 
+from .source_checks import planning_sources
 from .policy_plugins import with_registry
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
@@ -100,6 +101,7 @@ class ConfigResolver:
         return resolved
 
     @with_registry
+    @planning_sources()
     def load_component(self, reference: str, expected_kind: str) -> dict[str, Any]:
         """Load, inherit, and validate one root-relative component document."""
         if expected_kind == "experiment" and reference.startswith(("experiments/", "examples/")):
@@ -122,6 +124,7 @@ class ConfigResolver:
         return resolved
 
     @with_registry
+    @planning_sources()
     def resolve(
         self,
         experiment: str | Path,

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 
+from .source_checks import planning_sources, preview_sources
 from .policy_plugins import with_registry
 
 from .config_bundle import ConfigBundleBuilder
@@ -68,6 +69,7 @@ class ModelDeployment:
         self.state_root = self.data_root / "deployments"
 
     @with_registry
+    @planning_sources()
     def plan(self, target, *, quantization=None, port=None, offline=False, local_profile=None):
         path = resolve_config_path(target, self.repository_root, "deploy")
         config_root = self.repository_root / "configs"
@@ -199,6 +201,7 @@ class ModelDeployment:
         return resolver.resolve(spec, local_path=override, offline=plan.offline)
 
     @with_registry
+    @preview_sources
     def run(self, plan, *, dry_run=False):
         build_command = ["bash", str(self.repository_root / "deploy/scripts/build-images.sh"), plan.role]
         if plan.offline:

@@ -16,6 +16,7 @@ import sys
 from ovlab_core.progress import draw_progress_line, fit_progress_line
 from ovlab_core.experiment_scope import ExperimentScope
 
+from .source_checks import planning_sources, preview_sources
 from .policy_plugins import with_registry
 
 from .schema import validate
@@ -277,6 +278,7 @@ class ComposeDeployment:
             needs, values, endpoint, 'host', gpu_device=environment.get('OVLAB_GPU_DEVICE', '0') if needs.gpu else None)
 
     @with_registry
+    @planning_sources()
     def service_spec(self, plan, mounts=()):
         deploy = self._plugin(plan).descriptor["deployment"]
         from .plugin_mounts import validate_runtime_environment, validate_runtime_mounts
@@ -383,6 +385,7 @@ class ComposeDeployment:
         return f"ovlab-{slug[:40]}-{process_id}"
 
     @with_registry
+    @planning_sources()
     def plan(
         self,
         experiment: str | Path,
@@ -886,6 +889,7 @@ class ComposeDeployment:
         return paths
 
     @with_registry
+    @preview_sources
     def run(self, plan: ComposeDeploymentPlan, *, dry_run: bool = False) -> dict[str, object]:
         if plan.backend == "engines":
             from .evaluation_execution import EngineEvaluation

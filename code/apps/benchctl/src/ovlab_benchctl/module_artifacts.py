@@ -20,7 +20,8 @@ import tempfile
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
 from .extensions import ExtensionCatalog, ProviderRef
-from .plugin_sources import _excluded_source_path, tree_identity
+from .plugin_sources import tree_identity
+from .source_checks import excluded_source_path
 
 ARTIFACT_SCHEMA = "ovlab.module-artifact/v1"
 MODULE_PURPOSE_KINDS = {"evaluation": "metric", "recompute": "metric", "report": "report", "quantization": "quantization"}
@@ -99,7 +100,7 @@ def _copy_source(source, destination):
     before = tree_identity(source)
     def ignore(directory, names):
         parent = Path(directory).relative_to(source)
-        return [name for name in names if _excluded_source_path(parent / name)]
+        return [name for name in names if excluded_source_path(parent / name)]
     shutil.copytree(source, destination, symlinks=True, ignore=ignore)
     if tree_identity(destination) != before or tree_identity(source) != before:
         raise ConfigCompatibilityError("module source changed while freezing its artifact; retry")

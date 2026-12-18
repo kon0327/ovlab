@@ -63,6 +63,12 @@ V exportu výchozí revize s kopiemi připnutých Git zdrojů jsem zopakoval sc�
 
 Jde o místní diagnostiku na neměnných datech. Zrychlení přibližně **5,8×** platí pro tyto dva kroky. Nevypovídá o rychlosti inference, rolloutů ani o výkonu Leonarda. Provozní implementace musí ošetřit souběžnou změnu zdrojů.
 
+### Ověření implementace kontroly zdrojů
+
+Při plánování a při dry-run se ověření připnutého checkoutu sdílí mezi vnořenými čteními. Každá operace kontroluje původ, HEAD a změny souborů při prvním použití i před vrácením výsledku. Skutečné spuštění a získávání zdrojů nemohou převzít výsledek dřívějšího náhledu. Přímé čtení katalogu mimo plán provádí kontrolu při každém požadavku.
+
+Tři lokální opakování stejného scénáře trvala 2,24 s, 2,09 s a 2,10 s. Místo 5 460 procesů Gitu vzniklo pokaždé 100, po 50 v každém kroku. Výstup měl ve všech opakováních původní SHA‑256. [Testy změny zdrojů](../code/tests/unit/test_source_checks.py) kontrolují i záměnu cesty, změnu originu, přidání ignorovaného souboru a ukončení plánu chybou.
+
 ### Cílová změna
 
 1. Jediný `ExtensionCatalog` načte `ovlab.extensions/v1`. Zpřístupní pouze vybrané poskytovatele a jejich závislosti. Ověřený výběr včetně manifestů a otisků předá plánovači, sestavení balíčku, workerům a reportům.
