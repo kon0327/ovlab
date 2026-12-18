@@ -464,7 +464,7 @@ def test_image_controls_keep_git_identities_without_git_or_host_sources(project,
     from ovlab_benchctl.extensions import ExtensionCatalog
     from ovlab_benchctl.extension_sources import prepare_projects
     from ovlab_benchctl.plugin_identity import registered_source_identities
-    from ovlab_benchctl.plugin_projects import project_root as runtime_project_root, control_source_root
+    from ovlab_benchctl.control_sources import project_root as runtime_project_root, control_source_root
     from ovlab_benchctl.plugin_sources import managed_source_relative
     root, source = project
     support = tmp_path / 'support'

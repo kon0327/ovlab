@@ -19,7 +19,7 @@ from threading import RLock
 from urllib.parse import urlsplit
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
-from .source_checks import PinnedCheckout
+from .source_checks import cached_checkout, extension_cache
 from . import registry
 from .registry import RUNTIME_SCHEMA
 
@@ -407,17 +407,6 @@ class ExtensionCatalog:
         except KeyError as exc:
             raise ConfigReferenceError(f"unknown extension project: {project}") from exc
 
-    def _cache(self, source):
-        selection = {key: source[key] for key in ("kind", "url", "commit")}
-        digest = hashlib.sha256(_canonical(selection)).hexdigest()
-        cache = self.root / "plugins/.cache/extensions" / digest
-        current = self.root
-        for part in cache.relative_to(self.root).parts:
-            current /= part
-            if current.is_symlink():
-                raise ConfigReferenceError("extension cache cannot contain symlinks")
-        return cache
-
     def _git_root(self, source, *, acquire):
         selection = {key: source[key] for key in ("kind", "url", "commit")}
         for bound_source, path in self._source_locations:
@@ -426,18 +415,15 @@ class ExtensionCatalog:
                 if not path.is_relative_to(self.root) or not path.is_dir():
                     raise ConfigReferenceError("resolved extension source is missing or escapes its runtime root")
                 return path
-        cache = self._cache(source)
-        path = cache / "external/project"
-        if path.is_symlink() or (cache / "external").is_symlink():
-            raise ConfigReferenceError("extension checkout cannot be a symlink")
-        if path.is_dir():
-            PinnedCheckout(path, source["url"], source["commit"]).verify(reuse=not acquire)
-            return path
+        existing = cached_checkout(self.root, source, reuse=not acquire)
+        if existing is not None:
+            return existing
         if not acquire:
             raise ConfigReferenceError(f"extension source {source['url']}@{source['commit']} has no cached manifest; acquire it explicitly")
         from .plugin_sources import prepared_sources
+        cache = extension_cache(self.root, source)
         with prepared_sources(cache, ["project"], registry={"sources": {"project": source}}, offline=self.offline):
-            return path
+            return cache / "external/project"
 
     def project_root(self, project, *, acquire=False):
         if self.frozen:

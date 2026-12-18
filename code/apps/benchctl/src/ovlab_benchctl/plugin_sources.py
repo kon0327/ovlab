@@ -11,8 +11,7 @@ import shutil
 import tempfile
 
 from .errors import ConfigReferenceError, ConfigCompatibilityError
-from .policy_plugins import registry_document
-from .source_checks import excluded_source_path, git_output, uncommitted_files
+from .source_checks import cached_checkout, excluded_source_path, git_output, uncommitted_files
 
 
 def tree_identity(path):
@@ -49,8 +48,8 @@ def tree_identity(path):
     return {"content_sha256": digest.hexdigest(), "file_count": count}
 
 
-def _selected(root, ids, registry=None):
-    sources = (registry if registry is not None else registry_document(root))["sources"]
+def _selected(ids, registry):
+    sources = registry["sources"]
     selected = list(sources) if ids is None else list(dict.fromkeys(ids))
     unknown = set(selected) - sources.keys()
     if unknown: raise ConfigReferenceError(f"unknown plugin sources: {', '.join(sorted(unknown))}")
@@ -71,10 +70,10 @@ def _destination(root, name):
     return path
 
 
-def inspect_sources(repository_root, source_ids=None, *, registry=None, staged=False):
+def inspect_sources(repository_root, source_ids=None, *, registry, staged=False):
     root = Path(repository_root).resolve()
     rows = []
-    for name, source in _selected(root, source_ids, registry):
+    for name, source in _selected(source_ids, registry):
         path = _destination(root, name)
         row = {"id": name, "kind": source["kind"], "path": str(path), "present": path.is_dir(), "selection": dict(source)}
         if source["kind"] == "local": row["dirty"] = True
@@ -136,13 +135,7 @@ def _sync_git(root, name, source, offline, git_cache_root=None):
         if (cached is None or not (cached / ".git").exists()) and git_cache_root is not None:
             # A clean checkout may have acquired registered controls without
             # ever materializing a development external/ workspace.
-            from .extensions import ExtensionCatalog
-            catalog = ExtensionCatalog(git_cache_root, document={
-                "schema_version": "ovlab.extensions/v1", "projects": {}}, offline=True)
-            try:
-                cached = catalog._git_root(source, acquire=False)
-            except ConfigReferenceError:
-                cached = None
+            cached = cached_checkout(git_cache_root, source)
         if (cached is None or not (cached / ".git").exists()
                 or git_output(cached, "cat-file", "-t", source["commit"], check=False) != "commit"):
             raise ConfigReferenceError(f"source {name}@{source['commit']} is unavailable offline; sync it first")
@@ -218,11 +211,10 @@ def _sync_local(root, name, source):
 
 
 @contextmanager
-def prepared_sources(repository_root, source_ids=None, *, offline=False, registry=None, git_cache_root=None):
+def prepared_sources(repository_root, source_ids=None, *, offline=False, registry, git_cache_root=None):
     """Keep the selected build workspace locked until its consumer finishes."""
     root = Path(repository_root).resolve()
-    registry = registry if registry is not None else registry_document(root)
-    selections = _selected(root, source_ids, registry)
+    selections = _selected(source_ids, registry)
     with ExitStack() as stack:
         for name, _ in sorted(selections):
             stack.enter_context(_source_lock(root, name))
@@ -230,12 +222,3 @@ def prepared_sources(repository_root, source_ids=None, *, offline=False, registr
             if source["kind"] == "git": _sync_git(root, name, source, offline, git_cache_root)
             else: _sync_local(root, name, source)
         yield inspect_sources(root, [name for name, _ in selections], registry=registry, staged=True)
-
-
-def sync_sources(repository_root, source_ids=None, *, offline=False, dry_run=False):
-    root = Path(repository_root).resolve()
-    if dry_run:
-        return [{**row, "action": "verify-or-sync", "side_effects_performed": False}
-                for row in inspect_sources(root, source_ids)]
-    with prepared_sources(root, source_ids, offline=offline) as rows:
-        return rows

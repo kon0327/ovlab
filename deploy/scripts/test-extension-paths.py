@@ -9,6 +9,7 @@ import subprocess
 from zipfile import ZipFile
 
 from ovlab_benchctl.extensions import ExtensionCatalog
+from ovlab_benchctl.source_checks import extension_cache
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +23,7 @@ def stage_quic(source, workspace, catalog):
         pin = manifest["sources"][name]
         if pin["kind"] != "git":
             raise ValueError(f"{name} requires an immutable Git revision for runtime tests")
-        cache = catalog._cache(pin) / "external/project"
+        cache = extension_cache(catalog.root, pin) / "external/project"
         if cache.exists() or cache.is_symlink():
             checkout = catalog.source_root(f"openvla-quic/{name}")
         else:

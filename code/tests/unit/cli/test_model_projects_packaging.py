@@ -133,7 +133,7 @@ def test_pinned_control_dependency_uses_isolated_cache_and_frozen_workers_need_n
     paths = [str(path) for path in (ROOT / 'code').glob('**/src')]
     script = f'''from pathlib import Path
 import os
-from ovlab_benchctl.plugin_projects import control_source_root
+from ovlab_benchctl.control_sources import control_source_root
 from ovlab_benchctl.errors import ConfigCompatibilityError
 root=Path({str(tmp_path / 'workspace')!r})
 external=root/'external/support'

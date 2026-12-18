@@ -14,6 +14,7 @@ import tempfile
 from typing import Iterator
 
 from .source_checks import excluded_source_path, planning_sources
+from .config_inheritance import merge_config
 from .registry import with_registry
 
 from .schema import validate
@@ -28,18 +29,6 @@ _COMPONENT_KINDS = {
     "protocol": "protocol",
     "artifacts": "artifact_store",
 }
-
-
-def _merge(parent: dict[str, object], child: dict[str, object]) -> dict[str, object]:
-    result = deepcopy(parent)
-    for key, value in child.items():
-        if key == "extends":
-            continue
-        if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = _merge(result[key], value)
-        else:
-            result[key] = deepcopy(value)
-    return result
 
 
 def _sha256(path: Path) -> str:
@@ -161,7 +150,7 @@ class ConfigBundleBuilder:
             )
             if "type" in document and document["type"] != parent_document.get("type"):
                 raise ValueError(f"{relative}.type must match its parent")
-            resolved = _merge(parent_document, document)
+            resolved = merge_config(parent_document, document)
         if validate_document:
             if expected_kind in {"metric", "report"}:
                 from .extensions import ExtensionCatalog
@@ -316,7 +305,7 @@ class ConfigBundleBuilder:
         # Plugin-side shared control packages are explicit source dependencies.
         # Freeze their Python code alongside the owning project so workers never
         # need the host checkout or a network fetch to validate configuration.
-        from .plugin_projects import control_source_root
+        from .control_sources import control_source_root
         control_sources = set()
         for table in ("plugins", "benchmarks", "datasets"):
             for descriptor in registry_snapshot.get(table, {}).values():

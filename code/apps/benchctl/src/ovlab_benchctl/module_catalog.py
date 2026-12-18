@@ -171,8 +171,8 @@ def load_module_config(catalog: ExtensionCatalog, reference, *, expected_provide
         for field in ("kind", "provider"):
             if field in base and field in document and base[field] != document[field]:
                 raise ConfigCompatibilityError(f"{path}.{field} must match its parent")
-        from .config_bundle import _merge
-        return _merge(base, document)
+        from .config_inheritance import merge_config
+        return merge_config(base, document)
 
     path, owner_root = source(reference)
     return normalize_module_config(catalog, read(path, owner_root), str(reference),

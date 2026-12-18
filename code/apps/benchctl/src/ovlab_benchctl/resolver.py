@@ -20,6 +20,7 @@ from ovlab_runner import (
 )
 
 from .source_checks import planning_sources
+from .config_inheritance import merge_config
 from .registry import with_registry
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
@@ -40,17 +41,6 @@ def _plain(value):
 
 def _hash(value: object) -> str:
     return hashlib.sha256(json.dumps(_plain(value), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-def _merge(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:
-    result = deepcopy(parent)
-    for key, value in child.items():
-        if key == "extends": continue
-        if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = _merge(result[key], value)
-        else:
-            result[key] = deepcopy(value)
-    return result
 
 
 class ConfigResolver:
@@ -95,7 +85,7 @@ class ConfigResolver:
             parent = self._load_composed(parent_path, expected_kind, stack + (path,), validate_document=False)
             if "type" in raw and raw["type"] != parent.get("type"):
                 raise ConfigSchemaError(f"{path}.type must match its parent")
-            resolved = _merge(parent, raw)
+            resolved = merge_config(parent, raw)
         if validate_document:
             validate(resolved, str(path), expected_kind, repository_root=self.repository_root)
         return resolved

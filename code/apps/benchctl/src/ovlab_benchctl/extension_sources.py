@@ -85,3 +85,17 @@ def prepare_build_sources(root, roles=None, *, config=None, execution_profile=No
         else:
             projects = [role.split("/", 1)[0] for role in roles if not role.startswith("@infrastructure/")]
     prepare_projects(root, projects, offline=offline, controls=not dry_run, acquire=not dry_run)
+
+
+def sync_sources(repository_root, source_ids=None, *, offline=False, dry_run=False, registry=None):
+    """Synchronize the requested project-owned sources using one worker catalog."""
+    from .policy_plugins import registry_document
+    from .plugin_sources import inspect_sources, prepared_sources
+
+    if registry is None:
+        registry = registry_document(repository_root)
+    if dry_run:
+        return [{**row, "action": "verify-or-sync", "side_effects_performed": False}
+                for row in inspect_sources(repository_root, source_ids, registry=registry)]
+    with prepared_sources(repository_root, source_ids, offline=offline, registry=registry) as rows:
+        return rows

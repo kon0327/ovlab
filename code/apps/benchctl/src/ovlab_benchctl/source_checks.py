@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
+import hashlib
+import json
 from pathlib import Path
 import subprocess
 
@@ -13,6 +15,31 @@ from .errors import ConfigCompatibilityError, ConfigReferenceError
 
 _EXCLUDED = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".ovlab-source.json"}
 _GENERATED_METADATA_SUFFIXES = (".egg-info", ".dist-info")
+
+
+def extension_cache(root, source):
+    """Select a shared cache entry by immutable Git origin and revision."""
+    selection = {key: source[key] for key in ("kind", "url", "commit")}
+    payload = json.dumps(selection, sort_keys=True, separators=(",", ":")).encode()
+    root = Path(root).resolve()
+    cache = root / "plugins/.cache/extensions" / hashlib.sha256(payload).hexdigest()
+    current = root
+    for part in cache.relative_to(root).parts:
+        current /= part
+        if current.is_symlink():
+            raise ConfigReferenceError("extension cache cannot contain symlinks")
+    return cache
+
+
+def cached_checkout(root, source, *, reuse=False):
+    cache = extension_cache(root, source)
+    path = cache / "external/project"
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ConfigReferenceError("extension checkout cannot be a symlink")
+    if not path.is_dir():
+        return None
+    PinnedCheckout(path, source["url"], source["commit"]).verify(reuse=reuse)
+    return path
 
 
 def excluded_source_path(relative):

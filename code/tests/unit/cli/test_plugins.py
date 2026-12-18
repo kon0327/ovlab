@@ -16,7 +16,8 @@ from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigReferenceError
 from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_benchctl.model_deployment import ModelDeployment
 from ovlab_benchctl.plugin_build import build_images
-from ovlab_benchctl.plugin_sources import sync_sources, tree_identity
+from ovlab_benchctl.extension_sources import sync_sources
+from ovlab_benchctl.plugin_sources import tree_identity
 from ovlab_benchctl.policy_plugins import plugin_for_type, registry_document
 from ovlab_benchctl.resolver import ConfigResolver
 from ovlab_benchctl.strict_yaml import dumps, load
@@ -761,7 +762,7 @@ def test_remote_sources_reject_ignored_code_but_allow_excluded_python_caches(tmp
     (snapshot/'ignored.py').write_text('UNPINNED = True')
     with pytest.raises(ConfigCompatibilityError, match='local changes'):
         sync_sources(root, offline=True)
-    assert inspect_sources(root)[0]['dirty'] is True
+    assert inspect_sources(root, registry=registry_document(root))[0]['dirty'] is True
 
 
 def test_local_snapshot_excludes_generated_metadata_and_rollout_video(tmp_path):

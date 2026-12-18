@@ -6,7 +6,7 @@ import pytest
 
 from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigReferenceError
 from ovlab_benchctl.extensions import ExtensionCatalog
-from ovlab_benchctl.source_checks import PinnedCheckout, planning_sources, preview_sources
+from ovlab_benchctl.source_checks import PinnedCheckout, extension_cache, planning_sources, preview_sources
 
 
 def git(path, *args):
@@ -29,7 +29,7 @@ def checkout(tmp_path):
     source = {"kind": "git", "url": project.as_uri(), "commit": git(project, "rev-parse", "HEAD")}
     document = {"schema_version": "ovlab.extensions/v1", "projects": {"sample": {"source": source}}}
     catalog = ExtensionCatalog(tmp_path, document=document)
-    path = catalog._cache(source) / "external/project"
+    path = extension_cache(catalog.root, source) / "external/project"
     path.parent.mkdir(parents=True)
     project.rename(path)
     return catalog, path

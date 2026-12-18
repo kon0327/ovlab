@@ -105,7 +105,7 @@ def _plugin(args):
         return register_extension_project(shared.repository_root(), args.source, commit=args.commit,
                                 registry_path=args.registry, dry_run=args.dry_run)
     from ..plugin_catalog import check_project, inspect_project, list_projects, project_roles, project_sources
-    from ..plugin_sources import sync_sources
+    from ..extension_sources import sync_sources
     from ..plugin_build import build_images
     from ..policy_plugins import registry_document
     from ..registry import registry_scope
@@ -133,7 +133,7 @@ def _plugin(args):
                               if selection is None or selection == project]
                 else:
                     sources = project_sources(registry, selection) if selection else None
-                    result = sync_sources(root, sources, offline=args.offline, dry_run=args.dry_run)
+                    result = sync_sources(root, sources, offline=args.offline, dry_run=args.dry_run, registry=registry)
             else:
                 roles = project_roles(registry, selection)
                 if selection and not roles:

@@ -183,7 +183,7 @@ class LoadedPolicyPlugin:
         project_candidates = []
         project = self.descriptor.get("project")
         if project:
-            from .plugin_projects import project_root
+            from .control_sources import project_root
             path = project_root(project, self.repository_root, self.registry)
             for candidate in (path, path / "src"):
                 if candidate.is_dir() and str(candidate) not in sys.path:
@@ -201,7 +201,7 @@ class LoadedPolicyPlugin:
             from .plugin_sources import _destination
             path = _destination(self.repository_root, name)
             if name in self.descriptor.get("control_sources", []):
-                from .plugin_projects import control_source_root
+                from .control_sources import control_source_root
                 path = control_source_root(name, self.repository_root, self.registry)
             elif source["kind"] == "local":
                 original = Path(source["path"]).expanduser()
@@ -285,7 +285,7 @@ class LoadedPolicyPlugin:
 
 
 def plugin_project_root(project_id, repository_root=None):
-    from .plugin_projects import project_root
+    from .control_sources import project_root
     root = repository_path(repository_root)
     return project_root(project_id, root, registry_document(root))
 
