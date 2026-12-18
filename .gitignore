@@ -1,6 +1,9 @@
 # Optional repo-local experiment output
-runs/*
-lab/reports/*
+/runs/
+/lab/reports/
+/wandb/
+/slurm-*.out
+/slurm-*.err
 deploy/compose/images.local.env
 
 # Python caches and compiled files
@@ -24,6 +27,9 @@ ENV/
 .coverage
 .coverage.*
 htmlcov/
+/coverage.xml
+/test-results/
+/playwright-report/
 
 # Build and packaging outputs
 build/
@@ -46,6 +52,12 @@ dist/
 /external/
 /plugins/.cache/
 /deploy/compose/.ovlab-*.json
+/code/apps/workflow-builder/.generated/
+
+# Historical inputs have separate, verified archives.
+/deploy/environments/*/snapshots/
+/deploy/environments/.archive/
+/references/compound-peft/
 
 # Stable advisory locks for atomic extension registry writes
 .*.ovlab.lock

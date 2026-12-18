@@ -28,8 +28,14 @@ reuse or modify `external/`. `plugin sync` without `--controls-only` explicitly
 materializes development sources under `external/`. `.cache/` is ignored and
 stores verified pinned project/control checkouts; do not edit it.
 
-For local development, clone a project wherever convenient and register its
-path in an explicit user registry. `ovlab plugin register PATH --registry configs/extensions/local.json` preserves conflicting registrations. To replace a
+Keep independent development checkouts outside OVLAB, for example in
+`../ovlab-external/<project>`. Register each local path in an explicit user
+registry. This keeps local branches separate from generated source trees
+under `external/extensions/`. The managed source directory rejects symlinks
+at managed destinations. Existing local aliases for independent projects
+can be retained outside those destinations.
+
+`ovlab plugin register PATH --registry configs/extensions/local.json` preserves conflicting registrations. To replace a
 default source intentionally, copy `registry.json` to that ignored file, change
 only its project's `source` to `{"kind":"local","path":"/absolute/project"}`,
 and select the complete override with `OVLAB_EXTENSION_REGISTRY` or `--registry`.

@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[4]
     (["export", "grouped", "group-1", "run-1", "run-2"], "export_grouped", "group-1"),
     (["export", "grouped", "--name", "group-1", "run-1", "run-2"], "export_grouped", "group-1"),
     (["export", "verify", "group-1"], "export_verify", "grouped"),
+    (["export", "verify", "--kind", "isolated", "--name", "run-1"], "export_verify", "isolated"),
     (["data", "list", "runs"], "data_list", None),
     (["dataset", "resolve", "libero_10", "--benchmark", "libero"], "dataset_resolve", None),
     (["dataset", "fetch", "libero_10", "--source", "libero"], "dataset_fetch", None),
@@ -58,6 +59,11 @@ def test_positional_target_reaches_the_correct_operation(monkeypatch, arguments,
         assert calls[0][2]["kind"] == "runs"
     if method == "export_grouped":
         assert calls[0][2]["run_ids"] == ["run-1", "run-2"]
+
+
+def test_export_verify_rejects_obsolete_export_selector():
+    with pytest.raises((cli.CliUsageError, SystemExit)):
+        cli._parser().parse_args(["export", "verify", "--export", "old-name"])
 
 
 def test_grouped_export_rejects_ambiguous_or_missing_run_selection():

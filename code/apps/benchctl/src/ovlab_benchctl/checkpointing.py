@@ -148,38 +148,6 @@ class ResolvedTrainingCheckpoint:
         }
 
 
-def _merge(parent: dict[str, object], child: dict[str, object]) -> dict[str, object]:
-    result = dict(parent)
-    for key, value in child.items():
-        if key == "extends":
-            continue
-        if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = _merge(result[key], value)  # type: ignore[arg-type]
-        else:
-            result[key] = value
-    return result
-
-
-def _inside(path: Path, root: Path, label: str) -> Path:
-    resolved = path.resolve()
-    if not resolved.is_relative_to(root.resolve()):
-        raise CheckpointResolutionError(f"{label} escapes the OVLAB configuration root: {path}")
-    return resolved
-
-
-def _composed(path: Path, config_root: Path, expected_kind: str, stack=()) -> dict[str, object]:
-    """Compatibility wrapper using the shared bounded configuration composer."""
-    from .config_bundle import ConfigBundleBuilder
-    from .config_references import ConfigReferences
-    config_root = Path(config_root).resolve()
-    root = config_root.parent
-    refs = ConfigReferences(root)
-    try:
-        return ConfigBundleBuilder(root).load_component(refs.reference(path), expected_kind, validate_document=False)
-    except (ValueError, KeyError) as exc:
-        raise CheckpointResolutionError(str(exc)) from exc
-
-
 def checkpoint_spec(repository_root: Path, experiment: str | Path) -> CheckpointSpec | LatestCheckpointSelection:
     """Resolve explicit experiment policy/catalog references, including plugin URIs."""
     from .config_bundle import ConfigBundleBuilder

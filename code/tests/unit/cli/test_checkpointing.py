@@ -149,9 +149,8 @@ def test_registry_accepts_unpinned_selector_without_hashes():
 @pytest.mark.parametrize("selector", [None, "local/main", "remote/main"])
 def test_direct_eval_revision_scenarios_resolve_to_content_identity(tmp_path, selector):
     root = tmp_path / "project"
-    shutil.copytree(REPOSITORY / "configs", root / "configs")
+    shutil.copytree(REPOSITORY / "configs/.tests", root / "configs/.tests")
     shutil.copytree(REPOSITORY / "config", root / "config")
-    shutil.copytree(REPOSITORY / "experiments", root / "experiments")
     copy_projects(root)
     shutil.copytree(REPOSITORY / "modules/metrics-standard", root / "modules/metrics-standard",
                     ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build", "dist"))
@@ -164,6 +163,7 @@ def test_direct_eval_revision_scenarios_resolve_to_content_identity(tmp_path, se
         entry += f"    revision: {selector}\n"
     registry.write_text(document[:start] + entry + document[end:])
     profile = root / "configs/local/test.yaml"
+    profile.parent.mkdir(parents=True, exist_ok=True)
     profile.write_text(
         'schema_version: "0.1.0"\nkind: local_profile\nid: test\n'
         f'paths:\n  checkpoint_root: {root / "checkpoints"}\n'

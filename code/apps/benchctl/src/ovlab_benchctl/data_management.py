@@ -284,17 +284,6 @@ class DataManager:
             self._run_state(path), variant,
         )
 
-    @staticmethod
-    def _run_reference(root: Path, reference: str, label: str):
-        try:
-            resolved = resolve_run_reference(root, reference, label=label)
-            DataManager._identifier(resolved.run_id, f"{label} ID")
-            return resolved
-        except RunReferenceUnavailableError as exc:
-            raise DataSourceUnavailableError(str(exc)) from exc
-        except (RunReferenceAmbiguousError, RunReferenceError) as exc:
-            raise DataSafetyError(str(exc)) from exc
-
     def _export_layout_root(self, *, archived: bool) -> Path:
         root = self.archive_root / "exports" if archived else self.exports_root
         for category in ("train", "evaluate"):

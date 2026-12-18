@@ -2,7 +2,9 @@ from dataclasses import replace
 import hashlib
 import importlib
 from pathlib import Path
+import subprocess
 import sys
+from zipfile import ZipFile
 
 import pytest
 
@@ -26,10 +28,31 @@ from ovlab_openvla_quic import (
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
-SOURCE_ROOT = REPOSITORY_ROOT / "references/compound-peft"
+REFERENCE = REPOSITORY_ROOT / "references/compound-peft.zip"
 EXTERNAL_PROVIDER_ROOT = REPOSITORY_ROOT / "external/openvla-quic"
 PROVENANCE_PATH = REPOSITORY_ROOT / "references/compound-peft.provenance.yaml"
 MANIFEST_PATH = REPOSITORY_ROOT / "references/compound-peft.manifest.sha256"
+
+
+@pytest.fixture(scope="module")
+def source_root(tmp_path_factory):
+    """Expand only the historical files authenticated by the intake manifest."""
+    root = tmp_path_factory.mktemp("compound-peft")
+    assert hashlib.sha256(MANIFEST_PATH.read_bytes()).hexdigest() == COMPOUND_PEFT_MANIFEST_SHA256
+    expected = {}
+    for line in MANIFEST_PATH.read_text().splitlines():
+        sha, name = line.split("  ./", 1)
+        assert not Path(name).is_absolute() and ".." not in Path(name).parts
+        expected[name] = sha
+    with ZipFile(REFERENCE) as bundle:
+        assert sorted(bundle.namelist()) == sorted(expected)
+        for name, sha in expected.items():
+            data = bundle.read(name)
+            assert hashlib.sha256(data).hexdigest() == sha
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    return root
 
 
 def _legacy(**overrides):
@@ -48,7 +71,7 @@ def _legacy(**overrides):
     return CompoundLegacyConfig.from_mapping(values)
 
 
-def test_archive_record_and_extracted_manifest_have_immutable_content_identity():
+def test_archive_record_and_extracted_manifest_have_immutable_content_identity(source_root):
     provenance = load(PROVENANCE_PATH)
     assert provenance["archive"]["sha256"] == COMPOUND_PEFT_ARCHIVE_SHA256
     assert provenance["archive"]["verification"] == (
@@ -56,9 +79,9 @@ def test_archive_record_and_extracted_manifest_have_immutable_content_identity()
     )
     assert provenance["archive"]["byte_size"] == "unavailable"
     assert hashlib.sha256(MANIFEST_PATH.read_bytes()).hexdigest() == COMPOUND_PEFT_MANIFEST_SHA256
-    verified = verify_compound_peft_tree(SOURCE_ROOT)
+    verified = verify_compound_peft_tree(source_root)
     assert verified == {
-        "source_path": str(SOURCE_ROOT.resolve()),
+        "source_path": str(source_root.resolve()),
         "manifest_sha256": COMPOUND_PEFT_MANIFEST_SHA256,
         "file_count": COMPOUND_PEFT_FILE_COUNT,
         "license": "Apache-2.0",
@@ -67,15 +90,15 @@ def test_archive_record_and_extracted_manifest_have_immutable_content_identity()
     }
 
 
-def test_license_version_registration_and_compound_types_are_present_in_snapshot():
-    assert "Version 2.0, January 2004" in (SOURCE_ROOT / "peft/LICENSE").read_text()
-    init_source = (SOURCE_ROOT / "peft/src/peft/__init__.py").read_text()
-    type_source = (SOURCE_ROOT / "peft/src/peft/utils/peft_types.py").read_text()
-    config_source = (SOURCE_ROOT / "peft/src/peft/tuners/compound/config.py").read_text()
-    model_source = (SOURCE_ROOT / "peft/src/peft/tuners/compound/model.py").read_text()
-    layer_source = (SOURCE_ROOT / "peft/src/peft/tuners/compound/layer.py").read_text()
-    mapping_source = (SOURCE_ROOT / "peft/src/peft/mapping.py").read_text()
-    save_source = (SOURCE_ROOT / "peft/src/peft/utils/save_and_load.py").read_text()
+def test_license_version_registration_and_compound_types_are_present_in_snapshot(source_root):
+    assert "Version 2.0, January 2004" in (source_root / "peft/LICENSE").read_text()
+    init_source = (source_root / "peft/src/peft/__init__.py").read_text()
+    type_source = (source_root / "peft/src/peft/utils/peft_types.py").read_text()
+    config_source = (source_root / "peft/src/peft/tuners/compound/config.py").read_text()
+    model_source = (source_root / "peft/src/peft/tuners/compound/model.py").read_text()
+    layer_source = (source_root / "peft/src/peft/tuners/compound/layer.py").read_text()
+    mapping_source = (source_root / "peft/src/peft/mapping.py").read_text()
+    save_source = (source_root / "peft/src/peft/utils/save_and_load.py").read_text()
     assert f'__version__ = "{COMPOUND_PEFT_PACKAGE_VERSION}"' in init_source
     assert 'COMPOUND = "COMPOUND"' in type_source
     assert "class CompoundConfig" in config_source
@@ -87,19 +110,19 @@ def test_license_version_registration_and_compound_types_are_present_in_snapshot
     assert "PeftType.COMPOUND" in save_source
     assert "def merge(" in layer_source and "def unmerge(" in layer_source
     assert sum(path.read_text().count("\n") for path in (
-        SOURCE_ROOT / "peft/src/peft/tuners/compound/__init__.py",
-        SOURCE_ROOT / "peft/src/peft/tuners/compound/config.py",
-        SOURCE_ROOT / "peft/src/peft/tuners/compound/layer.py",
-        SOURCE_ROOT / "peft/src/peft/tuners/compound/model.py",
+        source_root / "peft/src/peft/tuners/compound/__init__.py",
+        source_root / "peft/src/peft/tuners/compound/config.py",
+        source_root / "peft/src/peft/tuners/compound/layer.py",
+        source_root / "peft/src/peft/tuners/compound/model.py",
     )) == 721
 
 
-def test_extracted_tree_has_no_links_special_files_git_metadata_or_supplied_tests():
-    paths = list(SOURCE_ROOT.rglob("*"))
+def test_extracted_tree_has_no_links_special_files_git_metadata_or_supplied_tests(source_root):
+    paths = list(source_root.rglob("*"))
     assert all(not path.is_symlink() for path in paths)
     assert all(path.is_file() or path.is_dir() for path in paths)
-    assert not list(SOURCE_ROOT.rglob(".git"))
-    assert not list(SOURCE_ROOT.rglob(".gitmodules"))
+    assert not list(source_root.rglob(".git"))
+    assert not list(source_root.rglob(".gitmodules"))
     assert not [
         path for path in paths
         if path.is_file() and (path.name.startswith("test") or path.name.endswith("_test.py"))
@@ -107,12 +130,12 @@ def test_extracted_tree_has_no_links_special_files_git_metadata_or_supplied_test
     assert all(path.stat().st_mode & 0o6000 == 0 for path in paths)
 
 
-def test_static_compilation_is_syntax_only_and_generates_no_cache():
-    before = sorted(SOURCE_ROOT.rglob("*.pyc"))
-    compiled = statically_compile_compound_peft(SOURCE_ROOT)
+def test_static_compilation_is_syntax_only_and_generates_no_cache(source_root):
+    before = sorted(source_root.rglob("*.pyc"))
+    compiled = statically_compile_compound_peft(source_root)
     assert compiled > 0
-    assert sorted(SOURCE_ROOT.rglob("*.pyc")) == before == []
-    assert not list(SOURCE_ROOT.rglob("__pycache__"))
+    assert sorted(source_root.rglob("*.pyc")) == before == []
+    assert not list(source_root.rglob("__pycache__"))
 
 
 def test_exact_legacy_to_canonical_mapping_preserves_raw_semantics():
@@ -202,8 +225,8 @@ def test_provenance_is_unverified_content_hash_not_a_git_revision_or_oracle():
     assert limitations["paper_forward_merge_numerical_equivalence"] == "unvalidated"
 
 
-def test_readme_citation_disagrees_with_authoritative_paper_identity():
-    readme = (SOURCE_ROOT / "README.md").read_text()
+def test_readme_citation_disagrees_with_authoritative_paper_identity(source_root):
+    readme = (source_root / "README.md").read_text()
     assert PAPER_IDENTITY == {
         "title": "QuIC: Quantum-Inspired Compound Adapters for Parameter Efficient Fine-Tuning",
         "authors": ["Snehal Raj", "Brian Coyle"],
@@ -216,15 +239,18 @@ def test_readme_citation_disagrees_with_authoritative_paper_identity():
 
 
 def test_descriptor_construction_imports_neither_torch_peft_nor_external_provider():
-    before = set(sys.modules)
-    descriptor = skeleton_descriptor(QuICVariant.PEFT)
-    introduced = set(sys.modules) - before
-    assert descriptor.source_import_status == "present"
-    assert descriptor.generic_compound_backend_status == "legacy_reference_available"
-    assert descriptor.openvla_integration_status == "skeleton"
-    assert not {name for name in introduced if name == "torch" or name.startswith("torch.")}
-    assert not {name for name in introduced if name == "peft" or name.startswith("peft.")}
-    assert "ovlab_openvla_quic.runtime" not in sys.modules
+    # Run in a new interpreter even when other tests already exercised the runtime.
+    probe = """
+import sys
+from ovlab_openvla_quic import QuICVariant, skeleton_descriptor
+descriptor = skeleton_descriptor(QuICVariant.PEFT)
+assert descriptor.source_import_status == "present"
+assert descriptor.generic_compound_backend_status == "legacy_reference_available"
+assert descriptor.openvla_integration_status == "skeleton"
+assert "ovlab_openvla_quic.runtime" not in sys.modules
+assert not {"torch", "peft", "quic_petf", "quic_petf_vla"}.intersection(sys.modules)
+"""
+    subprocess.run([sys.executable, "-c", probe], check=True)
 
 
 def test_ovlab_provider_discovery_stays_lightweight_and_rejects_unsupported_backends():
@@ -265,9 +291,9 @@ def test_external_petf_runtime_has_no_legacy_or_other_method_backends():
     assert descriptor["requires_replaced_dense_weights_at_deployment"] is False
 
 
-def test_dependency_direction_never_imports_ovlab_from_external_sources():
+def test_dependency_direction_never_imports_ovlab_from_external_sources(source_root):
     compound_source = "\n".join(
-        path.read_text(errors="ignore") for path in SOURCE_ROOT.rglob("*.py")
+        path.read_text(errors="ignore") for path in source_root.rglob("*.py")
     ).lower()
     provider_source = "\n".join(
         path.read_text() for path in (EXTERNAL_PROVIDER_ROOT / "quic_petf").glob("*.py")
@@ -276,8 +302,8 @@ def test_dependency_direction_never_imports_ovlab_from_external_sources():
     assert "import ovlab" not in provider_source and "from ovlab" not in provider_source
 
 
-def test_dense_materialization_and_float32_determinant_are_recorded_source_properties():
-    layer_source = (SOURCE_ROOT / "peft/src/peft/tuners/compound/layer.py").read_text()
+def test_dense_materialization_and_float32_determinant_are_recorded_source_properties(source_root):
+    layer_source = (source_root / "peft/src/peft/tuners/compound/layer.py").read_text()
     assert "weight_i = self._block_diagonal" in layer_source
     assert "delta_weight = self.get_delta_weight" in layer_source
     assert "submatrices_float = submatrices.float()" in layer_source

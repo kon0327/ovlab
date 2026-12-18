@@ -44,6 +44,6 @@ conda run -n openvla-quic python -m pip check
 conda run -n openvla-quic openvla-quic --help
 ```
 
-`snapshots/YYYY-MM-DD/` records the environment actually used for validation.
-It is an informational environment snapshot; it does not lock or gate the
-OpenVLA-QuIC source revision.
+The [environment archive](../SNAPSHOTS.md) retains the original validation
+environment. The [test record](test-results-2026-10-19.txt) identifies the
+checks performed on the 2026-10-19 snapshot.

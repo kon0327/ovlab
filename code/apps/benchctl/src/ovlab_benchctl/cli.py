@@ -409,7 +409,6 @@ def _parser() -> argparse.ArgumentParser:
     export_selector = export_verify.add_mutually_exclusive_group(required=True)
     export_selector.add_argument("_pos_export_name", nargs="?", metavar="NAME", help="group name or isolated run ID")
     export_selector.add_argument("--name", dest="export_name", help="alias for NAME")
-    export_selector.add_argument("--export", dest="legacy_export_id", help="legacy grouped export alias")
     _output_options(export_verify)
     # Compatibility entry points remain available to existing workflows, while
     # the public interface automatically selects exports via `report TARGET`.
@@ -1611,13 +1610,7 @@ def _dispatch(args):
             return app.export_grouped(args.name, all_runs=args.all_runs, run_ids=args.runs or (),
                 same_model_as=args.same_model_as, suite=args.suite,
                 config=args.config, category=category), args.json, None
-        name = args.export_name or args.legacy_export_id
-        if name is None:
-            raise CliUsageError("export verify requires --name NAME")
-        if args.export_name is not None and args.legacy_export_id is not None:
-            raise CliUsageError("export verify accepts one name")
-        kind = "grouped" if args.legacy_export_id is not None else args.kind
-        return app.export_verify(kind, name, category=category), args.json, None
+        return app.export_verify(args.kind, args.export_name, category=category), args.json, None
     if args.command == "data":
         app = _application()
         if args.data_command == "list":
