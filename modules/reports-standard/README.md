@@ -24,6 +24,13 @@ status/reason, incompatible methods remain identified, and other recorded
 metrics remain available through generic tables. Rendering never selects or
 recomputes a missing metric.
 
+The runtime opens canonical inputs through `ovlab_runner.evidence`. Each
+`EvaluationEvidence` or `TrainingEvidence` instance belongs to one rendering
+operation on read-only storage. The runner verifies the inventory and owns
+trace decoding, array checksums, and access to recorded videos. In-progress
+HTML reports can explicitly read finalized episodes from a partial evaluation.
+Exports require a final manifest and verified integrity.
+
 `normalize_config` accepts these module-owned settings:
 
 | Setting | Purpose |

@@ -119,7 +119,7 @@ def test_trace_report_extracts_policy_allocator_vram_and_estimated_compute(tmp_p
     executed = ExecutedAction(prediction.prediction_id, prediction.step_id, 0,
                               prediction.actions[0], prediction.actions[0], 1_000_001)
     trace = SimpleNamespace(executed_actions=(executed,), policy_predictions=(prediction,))
-    view = _trace_view(tmp_path / "episode", trace)
+    view = _trace_view("episode/trace.json", trace)
     assert set(view["action_component_statistics"]) == {"tx", "ty", "gripper"}
     assert view["vram_allocated_mib"] == [1.0]
     assert view["vram_peak_reserved_mib"] == [4.0]

@@ -26,7 +26,7 @@ import zlib
 
 import numpy as np
 
-from ovlab_runner.errors import ArtifactError
+from ovlab_runner.evidence import EvaluationEvidence, TrainingEvidence
 
 SCHEMA = "ovlab.interactive-report/v1"
 
@@ -48,30 +48,9 @@ def _clean(value):
 def _bytes(value):
     return json.dumps(_clean(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
-def _sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-def _read(path):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ArtifactError(f"cannot read interactive report source: {path}") from exc
-
 def _assets():
     root = importlib.resources.files("ovlab_reports_standard").joinpath("report_assets/static")
     return {name: root.joinpath(name).read_bytes() for name in ("dashboard.css", "dashboard.js")}
-
-def _array(root, reference):
-    relative = Path(reference["$array"])
-    target = (root / relative).resolve()
-    if relative.is_absolute() or not target.is_relative_to(root.resolve()):
-        raise ArtifactError("interactive array reference escapes its episode")
-    if _sha(target) != reference["sha256"]:
-        raise ArtifactError("interactive array checksum mismatch")
-    value = np.load(target, allow_pickle=False)
-    if list(value.shape) != reference["shape"] or str(value.dtype) != reference["dtype"]:
-        raise ArtifactError("interactive array shape or dtype mismatch")
-    return value
 
 def _png(array):
     """Encode a bounded nearest-neighbour RGB preview without image dependencies."""
@@ -90,8 +69,8 @@ def _png(array):
     return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 def _eval_episode(source, episode):
-    root = source / episode["canonical_episode_path"]
-    trace = _read(root / "trace.json")
+    evidence = source.episode(episode["canonical_episode_path"])
+    trace = evidence.trace_document()
     observations = {row["step_id"]: row for row in trace["observations"]}
     applied = {}
     for row in trace["executed_actions"]:
@@ -107,28 +86,28 @@ def _eval_episode(source, episode):
                 images.append({
                     "name": item["name"], "shape": reference["shape"], "dtype": reference["dtype"],
                     "encoding": item["encoding"], "color_space": item["color_space"],
-                    "preview": _png(_array(root, reference)) if index < 3 and item["color_space"] == "rgb" else None,
+                    "preview": _png(evidence.array(reference)) if index < 3 and item["color_space"] == "rgb" else None,
                     "source": reference["$array"],
                 })
             inputs = {
                 "step_id": observation["step_id"], "instruction": observation["instruction"]["text"],
                 "images": images,
                 "proprioception": [{"name": item["name"], "units": item["units"],
-                    "values": _array(root, item["values"]).tolist(), "shape": item["values"]["shape"],
+                    "values": evidence.array(item["values"]).tolist(), "shape": item["values"]["shape"],
                     "dtype": item["values"]["dtype"]} for item in observation["proprioception"]],
             }
         actions = applied.get(prediction["prediction_id"], [])
         records.append({
             "index": index, "input": inputs,
             "output": {"prediction_id": prediction["prediction_id"], "step_id": prediction["step_id"],
-                "actions": _array(root, prediction["actions"]).tolist(),
+                "actions": evidence.array(prediction["actions"]).tolist(),
                 "shape": prediction["actions"]["shape"], "dtype": prediction["actions"]["dtype"],
                 "horizon": prediction["horizon"], "action_spec": prediction["action_spec"],
                 "validity": prediction["validity"], "confidence": prediction["confidence"],
                 "raw_output": prediction["raw_output"],
                 "executed": [{"step_id": row["step_id"], "selected_chunk_index": row["selected_chunk_index"],
-                    "requested": _array(root, row["requested_action"]).tolist(),
-                    "applied": _array(root, row["applied_action"]).tolist(),
+                    "requested": evidence.array(row["requested_action"]).tolist(),
+                    "applied": evidence.array(row["applied_action"]).tolist(),
                     "modification_reason": row["modification_reason"]} for row in actions]},
             "latency_ms": prediction["inference_duration_ns"] / 1e6,
         })
@@ -139,10 +118,11 @@ def _eval_episode(source, episode):
     }}
 
 def build_eval_dashboard(source, model):
+    if not isinstance(source, EvaluationEvidence):
+        source = EvaluationEvidence(source, allow_partial=True)
     tasks = [{**task, "episodes": [_eval_episode(source, episode) for episode in task["episodes"]]} for task in model["tasks"]]
     episodes = [episode for task in tasks for episode in task["episodes"]]
-    plan = _read(source / "plan.json")
-    connection = _read(source / "connection.json") if (source / "connection.json").exists() else {}
+    plan, connection = source.plan, source.connection
     return {
         "schema_version": SCHEMA, "mode": "eval", "run_id": model["run"]["run_id"],
         "status": model["run"]["status"], "tasks": tasks, "outcome": model["outcome"],
@@ -163,11 +143,10 @@ def build_eval_dashboard(source, model):
     }
 
 def build_train_dashboard(source, model):
-    plan = _read(source / "training-plan.json")
+    if not isinstance(source, TrainingEvidence):
+        source = TrainingEvidence(source)
+    plan, metrics, evidence = source.plan, source.metrics, source.data_flow
     scientific = plan.get("scientific", {})
-    metrics = [json.loads(line) for line in (source / "metrics.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
-    evidence_path = source / "data-flow.json"
-    evidence = _read(evidence_path) if evidence_path.is_file() else None
     training = scientific.get("training", scientific.get("profile", {}).get("training", {}))
     recorded_counts = all(isinstance(row.get("examples_seen"), int) for row in metrics) and bool(metrics)
     clipping = model["system_metrics"].get("statistics", {}).get("gradient_clipping")
@@ -251,9 +230,8 @@ def _dashboard_summary(data, prefix=""):
     return {**data, "tasks": tasks}
 
 
-def render_dashboard(source: Path, stage: Path, model, *, training=False, manifest_prefix=""):
+def render_dashboard(source: TrainingEvidence | EvaluationEvidence, stage: Path, model, *, training=False, manifest_prefix=""):
     (stage / 'assets').mkdir(parents=True)
-    source = Path(source).resolve()
     data = build_train_dashboard(source, model) if training else build_eval_dashboard(source, model)
     data['report_model_script'] = 'data/model.js'
     if not training:
@@ -261,9 +239,7 @@ def render_dashboard(source: Path, stage: Path, model, *, training=False, manife
             for episode in task['episodes']:
                 video = episode.get('video') or {}
                 if video.get('status') == 'available' and video.get('path'):
-                    canonical = (source / episode['canonical_episode_path'] / str(video['path'])).resolve()
-                    if not canonical.is_relative_to(source) or not canonical.is_file():
-                        raise ArtifactError('interactive report references an unavailable canonical video')
+                    canonical = source.episode(episode['canonical_episode_path']).video_file()
                     episode['video_href'] = os.path.relpath(canonical, stage)
     for name, content in _assets().items():
         (stage / 'assets' / name).write_bytes(content)

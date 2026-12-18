@@ -14,7 +14,7 @@ import math
 
 import re
 
-from ovlab_runner.errors import ArtifactError
+from ovlab_runner.evidence import ArtifactError
 
 SCHEMA = "ovlab.key-parameters/v1"
 

@@ -25,15 +25,10 @@ import numpy as np
 
 from .action_metadata import component_names as _action_component_names, trace_action_spec, shared_action_spec
 
-from ovlab_runner.artifacts.codec import TraceCodec
+from ovlab_runner.evidence import ArtifactError, EvaluationEvidence, artifact_key
 
-from ovlab_runner.artifacts.layout import safe_key
-
-from .derived import _canonical_bytes, _chart_svg, _descriptive_statistics, _json, _sha256, build_report_model
-
-from ovlab_runner.errors import ArtifactError
-
-from ovlab_runner.canonical_readers import verify_evaluation_run as verify_run
+from .derived import _canonical_bytes, _chart_svg, build_report_model
+from .statistics import _descriptive_statistics
 
 from .isolated_index import render_isolated_index
 
@@ -170,19 +165,6 @@ def _statistics_rows(category: str, series: dict[str, list[float]], **identity) 
         })
     return rows
 
-def _source_configuration(run_path: Path) -> dict[str, object]:
-    rows = []
-    for name in ("source_config.yaml", "resolved_config.yaml"):
-        path = run_path / name
-        if path.is_file():
-            rows.append({"path": name, "sha256": _sha256(path)})
-    return {"canonical_files": rows}
-
-def _first_episode_metadata(run_path: Path) -> dict[str, object]:
-    for path in sorted((run_path / "tasks").glob("*/episodes/*/metadata.json")):
-        return _json(path)
-    return {}
-
 def _model_key(record: dict[str, object]) -> str:
     identity = {
         "model": record["identity"].get("model"),
@@ -215,10 +197,10 @@ def _model_columns(record: dict[str, object]) -> dict[str, object]:
     }
 
 def _source_record(run_path: Path) -> dict[str, object]:
-    verification = verify_run(run_path)
-    model = build_report_model(run_path)
-    metadata = _first_episode_metadata(run_path)
-    started = _json(run_path / "manifest.started.json")
+    run = EvaluationEvidence(run_path)
+    model = build_report_model(run)
+    metadata = run.first_episode_metadata
+    started = run.started
     episode_model = metadata.get("model", {}) if isinstance(metadata, dict) else {}
     episode_checkpoint = metadata.get("checkpoint", {}) if isinstance(metadata, dict) else {}
     policy = model.get("policy") or {}
@@ -234,19 +216,18 @@ def _source_record(run_path: Path) -> dict[str, object]:
         },
         "checkpoint": episode_checkpoint or policy.get("model_identity") or {},
     }
-    integrity = run_path / "integrity.json"
     return {
         "run_id": str(model["run"]["run_id"]),
-        "path": run_path,
-        "integrity_sha256": _sha256(integrity),
+        "evidence": run,
+        "integrity_sha256": run.integrity_sha256,
         "scientific_config_hash": model["run"].get("scientific_config_hash"),
         "status": model["run"].get("status"),
         "suite": _suite(model),
         "model": model,
         "identity": identity,
-        "configuration": _source_configuration(run_path),
+        "configuration": {"canonical_files": run.configuration},
         "created_at_utc": started.get("created_at_utc"),
-        "verification": verification,
+        "verification": run.manifest,
     }
 
 def _suite(model: dict[str, object]) -> str | None:
@@ -256,7 +237,6 @@ def _suite(model: dict[str, object]) -> str | None:
     return None
 
 def _episode_data(record: dict[str, object], selected_episode_id: str | None = None) -> list[dict[str, object]]:
-    codec = TraceCodec()
     rows = []
     model_columns = _model_columns(record)
     for task in record["model"]["tasks"]:
@@ -264,8 +244,7 @@ def _episode_data(record: dict[str, object], selected_episode_id: str | None = N
             episode_id = str(episode["episode_id"])
             if selected_episode_id is not None and episode_id != selected_episode_id:
                 continue
-            episode_path = record["path"] / episode["canonical_episode_path"]
-            trace = codec.decode(episode_path)
+            trace = record["evidence"].episode(episode["canonical_episode_path"]).decode()
             actions = [list(map(float, item.applied_action)) for item in trace.executed_actions]
             requested = [list(map(float, item.requested_action)) for item in trace.executed_actions]
             inference = [item.inference_duration_ns / 1_000_000 for item in trace.policy_predictions]
@@ -285,7 +264,7 @@ def _episode_data(record: dict[str, object], selected_episode_id: str | None = N
                 **model_columns,
                 "task_id": str(task["task_id"]),
                 "episode_id": episode_id,
-                "episode_key": safe_key(episode_id),
+                "episode_key": artifact_key(episode_id),
                 "rollout_index": episode["rollout_index"],
                 "seed": episode["seed"],
                 "terminal_status": episode["terminal_status"],
@@ -987,7 +966,7 @@ def render_grouped(records, stage: Path, *, group_name, experiment_scope=True, b
     elif backend == "svg":
         omitted = [_SVG_NOTE]
         for run_id, episodes in comparison_map.items():
-            _svg_chart(figures, f"{safe_key(run_id)}__episode-outcomes",
+            _svg_chart(figures, f"{artifact_key(run_id)}__episode-outcomes",
                        f"Outcomes · {run_id[-16:]}", "episode_outcomes", episodes)
     else:
         omitted = _group_figures(records, comparison_map, _run_summary(records, comparison_map), figures)

@@ -28,10 +28,10 @@ def _recorded_results(view):
 from .contracts import metric_compatibility as _metric_compatibility
 
 
-def _evaluation_model(view, settings):
+def _evaluation_model(view, source, settings):
     from .unified_reports import evaluation_model
 
-    model = evaluation_model(view.root, settings["presentation"], task_id=settings["task_id"])
+    model = evaluation_model(source, settings["presentation"], task_id=settings["task_id"])
     results = _recorded_results(view)
     if settings["task_id"] is not None:
         selected_tasks = {str(task["task_id"]) for task in model["tasks"]}
@@ -63,14 +63,17 @@ def _render_one(kind, views, stage, settings, context, *, artifact_prefix=""):
     if training and (settings["task_id"] is not None or settings["episode_id"] is not None):
         raise ReportModuleCompatibilityError("Task and episode selection applies to evaluation traces")
     if kind == "html":
+        from ovlab_runner.evidence import EvaluationEvidence, TrainingEvidence
         from .interactive import render_dashboard
         if training:
             from .unified_reports import training_model
-            model = training_model(views[0].root, key_parameters=settings["training_key_parameters"])
+            source = TrainingEvidence(views[0].root)
+            model = training_model(source, key_parameters=settings["training_key_parameters"])
             model["recorded_metric_results"] = _recorded_results(views[0])
         else:
-            model = _evaluation_model(views[0], settings)
-        render_dashboard(views[0].root, stage, model, training=training, manifest_prefix=artifact_prefix)
+            source = EvaluationEvidence(views[0].root, allow_partial=True)
+            model = _evaluation_model(views[0], source, settings)
+        render_dashboard(source, stage, model, training=training, manifest_prefix=artifact_prefix)
     elif training:
         from .training_exports import training_record, render_grouped, render_isolated
         records = [training_record(view.root, key_parameters=settings["training_key_parameters"]) for view in views]

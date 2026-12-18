@@ -15,6 +15,8 @@ from ovlab_report_sdk.plugin import (
 )
 
 
+from .contracts import METRICS
+
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _SECTIONS = (
     "overview", "episode_results", "task_metrics", "action_metrics",
@@ -29,21 +31,6 @@ _FIGURE_BACKENDS = ("auto", "matplotlib", "svg")
 _PRESENTATION = json.loads(
     importlib.resources.files("ovlab_reports_standard")
     .joinpath("report_assets/profiles/standard.yaml").read_text(encoding="utf-8")
-)
-_METRICS = (
-    ("task.success", "boolean", ("episode", "task")),
-    ("task.success_rate", "ratio", ("task",)),
-    ("action.variance", "action_unit_squared", ("episode", "task")),
-    ("action.smoothness_1", "action_unit/control_step", ("episode", "task")),
-    ("action.smoothness_2", "action_unit/control_step^2", ("episode", "task")),
-    ("failure.invalid_prediction_rate", "ratio", ("episode", "task")),
-    ("failure.action_modification_rate", "ratio", ("episode", "task")),
-    ("failure.repeated_no_op_rate", "ratio", ("episode", "task")),
-    ("failure.gripper_flicker_rate", "ratio", ("episode", "task")),
-    ("failure.collision_rate", "ratio", ("episode", "task")),
-    ("system.inference_latency", "ms", ("episode", "task")),
-    ("episode.length", "control_step", ("episode", "task")),
-    ("system.control_frequency", "Hz", ("episode", "task")),
 )
 _KEY_SOURCES = {
     "evaluate": {"plan.json", "connection.json", "report.json"},
@@ -180,7 +167,7 @@ class StandardReportModule(ReportModule):
             run_categories=("evaluate", "train"),
             profiles=(ReportProfile("standard", "Standard offline evidence and export presentation."),),
             metric_requirements=tuple(ReportMetricRequirement(metric, ("1.0.0",), unit, scopes, required=False)
-                                      for metric, unit, scopes in _METRICS),
+                                      for metric, unit, scopes in METRICS),
             assets=_assets(),
             output_kinds=("html", "isolated", "grouped", "overview"),
             config_schema={

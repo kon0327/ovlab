@@ -202,7 +202,7 @@ def test_relocated_statistical_bodies_keep_their_recorded_numerical_methods():
     # This fixed migration oracle needs neither deleted owners nor runtime Git.
     expected = {
         'derived.py:_success_summary': '4163402a4a544b153d45742e7dc074d457f0e6b2dba1c315aae2841ca97d351b',
-        'derived.py:_descriptive_statistics': '34ff0b0a81b904123684ef38a0d9759c1f6bc71732e96a566902d9412b2f2f7e',
+        'statistics.py:_descriptive_statistics': '34ff0b0a81b904123684ef38a0d9759c1f6bc71732e96a566902d9412b2f2f7e',
         'derived.py:_chart_statistics': 'bf380cdd8de78fa54672d18be60cc0a6c870cd693c052f4a5f1971f9da2b34ee',
         'derived.py:_chart_svg': '90018f0895ac2674257155e36796b68f745cd4c1a713586db1f891fa8a5c862a',
         'exports.py:_wilson': 'e0364fdd2aa8f074d2cfe1e2ca39ab5581f4197a9140f68e32868ef7571f460b',
@@ -431,3 +431,28 @@ assert verify_report_bundle({str(target)!r})['integrity'] == 'verified'
 '''
     checked = subprocess.run([sys.executable, "-I", "-S", "-c", script], capture_output=True, text=True)
     assert checked.returncode == 0, checked.stderr
+
+
+def test_report_imports_use_only_public_evidence_and_remain_acyclic():
+    from graphlib import TopologicalSorter
+
+    directory = PROJECT / "src/ovlab_reports_standard"
+    graph = TopologicalSorter()
+    for path in directory.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                if node.level:
+                    dependencies = [node.module] if node.module else [item.name for item in node.names]
+                    graph.add(path.stem, *dependencies)
+                    continue
+                names = [node.module]
+            elif isinstance(node, ast.Import):
+                names = [item.name for item in node.names]
+            else:
+                continue
+            for name in names:
+                if name.startswith("ovlab_reports_standard."):
+                    graph.add(path.stem, name.split(".")[1])
+                if name.split(".")[0] == "ovlab_runner":
+                    assert name == "ovlab_runner.evidence", path.name
+    tuple(graph.static_order())

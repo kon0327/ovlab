@@ -2,29 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
-
 import math
 
 from pathlib import Path
 
-from .derived import _descriptive_statistics
+from .statistics import _descriptive_statistics
 
-from ovlab_runner.canonical_readers import read_json as _read_json, read_metrics as _read_metrics, verify_training_run as _verify_training_run
+from ovlab_runner.evidence import TrainingEvidence
 
 from .key_parameters import training_parameters
 
 TRAINING_REPORT_SCHEMA = "ovlab.training-performance-report/v1"
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-
 
 def _gradient_clipping(metrics):
     """Count recorded clipping decisions, including joint scaling of small groups."""
@@ -60,13 +48,9 @@ def _gradient_clipping(metrics):
     }
 
 
-def build_training_performance_model(training_run: str | Path, *, key_parameters=None) -> dict[str, object]:
-    root = Path(training_run).expanduser().resolve()
-    manifest = _verify_training_run(root)
-    result = _read_json(root / "result.json")
-    plan = _read_json(root / "training-plan.json")
-    evidence = _read_json(root / "data-flow.json") if (root / "data-flow.json").is_file() else None
-    metrics = _read_metrics(root / "metrics.jsonl")
+def build_training_performance_model(training_run: str | Path | TrainingEvidence, *, key_parameters=None) -> dict[str, object]:
+    run = training_run if isinstance(training_run, TrainingEvidence) else TrainingEvidence(training_run)
+    manifest, result, plan, evidence, metrics = run.manifest, run.result, run.plan, run.data_flow, run.metrics
     allocated = [float(row["gpu_memory_allocated_bytes"]) / (1024 * 1024) for row in metrics if isinstance(row.get("gpu_memory_allocated_bytes"), int | float)]
     reserved = [float(row["gpu_memory_reserved_bytes"]) / (1024 * 1024) for row in metrics if isinstance(row.get("gpu_memory_reserved_bytes"), int | float)]
     peak_allocated = [float(row["gpu_memory_peak_bytes"]) / (1024 * 1024) for row in metrics if isinstance(row.get("gpu_memory_peak_bytes"), int | float)]
@@ -95,7 +79,7 @@ def build_training_performance_model(training_run: str | Path, *, key_parameters
         }
     return {
         "schema_version": TRAINING_REPORT_SCHEMA,
-        "training_run_id": manifest.get("run_id", root.name),
+        "training_run_id": run.run_id,
         "status": result.get("status"),
         "scientific_training_id": manifest.get("scientific_training_id"),
         "execution_plan_id": manifest.get("execution_plan_id"),
@@ -131,13 +115,7 @@ def build_training_performance_model(training_run: str | Path, *, key_parameters
             "estimated_gflops": gflops, "training_loss": loss,
             "optimizer_step_duration_ms": duration,
         },
-        "source": {
-            "training_manifest_sha256": _sha256(root / "manifest.json"),
-            "metrics_sha256": _sha256(root / "metrics.jsonl"),
-            "result_sha256": _sha256(root / "result.json"),
-            "plan_sha256": _sha256(root / "training-plan.json"),
-            "data_flow_sha256": _sha256(root / "data-flow.json") if (root / "data-flow.json").is_file() else None,
-        },
+        "source": run.provenance,
     }
 
 def _chart_model(model: dict[str, object]) -> dict[str, object]:

@@ -123,17 +123,35 @@ def read_json_with_sha256(path: str | Path, *, max_bytes: int = MAX_DOCUMENT_BYT
     return document, hashlib.sha256(raw).hexdigest()
 
 
-def read_metrics(path: str | Path, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> list[dict]:
+def _read_metric_stream(path: str | Path, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> tuple[list[dict], bytes]:
     path = Path(path)
     try:
         if path.is_symlink() or path.stat().st_size > max_bytes:
             raise ValueError("metrics exceed their byte limit or are a symlink")
-        rows = [_load_json(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        raw = path.read_bytes()
+        rows = [_load_json(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
         if any(not isinstance(row, dict) for row in rows):
             raise ValueError("metric row must be an object")
-        return rows
+        return rows, raw
     except (OSError, UnicodeError, ValueError) as exc:
         raise ArtifactError(f"cannot read canonical metrics: {path}: {exc}") from exc
+
+
+def read_metrics(path: str | Path, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> list[dict]:
+    return _read_metric_stream(path, max_bytes=max_bytes)[0]
+
+
+def _read_metric_results(path: Path) -> list[dict]:
+    """Read a bounded evaluation result array from an inventory-checked path."""
+    try:
+        if path.stat().st_size > MAX_DOCUMENT_BYTES:
+            raise ValueError("metric document exceeds byte limit")
+        value = _load_json(path.read_text(encoding="utf-8"))
+        if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
+            raise ValueError("recorded metric results must be an array of objects")
+        return value
+    except (OSError, ValueError) as exc:
+        raise ArtifactError(f"cannot read recorded metric results: {path}") from exc
 
 
 def file_inventory(root: str | Path, *, max_files: int = MAX_FILES,
@@ -262,15 +280,7 @@ def open_evaluation_run(root: str | Path, *, allow_partial: bool = False):
     metrics = []
     for path in sorted(root.rglob("metrics.*.json")):
         path = bounded_file(root, path.relative_to(root).as_posix())
-        try:
-            if path.stat().st_size > MAX_DOCUMENT_BYTES:
-                raise ValueError("metric document exceeds byte limit")
-            value = _load_json(path.read_text(encoding="utf-8"))
-            if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
-                raise ValueError("recorded metric results must be an array of objects")
-            metrics.extend(value)
-        except (OSError, ValueError) as exc:
-            raise ArtifactError(f"cannot read recorded metric results: {path}") from exc
+        metrics.extend(_read_metric_results(path))
     return CanonicalRunView("evaluate", str(manifest.get("run_id", root.name)),
                             str(manifest.get("schema_version", "ovlab-run/1.0.0")), root, manifest, tuple(metrics))
 

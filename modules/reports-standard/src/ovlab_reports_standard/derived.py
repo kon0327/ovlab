@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ovlab_runner.historical_metadata import renderer_report
-
 from .action_metadata import component_names as _action_component_names, trace_action_spec, shared_action_spec
 
 from collections import Counter
@@ -11,8 +9,6 @@ from collections import Counter
 from collections.abc import Mapping
 
 import base64
-
-import hashlib
 
 import html
 
@@ -24,9 +20,9 @@ from pathlib import Path
 
 import numpy as np
 
-from ovlab_runner.artifacts.codec import TraceCodec
+from ovlab_runner.evidence import ArtifactError, EvaluationEvidence
 
-from ovlab_runner.errors import ArtifactError
+from .statistics import _descriptive_statistics
 
 from .key_parameters import evaluation_parameters
 
@@ -51,25 +47,6 @@ def _plain(value):
 
 def _canonical_bytes(value) -> bytes:
     return json.dumps(_plain(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-def _json(path: Path):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ArtifactError(f"cannot read canonical reporting source: {path}") from exc
-
-def _final_manifest(run_path: Path):
-    candidates = [path for path in (run_path / "manifest.completed.json", run_path / "manifest.failed.json") if path.is_file()]
-    if len(candidates) > 1:
-        raise ArtifactError("canonical run contains multiple final manifests")
-    return (_json(candidates[0]), candidates[0].name) if candidates else (None, None)
 
 def _metric_category(metric_id: str) -> str:
     if metric_id.startswith("task.") or metric_id.startswith("episode."):
@@ -191,30 +168,7 @@ def _downsample(values: list, maximum: int = 500) -> list:
     indices = np.linspace(0, len(values) - 1, maximum, dtype=int)
     return [values[int(index)] for index in indices]
 
-def _descriptive_statistics(values: list[float]) -> dict[str, int | float | None]:
-    array = np.asarray(values, dtype=np.float64)
-    finite = array[np.isfinite(array)]
-    count = int(finite.size)
-    non_finite_count = int(array.size - finite.size)
-    if count == 0:
-        return {
-            "n": 0, "non_finite_count": non_finite_count, "minimum": None,
-            "p05": None, "median": None, "mean": None,
-            "sample_standard_deviation": None, "p95": None, "maximum": None,
-        }
-    return {
-        "n": count,
-        "non_finite_count": non_finite_count,
-        "minimum": float(np.min(finite)),
-        "p05": float(np.quantile(finite, 0.05)),
-        "median": float(np.median(finite)),
-        "mean": float(np.mean(finite)),
-        "sample_standard_deviation": float(np.std(finite, ddof=1)) if count >= 2 else None,
-        "p95": float(np.quantile(finite, 0.95)),
-        "maximum": float(np.max(finite)),
-    }
-
-def _trace_view(episode_path: Path, trace) -> dict[str, object]:
+def _trace_view(trace_reference: str, trace) -> dict[str, object]:
     actions = [list(map(float, item.applied_action)) for item in trace.executed_actions]
     inference = [item.inference_duration_ns / 1_000_000 for item in trace.policy_predictions]
     rpc = [item.metadata.get("rpc_round_trip_duration_ns") for item in trace.policy_predictions]
@@ -282,7 +236,7 @@ def _trace_view(episode_path: Path, trace) -> dict[str, object]:
         "estimated_gflops": _downsample(estimated_gflops),
         "estimated_gflops_statistics": _descriptive_statistics(estimated_gflops),
         "estimated_compute_identity": compute_identity,
-        "trace_reference": str(episode_path.name + "/trace.json"),
+        "trace_reference": trace_reference,
     }
 
 def _policy_performance_identity(connection: dict[str, object]) -> dict[str, object]:
@@ -313,29 +267,22 @@ def _policy_performance_identity(connection: dict[str, object]) -> dict[str, obj
         ),
     }
 
-def build_report_model(run_path: str | Path, *, scope_task_id: str | None = None, key_parameters=None) -> dict[str, object]:
-    path = Path(run_path).expanduser().resolve()
-    started = _json(path / "manifest.started.json")
-    plan = _json(path / "plan.json")
-    connection = _json(path / "connection.json") if (path / "connection.json").is_file() else {}
-    final, final_name = _final_manifest(path)
-    final = final or {}
+def build_report_model(run_path: str | Path | EvaluationEvidence, *, scope_task_id: str | None = None, key_parameters=None) -> dict[str, object]:
+    run = run_path if isinstance(run_path, EvaluationEvidence) else EvaluationEvidence(run_path, allow_partial=True)
+    started, plan, connection, final = run.started, run.plan, run.connection, run.final
     expected_per_task = int(plan.get("rollout_count_per_task", 1))
     task_views = []
-    codec = TraceCodec()
-    for task_path in sorted((path / "tasks").glob("*")):
-        if not task_path.is_dir():
-            continue
+    for task in run.tasks:
         episode_views = []
-        for episode_path in sorted((task_path / "episodes").glob("*")):
-            if not (episode_path / "trace.finalized.json").is_file():
-                continue
-            trace = codec.decode(episode_path)
+        context = None
+        for episode in task.episodes:
+            trace = episode.decode()
             task_id = str(trace.episode_context.task_id)
-            if scope_task_id is not None and task_id != scope_task_id and task_path.name != scope_task_id:
+            if scope_task_id is not None and task_id != scope_task_id and task.key != scope_task_id:
                 continue
-            metrics = _json(episode_path / "metrics.episode.json") if (episode_path / "metrics.episode.json").is_file() else []
-            video = _json(episode_path / "video.json") if (episode_path / "video.json").is_file() else {
+            context = trace.episode_context
+            metrics = episode.metrics()
+            video = episode.video() or {
                 "status": "unavailable", "reason": "canonical video is not finalized yet",
             }
             episode_views.append({
@@ -354,21 +301,16 @@ def build_report_model(run_path: str | Path, *, scope_task_id: str | None = None
                 "partial": trace.terminal_status.value in {"aborted", "policy_error", "benchmark_error"},
                 "metrics": [_normalized_metric(item) for item in metrics],
                 "video": video,
-                "canonical_episode_path": str(episode_path.relative_to(path)),
-                "trace_view": _trace_view(episode_path, trace),
+                "canonical_episode_path": episode.reference,
+                "trace_view": _trace_view(episode.trace_reference, trace),
             })
         if scope_task_id is not None and not episode_views:
             continue
-        task_metrics_path = task_path / "metrics.task.json"
-        task_metrics = _json(task_metrics_path) if task_metrics_path.is_file() else []
-        task_id = (
-            str(episode_views[0].get("canonical_episode_path", "")).split("/")[1]
-            if False else (task_metrics[0].get("task_id") if task_metrics else None)
-        )
-        if task_id is None and episode_views:
-            trace = codec.decode(next((task_path / "episodes").glob("*")))
-            task_id = str(trace.episode_context.task_id)
-        if scope_task_id is not None and task_id != scope_task_id and task_path.name != scope_task_id:
+        task_metrics = task.metrics
+        task_id = task_metrics[0].get("task_id") if task_metrics else None
+        if task_id is None and context is not None:
+            task_id = str(context.task_id)
+        if scope_task_id is not None and task_id != scope_task_id and task.key != scope_task_id:
             continue
         instruction = episode_views[0]["instruction"] if episode_views else "unavailable"
         terminal_values = {item["terminal_status"] for item in episode_views}
@@ -378,11 +320,11 @@ def build_report_model(run_path: str | Path, *, scope_task_id: str | None = None
         elif terminal_values & {"aborted"} or len(episode_views) < expected_per_task:
             task_status = "interrupted" if final.get("status") in {"interrupted", "aborted"} else "partial"
         task_views.append({
-            "task_id": task_id or task_path.name,
-            "task_key": task_path.name,
-            "suite_id": (trace.episode_context.metadata.get("environment", {}).get("native_suite")
-                         or trace.episode_context.metadata.get("suite_name")) if episode_views else None,
-            "suite_name": trace.episode_context.metadata.get("suite_name") if episode_views else None,
+            "task_id": task_id or task.key,
+            "task_key": task.key,
+            "suite_id": (context.metadata.get("environment", {}).get("native_suite")
+                         or context.metadata.get("suite_name")) if episode_views else None,
+            "suite_name": context.metadata.get("suite_name") if episode_views else None,
             "instruction": instruction,
             "status": task_status,
             "partial": task_status in {"partial", "interrupted"},
@@ -426,7 +368,7 @@ def build_report_model(run_path: str | Path, *, scope_task_id: str | None = None
         "schema_version": REPORT_SCHEMA,
         "scope": "task" if scope_task_id is not None else "run",
         "scope_task_id": scope_task_id,
-        "completeness": "complete" if final_name is not None else "partial",
+        "completeness": "complete" if run.integrity_sha256 is not None else "partial",
         "run": {
             "run_id": started.get("run_id"),
             "status": run_status,
@@ -458,7 +400,7 @@ def build_report_model(run_path: str | Path, *, scope_task_id: str | None = None
                 "estimated_total_gflops": sum(estimated_compute) if estimated_compute else None,
             },
         },
-        "renderer": renderer_report(started, final),
+        "renderer": run.renderer,
         "outcome": _success_summary(all_episodes, len(task_views) * expected_per_task),
         "tasks": task_views,
         "metric_semantics": {
@@ -466,15 +408,7 @@ def build_report_model(run_path: str | Path, *, scope_task_id: str | None = None
             "sample_standard_deviation": "not displayed for n < 2",
             "source": "canonical metrics.task.json and metrics.episode.json",
         },
-        "provenance": {
-            "started_manifest": "manifest.started.json",
-            "final_manifest": final_name,
-            "connection": "connection.json",
-            "plan": "plan.json",
-            "configuration": ["source_config.yaml", "resolved_config.yaml"],
-            "canonical_integrity": "integrity.json" if (path / "integrity.json").is_file() else None,
-            "verification": "verified" if final_name and (path / "integrity.json").is_file() else "partial-input",
-        },
+        "provenance": run.provenance,
     }
 
 def _chart_axes(builder: str) -> dict[str, str]:

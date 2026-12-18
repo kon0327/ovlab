@@ -12,13 +12,13 @@ import json
 
 from pathlib import Path
 
-from ovlab_runner.errors import ArtifactError
+from ovlab_runner.evidence import ArtifactError, TrainingEvidence
 
 from .isolated_index import render_isolated_index
 
 from .comparison_index import build_training_comparison
 
-from .training_derived import build_training_performance_model, _read_json, _read_metrics
+from .training_derived import build_training_performance_model
 
 SCHEMA = "ovlab.training-export/v1"
 
@@ -52,8 +52,9 @@ def _chart(values: list[float], label: str) -> bytes:
 
 
 def training_record(source: Path, *, key_parameters=None):
+    source = TrainingEvidence(source)
     model = build_training_performance_model(source, key_parameters=key_parameters)
-    plan = _read_json(source / 'training-plan.json')
+    plan = source.plan
     scientific = plan.get('scientific', {})
     profile = scientific.get('profile', {}) if isinstance(scientific, dict) else {}
     dataset = scientific.get('dataset', {}) if isinstance(scientific, dict) else {}
@@ -72,10 +73,10 @@ def training_record(source: Path, *, key_parameters=None):
 def render_isolated(record, stage: Path):
     run_id = record['model']['training_run_id']
     source, model = (record['source'], record['model'])
-    metrics = _read_metrics(source / 'metrics.jsonl')
+    metrics = source.metrics
     summary = {key: value for key, value in record.items() if key not in {'source', 'model'}}
     summary.update({'run_id': run_id, 'model': model})
-    return render_files(stage, 'isolated', run_id, {'summary.json': _canonical(summary), 'metrics.jsonl': (source / 'metrics.jsonl').read_bytes(), 'metrics.csv': _csv(metrics), 'figures/training-loss.svg': _chart(model['series']['training_loss'], 'Training loss'), 'figures/vram-allocated.svg': _chart(model['series']['allocated_mib'], 'Allocated VRAM (MiB)')}, {run_id: model['source']['training_manifest_sha256']})
+    return render_files(stage, 'isolated', run_id, {'summary.json': _canonical(summary), 'metrics.jsonl': source.metrics_bytes, 'metrics.csv': _csv(metrics), 'figures/training-loss.svg': _chart(model['series']['training_loss'], 'Training loss'), 'figures/vram-allocated.svg': _chart(model['series']['allocated_mib'], 'Allocated VRAM (MiB)')}, {run_id: model['source']['training_manifest_sha256']})
 
 
 def render_grouped(records, stage: Path, *, group_name):
@@ -102,7 +103,7 @@ def render_files(stage: Path, kind: str, name: str, files, source):
         path.write_bytes(payload)
     metadata = {"schema_version": SCHEMA, "export_type": kind, "name": name,
                 "source_integrity": source}
-    summary = build_training_comparison(_read_json(stage / "comparison.json")) if kind == "grouped" else None
+    summary = build_training_comparison(json.loads(files["comparison.json"])) if kind == "grouped" else None
     if summary:
         (stage / "quick-comparison.json").write_bytes(_canonical(summary))
     (stage / "index.html").write_text(
