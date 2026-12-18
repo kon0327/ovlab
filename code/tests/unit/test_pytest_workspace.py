@@ -69,8 +69,7 @@ def test_quic_exports_both_manifest_revisions_without_using_modified_files(tmp_p
         sources[name] = {"kind": "git", "url": repo.as_uri(), "commit": commit}
         path.write_text("development")
         subprocess.run([*git, "commit", "-qam", "different HEAD"], check=True)
-    catalog = SimpleNamespace(project_manifest=lambda project: {"sources": sources},
-                              _cache=lambda pin: tmp_path / "absent")
+    catalog = SimpleNamespace(root=tmp_path, project_manifest=lambda project: {"sources": sources})
     workspace = tmp_path / "isolated"
     paths = PATHS["stage_quic"](tmp_path, workspace, catalog)
     for path, (name, package) in zip(paths, packages.items(), strict=True):

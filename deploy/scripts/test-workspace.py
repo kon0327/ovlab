@@ -9,6 +9,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CPU_TESTS = (
+    "code/tests/unit/test_architecture.py",
+    "code/tests/unit/config/test_document_validation.py",
+    "code/tests/unit/test_registry_scope.py",
+    "code/tests/unit/test_dataset_launch.py",
+    "code/tests/workflow_builder/test_catalog.py",
+    "code/tests/unit/module_sdks/test_sdk_imports.py",
     "code/tests/unit/test_extension_updates.py",
     "code/tests/unit/test_source_checks.py",
     "code/tests/unit/test_rollout_offline.py",
