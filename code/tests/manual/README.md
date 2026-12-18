@@ -28,7 +28,7 @@ revision's module and SDK first on the Python path.
 ```bash
 export CUBLAS_WORKSPACE_CONFIG=:4096:8 OMP_NUM_THREADS=1
 for tree in "$BASE" "$PWD"; do
-    PYTHONPATH="$tree/code/packages/ovlab-policy-sdk/src:$tree/modules/quantization-standard/src:$PWD/code/packages/ovlab-core/src" \
+    PYTHONPATH="$tree/code/packages/ovlab-config/src:$tree/code/packages/ovlab-policy-sdk/src:$tree/modules/quantization-standard/src:$PWD/code/packages/ovlab-core/src" \
         python code/tests/manual/quantization_parity.py cuda "$tree/quantization-parity.json"
 done
 cmp "$BASE/quantization-parity.json" quantization-parity.json

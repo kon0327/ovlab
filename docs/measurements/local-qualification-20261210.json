@@ -1,0 +1,618 @@
+{
+  "date": "2026-12-10",
+  "records": {
+    "karolina-qualification-2026-12-10/status.json": {
+      "bytes": 1254,
+      "sha256": "1efee630ed4f3a677c6355f403e612d34e8770a628d1c18bd67273d2ed22c61c",
+      "summary": {
+        "local_gpu_probe": {
+          "bf16_matmul": "passed",
+          "cuda": "12.1",
+          "gpu": "NVIDIA GeForce RTX 4090",
+          "nccl": [
+            2,
+            19,
+            3
+          ],
+          "torch": "2.2.0",
+          "wsl_device": "/dev/dxg"
+        },
+        "local_managed_sif": {
+          "cuda_build": "12.1",
+          "nccl": [
+            2,
+            19,
+            3
+          ],
+          "sdk_schedule": "passed",
+          "torch": "2.2.0"
+        },
+        "local_staged_launcher_smoke": "passed",
+        "local_targeted_tests_passed": 38,
+        "open_ondemand_https": "timeout",
+        "ovlab_commit": "73864dd",
+        "sif": {
+          "apptainer": "1.5.2",
+          "origin_oci": "pytorch/pytorch@sha256:e5c32997194edfc6fb0235223d1cd0433056045a468e7dfeaac390a3fcf8ae6d",
+          "path": "pytorch-2.2.0-cu121.sif",
+          "sha256": "8d99ce0f2d9788a2043a7d645d54e35e50b861e6edcaabbf25dda3be18c36164"
+        },
+        "source_archive_sha256": "9631f709d07f7b92328cb85184005ecf9f496fb2af6d2fa2bd5dca7f4ae772e7",
+        "ssh_tcp_22": [
+          "timeout-before-authentication"
+        ],
+        "status": "blocked-before-slurm"
+      }
+    },
+    "quantization-offline-2026-12-10/asymmetric-reference-parity-cpu.json": {
+      "bytes": 681,
+      "sha256": "3625140856390921b702ee886c528c853c128bba421139563ab646cba25d38c3",
+      "summary": {
+        "device": "cpu",
+        "reference_source_sha256": "f08914ad1115336233a04c3b1a77796d6e7ef2109406e1d622566ab0a2ec5526",
+        "torch": "2.2.0+cu121",
+        "variants": {
+          "q4a": {
+            "bitwise_outputs": 27,
+            "bitwise_tensors": 15,
+            "layers": [
+              "q_proj",
+              "v_proj",
+              "out",
+              "unused"
+            ]
+          },
+          "q4g": {
+            "bitwise_outputs": 27,
+            "bitwise_tensors": 12,
+            "layers": [
+              "q_proj",
+              "v_proj",
+              "out",
+              "unused"
+            ]
+          },
+          "q4r": {
+            "bitwise_outputs": 27,
+            "bitwise_tensors": 12,
+            "layers": [
+              "q_proj",
+              "v_proj",
+              "out",
+              "unused"
+            ]
+          }
+        }
+      }
+    },
+    "quantization-offline-2026-12-10/h3-full-parity-rtx4090/q4a/result.json": {
+      "bytes": 761,
+      "sha256": "7ade91a7d44d7b2ea5533b545192fe7cf99dccd3d01537f61f59469801dd1d99",
+      "summary": {
+        "actions_sha256": "c850df7ac35307c256849457e8f1c7d4f9624f38e9d18c89e4ec2b9308ee9219",
+        "bitwise_action_values": 224,
+        "bitwise_tensors": 1739,
+        "calibration_indices": [
+          41,
+          265,
+          394,
+          430
+        ],
+        "device": "NVIDIA GeForce RTX 4090",
+        "elapsed_seconds": 665.2,
+        "episode_manifest_sha256": "25b2883543e7873ae18949614c592c666dafc242ebfa836727c05a9d3fa0bd0c",
+        "module_sha256": "1f47e2d33e66f460b879ab830a7d899618238651d6bb369adf11fad6a578c799",
+        "overlay_manifest_sha256": "b97939c507e1ac0148432d0920337fc0b325654ff52d5895453af1ea7de698e9",
+        "peak_allocated_gib": 16.3,
+        "reference_source_sha256": "f08914ad1115336233a04c3b1a77796d6e7ef2109406e1d622566ab0a2ec5526",
+        "target_layers": 436,
+        "torch": "2.2.0+cu121",
+        "variant": "q4a"
+      }
+    },
+    "quantization-offline-2026-12-10/h3-full-parity-rtx4090/q4g/result.json": {
+      "bytes": 763,
+      "sha256": "853af17fdefd8afb0198956bf0ae40a7f2b99a24e69fb206e77f2bd7f6e2bd2f",
+      "summary": {
+        "actions_sha256": "e6256e9de92b1abfa43ae5edb092f025b806b242acb3fe84fbd306b20cd26f7f",
+        "bitwise_action_values": 224,
+        "bitwise_tensors": 1308,
+        "calibration_indices": [
+          41,
+          265,
+          394,
+          430
+        ],
+        "device": "NVIDIA GeForce RTX 4090",
+        "elapsed_seconds": 1149.6,
+        "episode_manifest_sha256": "25b2883543e7873ae18949614c592c666dafc242ebfa836727c05a9d3fa0bd0c",
+        "module_sha256": "4de997fd307fec61d8b235d032f152758358548ba32d1d9441499ff3f984e008",
+        "overlay_manifest_sha256": "0cecd424cf41113eec86e6fbeab73e8251f77e2308cfde0f2b086ec195faf602",
+        "peak_allocated_gib": 16.73,
+        "reference_source_sha256": "f08914ad1115336233a04c3b1a77796d6e7ef2109406e1d622566ab0a2ec5526",
+        "target_layers": 436,
+        "torch": "2.2.0+cu121",
+        "variant": "q4g"
+      }
+    },
+    "quantization-offline-2026-12-10/h3-q4r-rtx4090/result.json": {
+      "bytes": 547,
+      "sha256": "f5573fb0e94e442ee458dc776dd9fe55dd8ec853c22341145b3d99b6c5b8bcf7",
+      "summary": {
+        "actions_sha256": "34dfab82703ef5272ba5e48acc5f59e44a4c5fd2a016086b58d3ca78151f0dc7",
+        "artifact_module_sha256": "63a2c9bc5c2f5cad21c15669b7be772c53ae279151f7064dc4d911404e4441de",
+        "bitwise_actions": 224,
+        "bitwise_merged_weight_norms": 436,
+        "bitwise_tensors": 1308,
+        "device": "NVIDIA GeForce RTX 4090",
+        "elapsed_seconds": 140.5,
+        "format": "int4-asym-group/v1",
+        "methods": [
+          "q4r"
+        ],
+        "target_layers": 436,
+        "torch": "2.2.0+cu121",
+        "weights_sha256": "975c5d7d90bc164527cd9bccd77997abe96dc3c21a199bd6a660d1979a480cfc"
+      }
+    },
+    "quantization-offline-2026-12-10/h3-qat-layer-rtx4090/q4a/result.json": {
+      "bytes": 1213,
+      "sha256": "c63165e9621c4fd1365153f85b5b9eaef78a2dfba61a7c51932081ea8887447d",
+      "summary": {
+        "actions_sha256": "0ec99039b2c8d7b0beea6e2cf265abe3f1933ed0d39cf49cad761afb6a1b0855",
+        "bitwise_action_values": 224,
+        "changed_packed_bytes": 22531558,
+        "device": "NVIDIA GeForce RTX 4090",
+        "initial_overlay_sha256": "b97939c507e1ac0148432d0920337fc0b325654ff52d5895453af1ea7de698e9",
+        "master_sha256": "b50d1204d700a7582276dcca824a788af7e3b7268de3b5b3fc49f62e7d3bcb64",
+        "metrics": [
+          {
+            "chunk_loss": 0.08385203033685684,
+            "gradient_norm": 0.5819050073623657,
+            "index": 41,
+            "lr": 0.01,
+            "step": 1
+          },
+          {
+            "chunk_loss": 7.582616329193115,
+            "gradient_norm": 0.9016395211219788,
+            "index": 265,
+            "lr": 0.0055000000000000005,
+            "step": 2
+          },
+          {
+            "chunk_loss": 6.437319755554199,
+            "gradient_norm": 0.7823393940925598,
+            "index": 394,
+            "lr": 0.001,
+            "step": 3
+          }
+        ],
+        "overlay_manifest_sha256": "6911ca77e7efe05f8137ccd686128f770e605462b95a99a2b5e975d5019c0e38",
+        "peak_allocated_gib": 15.86,
+        "qat_module_sha256": "29fa5658771893f5caa47c2a979f0e15ef1261639c4ad4f3497e9ab414788fad",
+        "recovery_step": 1,
+        "target": "language_model.model.layers.31.mlp.down_proj",
+        "torch": "2.2.0+cu121",
+        "variant": "q4a"
+      }
+    },
+    "quantization-offline-2026-12-10/h3-qat-layer-rtx4090/q4g/result.json": {
+      "bytes": 1212,
+      "sha256": "5323a015b82f5aa5b24f81e00c3273465a89a725fb85cc3143cba145fe9d1e83",
+      "summary": {
+        "actions_sha256": "17cc20261a7f10c9fd225f506e1943da64b5d8eb3f910fb64b55ef9cfda703eb",
+        "bitwise_action_values": 224,
+        "changed_packed_bytes": 22431855,
+        "device": "NVIDIA GeForce RTX 4090",
+        "initial_overlay_sha256": "0cecd424cf41113eec86e6fbeab73e8251f77e2308cfde0f2b086ec195faf602",
+        "master_sha256": "9e67c08f3205a94ee9a5f275f663399f4ecbac31f4fffde588e80a69a324b164",
+        "metrics": [
+          {
+            "chunk_loss": 0.07431480288505554,
+            "gradient_norm": 1.8151732683181763,
+            "index": 41,
+            "lr": 0.01,
+            "step": 1
+          },
+          {
+            "chunk_loss": 6.505922317504883,
+            "gradient_norm": 4.053381443023682,
+            "index": 265,
+            "lr": 0.0055000000000000005,
+            "step": 2
+          },
+          {
+            "chunk_loss": 5.804106712341309,
+            "gradient_norm": 3.0000104904174805,
+            "index": 394,
+            "lr": 0.001,
+            "step": 3
+          }
+        ],
+        "overlay_manifest_sha256": "700b76eca46368042bb69480dcd6dc46ee306bbbcdcbf56108cb59f4d030574e",
+        "peak_allocated_gib": 15.86,
+        "qat_module_sha256": "29fa5658771893f5caa47c2a979f0e15ef1261639c4ad4f3497e9ab414788fad",
+        "recovery_step": 1,
+        "target": "language_model.model.layers.31.mlp.down_proj",
+        "torch": "2.2.0+cu121",
+        "variant": "q4g"
+      }
+    },
+    "quantization-offline-2026-12-10/h3-workflow-local/finalizer-container.log": {
+      "bytes": 147,
+      "sha256": "c7d1c6b12bccdbd7481b2e6040b1d11d6c3b7aa4f2f561911a7f622d5b9f6166",
+      "summary": {
+        "image": "sha256:9fbb95a9e51e95ca024134a72d1441da211a7819d7e4c0246b7bfabb7431f276",
+        "layers": 436,
+        "method": "awq",
+        "tensors": 1739,
+        "torch_imported": false
+      }
+    },
+    "quantization-offline-2026-12-10/h3-workflow-local/paired/q4a/result.json": {
+      "bytes": 7514,
+      "sha256": "ae793b9dffc18f4c9cdd26556b833a2ddc763c9db8d3d15f5b9c0d97e8a80a10",
+      "summary": {
+        "paired_reset": true,
+        "ptq": {
+          "commands_sha256": "f7a5fa6a32923af66330a2b6fc08027f99db1e6acdf6605d4cfaa5accc620309",
+          "initial_rgb_sha256": "3b784daf71a1ca029300f379d02c011c38764ca47e8b2d912c32941a2275c21d",
+          "last_step": {
+            "reward": 0.0,
+            "step": 16,
+            "success": false,
+            "terminated": false,
+            "truncated": true
+          },
+          "overlay_manifest_sha256": "b97939c507e1ac0148432d0920337fc0b325654ff52d5895453af1ea7de698e9",
+          "renderer": {
+            "renderer": "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "vendor": "Mesa",
+            "version": "4.5 (Compatibility Profile) Mesa 23.2.1-1ubuntu3.1~22.04.4"
+          },
+          "reset": {
+            "episode_seed": 7,
+            "initial_state_id": "libero-reset-sha256:bd2ae867a831401745f88468d103d7c59f3c7b409455d6079de1615d752ad699",
+            "initial_state_index": 0,
+            "libero_commit": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+            "task_id": "libero/10/0"
+          },
+          "steps_executed": 16,
+          "success": false
+        },
+        "qat": {
+          "commands_sha256": "f7a5fa6a32923af66330a2b6fc08027f99db1e6acdf6605d4cfaa5accc620309",
+          "initial_rgb_sha256": "3b784daf71a1ca029300f379d02c011c38764ca47e8b2d912c32941a2275c21d",
+          "last_step": {
+            "reward": 0.0,
+            "step": 16,
+            "success": false,
+            "terminated": false,
+            "truncated": true
+          },
+          "overlay_manifest_sha256": "ba9b021e94ef61f857f8325910b03315cf860770baabce9826cc9d87b090b75d",
+          "renderer": {
+            "renderer": "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "vendor": "Mesa",
+            "version": "4.5 (Compatibility Profile) Mesa 23.2.1-1ubuntu3.1~22.04.4"
+          },
+          "reset": {
+            "episode_seed": 7,
+            "initial_state_id": "libero-reset-sha256:bd2ae867a831401745f88468d103d7c59f3c7b409455d6079de1615d752ad699",
+            "initial_state_index": 0,
+            "libero_commit": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+            "task_id": "libero/10/0"
+          },
+          "steps_executed": 16,
+          "success": false
+        },
+        "same_initial_rgb": true,
+        "scope": "one matched LIBERO-10 reset, up to 16 steps per policy",
+        "variant": "q4a"
+      }
+    },
+    "quantization-offline-2026-12-10/h3-workflow-local/paired/q4g/result.json": {
+      "bytes": 7514,
+      "sha256": "f94c8c18f21246efda0e7d501d9ef6254e22058759a8c4c6f35ef37234d96e17",
+      "summary": {
+        "paired_reset": true,
+        "ptq": {
+          "commands_sha256": "85c7b061c4ab73023e643ac444fb07cc7af4b10f446b4337db2e6f6853080ef7",
+          "initial_rgb_sha256": "3b784daf71a1ca029300f379d02c011c38764ca47e8b2d912c32941a2275c21d",
+          "last_step": {
+            "reward": 0.0,
+            "step": 16,
+            "success": false,
+            "terminated": false,
+            "truncated": true
+          },
+          "overlay_manifest_sha256": "0cecd424cf41113eec86e6fbeab73e8251f77e2308cfde0f2b086ec195faf602",
+          "renderer": {
+            "renderer": "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "vendor": "Mesa",
+            "version": "4.5 (Compatibility Profile) Mesa 23.2.1-1ubuntu3.1~22.04.4"
+          },
+          "reset": {
+            "episode_seed": 7,
+            "initial_state_id": "libero-reset-sha256:bd2ae867a831401745f88468d103d7c59f3c7b409455d6079de1615d752ad699",
+            "initial_state_index": 0,
+            "libero_commit": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+            "task_id": "libero/10/0"
+          },
+          "steps_executed": 16,
+          "success": false
+        },
+        "qat": {
+          "commands_sha256": "85c7b061c4ab73023e643ac444fb07cc7af4b10f446b4337db2e6f6853080ef7",
+          "initial_rgb_sha256": "3b784daf71a1ca029300f379d02c011c38764ca47e8b2d912c32941a2275c21d",
+          "last_step": {
+            "reward": 0.0,
+            "step": 16,
+            "success": false,
+            "terminated": false,
+            "truncated": true
+          },
+          "overlay_manifest_sha256": "943d3d753392263edb68bc7d9c4ebe8e7d7ac25fa744ce1dcca2d579d5d4c874",
+          "renderer": {
+            "renderer": "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "vendor": "Mesa",
+            "version": "4.5 (Compatibility Profile) Mesa 23.2.1-1ubuntu3.1~22.04.4"
+          },
+          "reset": {
+            "episode_seed": 7,
+            "initial_state_id": "libero-reset-sha256:bd2ae867a831401745f88468d103d7c59f3c7b409455d6079de1615d752ad699",
+            "initial_state_index": 0,
+            "libero_commit": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+            "task_id": "libero/10/0"
+          },
+          "steps_executed": 16,
+          "success": false
+        },
+        "same_initial_rgb": true,
+        "scope": "one matched LIBERO-10 reset, up to 16 steps per policy",
+        "variant": "q4g"
+      }
+    },
+    "quantization-offline-2026-12-10/h3-workflow-local/provider-reload.json": {
+      "bytes": 596,
+      "sha256": "2e010499afe4ee8bb861cd4d13bdcfebd4b89ba170a296682d2d04a3bfe68a00",
+      "summary": {
+        "q4a": {
+          "bitwise_values": 224,
+          "format": "int4-asym-group/v1",
+          "layers": 436,
+          "load_format": "dequantized_bf16",
+          "manifest_sha256": "b97939c507e1ac0148432d0920337fc0b325654ff52d5895453af1ea7de698e9",
+          "method": "awq",
+          "shape": [
+            4,
+            8,
+            7
+          ]
+        },
+        "q4g": {
+          "bitwise_values": 224,
+          "format": "int4-asym-group/v1",
+          "layers": 436,
+          "load_format": "dequantized_bf16",
+          "manifest_sha256": "0cecd424cf41113eec86e6fbeab73e8251f77e2308cfde0f2b086ec195faf602",
+          "method": "gptq",
+          "shape": [
+            4,
+            8,
+            7
+          ]
+        }
+      }
+    },
+    "quantization-offline-2026-12-10/h3-workflow-local/qat-worker-q4a/qualification.json": {
+      "bytes": 783,
+      "sha256": "991ea27dbd28b8b15bf366632015788d0e5624c25410878bcd6b6a7734ccc62e",
+      "summary": {
+        "best_validation_loss": 0.05380636267364025,
+        "best_validation_step": 0,
+        "checkpoint_id": null,
+        "data_order": {
+          "index_sha256": "d14a3dedf8f7f987a51643945cdd2363d212eba5803f9a9b1e81dbd2dbd13a1e",
+          "kind": "indexed",
+          "microbatches": 3
+        },
+        "exported_manifest_sha256": "ba9b021e94ef61f857f8325910b03315cf860770baabce9826cc9d87b090b75d",
+        "failure": null,
+        "final_validation_loss": 3.9136894941329956,
+        "initial_validation_loss": 0.05380636267364025,
+        "initializer": "q4a",
+        "layers": 436,
+        "objective": "masked_action_chunk_l1",
+        "optimizer_steps": 3,
+        "quantization_manifest_sha256": "ba9b021e94ef61f857f8325910b03315cf860770baabce9826cc9d87b090b75d",
+        "quantization_method": "qat",
+        "run_id": "qat-worker-q4a",
+        "schema_version": "ovlab.training-result/v1",
+        "status": "checkpointing",
+        "tensors": 1739,
+        "trainable_parameter_count": 45088768
+      }
+    },
+    "quantization-offline-2026-12-10/h3-workflow-local/qat-worker-q4g/qualification.json": {
+      "bytes": 783,
+      "sha256": "1bcfb997a63d31397b5e740e62343033c69ce5f6f2368f6b478daa4aeb68b64b",
+      "summary": {
+        "best_validation_loss": 0.05007382668554783,
+        "best_validation_step": 0,
+        "checkpoint_id": null,
+        "data_order": {
+          "index_sha256": "d14a3dedf8f7f987a51643945cdd2363d212eba5803f9a9b1e81dbd2dbd13a1e",
+          "kind": "indexed",
+          "microbatches": 3
+        },
+        "exported_manifest_sha256": "943d3d753392263edb68bc7d9c4ebe8e7d7ac25fa744ce1dcca2d579d5d4c874",
+        "failure": null,
+        "final_validation_loss": 2.8541383743286133,
+        "initial_validation_loss": 0.05007382668554783,
+        "initializer": "q4g",
+        "layers": 436,
+        "objective": "masked_action_chunk_l1",
+        "optimizer_steps": 3,
+        "quantization_manifest_sha256": "943d3d753392263edb68bc7d9c4ebe8e7d7ac25fa744ce1dcca2d579d5d4c874",
+        "quantization_method": "qat",
+        "run_id": "qat-worker-q4g",
+        "schema_version": "ovlab.training-result/v1",
+        "status": "checkpointing",
+        "tensors": 1308,
+        "trainable_parameter_count": 45088768
+      }
+    },
+    "quantization-offline-2026-12-10/openvla-module-export-parity-cpu.json": {
+      "bytes": 601,
+      "sha256": "b148f09c04d591390a9b870a25ddad86d49b5747f8c22b1b15381a5ce2985743",
+      "summary": {
+        "gptq": {
+          "manifest.json": "49ce24a58241138038c5c5d174953f98d5ed8190556433633a4f18d6d62a0d52",
+          "weights.safetensors": "17d94b93212ea41dfa8629eef7b1ba20698cb9a5a3c50c898de8c00c160045e8"
+        },
+        "qat": {
+          "manifest.json": "63d12d0a5177ddafa025ae00f67c3cae06c813891b1702e7d8c3c4f597bda510",
+          "weights.safetensors": "1b7a2f582093c6ae30f16a43834433ab853589a8e2f29abff3e5bd67c5b16b64"
+        },
+        "rtn": {
+          "manifest.json": "be7fd6d3b7a2fb0ea11d45b5c2fac87e04bc6135f14e57c9ae37daa9dff0507c",
+          "weights.safetensors": "17d94b93212ea41dfa8629eef7b1ba20698cb9a5a3c50c898de8c00c160045e8"
+        }
+      }
+    },
+    "quantization-offline-2026-12-10/paired-rollout-rtx4090/q4a/result.json": {
+      "bytes": 7514,
+      "sha256": "c41e5019c76660f34aea764e8c385cb6eeaf3505a69c7a0ce749ad02b4282b8f",
+      "summary": {
+        "paired_reset": true,
+        "ptq": {
+          "commands_sha256": "f7a5fa6a32923af66330a2b6fc08027f99db1e6acdf6605d4cfaa5accc620309",
+          "initial_rgb_sha256": "3b784daf71a1ca029300f379d02c011c38764ca47e8b2d912c32941a2275c21d",
+          "last_step": {
+            "reward": 0.0,
+            "step": 16,
+            "success": false,
+            "terminated": false,
+            "truncated": true
+          },
+          "overlay_manifest_sha256": "b97939c507e1ac0148432d0920337fc0b325654ff52d5895453af1ea7de698e9",
+          "renderer": {
+            "renderer": "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "vendor": "Mesa",
+            "version": "4.5 (Compatibility Profile) Mesa 23.2.1-1ubuntu3.1~22.04.4"
+          },
+          "reset": {
+            "episode_seed": 7,
+            "initial_state_id": "libero-reset-sha256:bd2ae867a831401745f88468d103d7c59f3c7b409455d6079de1615d752ad699",
+            "initial_state_index": 0,
+            "libero_commit": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+            "task_id": "libero/10/0"
+          },
+          "steps_executed": 16,
+          "success": false
+        },
+        "qat": {
+          "commands_sha256": "13eea4cd97268d6ba8cd7e9e1e9e09a4a0d5db2904c4c40070ffb2e1e0104a18",
+          "initial_rgb_sha256": "3b784daf71a1ca029300f379d02c011c38764ca47e8b2d912c32941a2275c21d",
+          "last_step": {
+            "reward": 0.0,
+            "step": 16,
+            "success": false,
+            "terminated": false,
+            "truncated": true
+          },
+          "overlay_manifest_sha256": "6911ca77e7efe05f8137ccd686128f770e605462b95a99a2b5e975d5019c0e38",
+          "renderer": {
+            "renderer": "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "vendor": "Mesa",
+            "version": "4.5 (Compatibility Profile) Mesa 23.2.1-1ubuntu3.1~22.04.4"
+          },
+          "reset": {
+            "episode_seed": 7,
+            "initial_state_id": "libero-reset-sha256:bd2ae867a831401745f88468d103d7c59f3c7b409455d6079de1615d752ad699",
+            "initial_state_index": 0,
+            "libero_commit": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+            "task_id": "libero/10/0"
+          },
+          "steps_executed": 16,
+          "success": false
+        },
+        "same_initial_rgb": true,
+        "scope": "one matched LIBERO-10 reset, up to 16 steps per policy",
+        "variant": "q4a"
+      }
+    },
+    "quantization-offline-2026-12-10/paired-rollout-rtx4090/q4g/result.json": {
+      "bytes": 7514,
+      "sha256": "ffc1d747cc12314041768633698ee95439b6daca07bc5a38eddf546a3972f1db",
+      "summary": {
+        "paired_reset": true,
+        "ptq": {
+          "commands_sha256": "85c7b061c4ab73023e643ac444fb07cc7af4b10f446b4337db2e6f6853080ef7",
+          "initial_rgb_sha256": "3b784daf71a1ca029300f379d02c011c38764ca47e8b2d912c32941a2275c21d",
+          "last_step": {
+            "reward": 0.0,
+            "step": 16,
+            "success": false,
+            "terminated": false,
+            "truncated": true
+          },
+          "overlay_manifest_sha256": "0cecd424cf41113eec86e6fbeab73e8251f77e2308cfde0f2b086ec195faf602",
+          "renderer": {
+            "renderer": "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "vendor": "Mesa",
+            "version": "4.5 (Compatibility Profile) Mesa 23.2.1-1ubuntu3.1~22.04.4"
+          },
+          "reset": {
+            "episode_seed": 7,
+            "initial_state_id": "libero-reset-sha256:bd2ae867a831401745f88468d103d7c59f3c7b409455d6079de1615d752ad699",
+            "initial_state_index": 0,
+            "libero_commit": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+            "task_id": "libero/10/0"
+          },
+          "steps_executed": 16,
+          "success": false
+        },
+        "qat": {
+          "commands_sha256": "c5c5c0173c8983ea5ebcc35360609a5e5a82aae04ccf4cd67423ac7ba032e7be",
+          "initial_rgb_sha256": "3b784daf71a1ca029300f379d02c011c38764ca47e8b2d912c32941a2275c21d",
+          "last_step": {
+            "reward": 0.0,
+            "step": 16,
+            "success": false,
+            "terminated": false,
+            "truncated": true
+          },
+          "overlay_manifest_sha256": "700b76eca46368042bb69480dcd6dc46ee306bbbcdcbf56108cb59f4d030574e",
+          "renderer": {
+            "renderer": "llvmpipe (LLVM 15.0.7, 256 bits)",
+            "vendor": "Mesa",
+            "version": "4.5 (Compatibility Profile) Mesa 23.2.1-1ubuntu3.1~22.04.4"
+          },
+          "reset": {
+            "episode_seed": 7,
+            "initial_state_id": "libero-reset-sha256:bd2ae867a831401745f88468d103d7c59f3c7b409455d6079de1615d752ad699",
+            "initial_state_index": 0,
+            "libero_commit": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+            "task_id": "libero/10/0"
+          },
+          "steps_executed": 16,
+          "success": false
+        },
+        "same_initial_rgb": true,
+        "scope": "one matched LIBERO-10 reset, up to 16 steps per policy",
+        "variant": "q4g"
+      }
+    }
+  },
+  "reference_plan": {
+    "path": "docs/QUIC_B_PLAN.md",
+    "project": "EuroHPC/Cineca",
+    "section": "10.16",
+    "sha256_at_review": "69da541b59df091d6545db4a8744cef1a5af512aee0d2fd0cf04d27c98150868",
+    "smoke": 66810147
+  },
+  "scope": "Historical smoke checks on the local workstation."
+}

@@ -40,9 +40,25 @@ longer supported; plugins implement the canonical API v2 contract.
 
 Training and checkpoint preparation extensions are documented in [TRAINING.md](../../../TRAINING.md).
 
+Training plugins implement `validate_staging`, `checkpoint_format`, `expected_loader`
+and `verify_checkpoint` using the supplied artifacts and plan. These hooks must
+work independently of workflow services. The host binds its training services
+during planning, training and cross-stage checkpoint resolution. A saved plan
+must name its trainer, even with a single installed provider.
+
+The SDK declares quantizer protocols and validates portable payloads. The
+[standard module](../../../modules/quantization-standard/) supplies the
+algorithms. Both planning and replay check the selected provider and protocol.
+Model plugins consume the bound provider for PTQ and QAT.
+
+A policy can publish `ovlab.policy-evidence/v1` in
+`PolicyCapabilities.metadata["rollout_evidence"]`. Device and GPU model may
+vary by worker. Timing and allocation counters belong to `rollout_observations`.
+See [the evidence contract](../ovlab-core/src/ovlab_core/policy_evidence.py).
+
 `ovlab_policy_sdk.strict_yaml` provides the same strict configuration parser used
-by OVLAB, without importing its orchestration package. Plugins can use `load`,
-`loads` and `dumps`; parsing failures raise `PolicyPluginValidationError`.
+by OVLAB through [ovlab-config](../ovlab-config/). Plugins can use `load`,
+`loads` and `dumps`. Parsing failures raise `PolicyPluginValidationError`.
 
 ## Optional indexed PyTorch recovery
 

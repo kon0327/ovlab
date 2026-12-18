@@ -55,7 +55,7 @@ def validate_quantized_stack(quantization: str) -> None:
         details = "; ".join(mismatches)
         raise RuntimeError(
             "Incompatible OpenVLA quantization stack: "
-            f"{details}. Install deploy/environments/openvla/constraints.txt before running 4-bit or 8-bit inference."
+            f"{details}. Install the listed versions from the OpenVLA plugin inference lock before running 4-bit or 8-bit inference."
         )
 
 

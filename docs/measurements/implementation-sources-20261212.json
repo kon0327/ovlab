@@ -1,0 +1,18 @@
+{
+  "ovlab-openvla-support": {
+    "commit": "0e38c2024a1f22d9c257854b97b0fa75bbe682ce",
+    "file_sha256": {
+      "src/ovlab_openvla_training/training_profiles.py": "ce386e55a974b56447ff09b9d1067981fb0f4af088c8590c0c50b728c00511fe",
+      "src/ovlab_openvla_training/training_quic.py": "58102a62a604b73a2b54a1c79956d889000b26e9f75d96f5b33b59b759fc21e4",
+      "src/ovlab_openvla_training/training_recovery.py": "433dbc1a155c619271757fdbbfdfa3516cdbdd9861ecb22fbc708027426f51d5"
+    }
+  },
+  "ovlab-plugin-openvla-quic": {
+    "commit": "9a4f3af4849910ae57c882147f5534dc86498745",
+    "file_sha256": {
+      "examples/h3-q-workflow.yaml": "57cebbccd4aad30253511b39645948058666edb9faf3dd91d54128228bd7516c",
+      "src/ovlab_openvla_quic/derived_training.py": "3b463ed9038b75dfdfb929a2b44ae03ab8de820165d7d145f9bde9b6711a0d21",
+      "tests/test_derived_training.py": "0989d01deadd8ce6df668e63ffb27163a0de696fe0b3c0a76dbda89ba1091da6"
+    }
+  }
+}

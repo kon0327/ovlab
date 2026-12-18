@@ -12,12 +12,13 @@ conda activate openvla
 
 The environment must contain the OpenVLA dependencies, including a FlashAttention build compatible with its installed PyTorch version. Model downloads require access to Hugging Face unless the checkpoint is already cached or supplied as a local path.
 
-For reproducible quantized inference, enforce OVLAB's compatibility pins:
+Quantized inference uses the three versions declared by
+`ovlab-plugin-openvla` at revision `1af61a1` in
+`locks/openvla.requirements.txt`. The smoke script checks them before loading
+the checkpoint. Install the matching versions inside the OpenVLA environment.
 
 ```bash
-python -m pip install -c deploy/environments/openvla/constraints.txt \
-  "accelerate==0.30.1" \
-  "bitsandbytes==0.43.1"
+python -m pip install "accelerate==0.30.1" "bitsandbytes==0.43.1" "transformers==4.40.1"
 ```
 
 The OpenVLA package declares `accelerate>=0.25.0` without an upper bound. Do not use `accelerate 1.x` with the pinned `transformers 4.40.1` and `bitsandbytes 0.43.1`: its device dispatcher may either call the unsupported `model.to()` operation or leave a partially dispatched CPU/CUDA model when that call is bypassed.

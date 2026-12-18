@@ -132,6 +132,7 @@ The Python packages form a layered dependency graph:
 
 ```mermaid
 flowchart BT
+    Config["ovlab-config<br/>strict YAML + document validation"]
     Core["ovlab-core<br/>immutable contracts + compatibility"]
     Bench["ovlab-benchmarks<br/>benchmark SDK + catalog contracts"]
     Libero["ovlab-libero<br/>concrete benchmark + dataset provider"]
@@ -139,6 +140,7 @@ flowchart BT
     Metrics["ovlab-metrics<br/>generic evaluation and result contracts"]
     MetricSDK["ovlab-metric-sdk<br/>control + runtime boundary"]
     ReportSDK["ovlab-report-sdk<br/>control + read-only rendering boundary"]
+    Quantization["quantization-standard<br/>PTQ + QAT providers"]
     StandardMetrics["metrics-standard<br/>scientific methods + defaults"]
     StandardReports["reports-standard<br/>presentation + assets"]
     Common["ovlab-openvla-common<br/>prompt, observation and action codecs"]
@@ -153,11 +155,17 @@ flowchart BT
     Bench --> Core
     Libero --> Bench
     Libero --> Core
+    Benchctl --> Config
+    PolicySDK --> Config
     PolicySDK --> Core
+    Quantization --> PolicySDK
     Metrics --> Core
     MetricSDK --> Metrics
+    StandardMetrics --> Core
     StandardMetrics --> MetricSDK
+    StandardMetrics --> Metrics
     StandardReports --> ReportSDK
+    StandardReports -->|verified evidence| Runner
     Runner --> ReportSDK
     Benchctl --> MetricSDK
     Benchctl --> ReportSDK
@@ -187,9 +195,14 @@ flowchart BT
     Benchctl --> Remote
 ```
 
-Important ownership rules are:
+The [architecture checks](code/tests/unit/test_architecture.py) inspect static
+imports inside functions as well as module-level imports, verify declared
+package dependencies and reject cycles. Dynamic extension entrypoints are
+covered by separate installation and integration tests.
 
-- `ovlab-core` owns data meaning, not I/O or execution.
+- `ovlab-config` provides dependency-free strict YAML and scalar validation.
+  Schema definitions and public error types stay with their respective owners.
+- `ovlab-core` defines the common data contracts and artifact identities.
 - `ovlab-benchmarks` and `ovlab-policy-sdk` are independent peers. Neither
   adapter boundary depends on the other.
 - `ovlab-runner` depends only on abstract benchmark/policy boundaries. It has no
@@ -210,11 +223,24 @@ Important ownership rules are:
   selected task identities against the declared contract.
 - Metric/report SDK control imports use only the standard library. Numerical
   and presentation dependencies load in their selected runtime workers.
+- `quantization-standard` implements PTQ and QAT. The policy SDK owns protocols,
+  geometry and storage validation. The selected model plugin supplies target
+  layers, calibration inputs and training objectives.
 - `metrics-standard` owns scientific algorithms and typed method settings;
   `ovlab-metrics` owns generic requirements, scheduling and result validation.
 - `reports-standard` owns concrete presentation for evaluation, training and
   comparisons. `ovlab-runner` owns canonical readers, bounded staging, immutable
-  publication and verification without loading a renderer.
+  publication and verification without loading a renderer. The public
+  `ovlab_runner.evidence` interface is the report provider's read boundary.
+- The evaluation planner produces one `EvaluationPlan`. Its Compose and engine
+  backends are independent consumers. Benchmark plugins declare placement
+  support and renderer diagnostics. The host checks device reservations and
+  scientific identity before dispatch.
+- The host resolves `ovlab.extensions/v1` through one registry selection path.
+  An installed worker receives the selected `ovlab.runtime-catalog/v1` when
+  frozen source identities are required. The internal catalog cannot register
+  new providers.
+
 
 ## 4. Configuration architecture
 
@@ -761,11 +787,15 @@ extensions, isolated builds and source-absent execution.
 
 | Area | Primary implementation |
 | --- | --- |
-| Public CLI | `code/apps/benchctl/src/ovlab_benchctl/cli.py` |
+| Public CLI | `code/apps/benchctl/src/ovlab_benchctl/cli.py`, `command_parser.py`, `command_protocol.py` and `cli_commands/` |
+| Strict YAML and validation | `code/packages/ovlab-config/src/ovlab_config/` |
 | Composition and hashes | `code/apps/benchctl/src/ovlab_benchctl/resolver.py` |
-| Compose orchestration | `code/apps/benchctl/src/ovlab_benchctl/deployment.py` |
+| Evaluation planning and dispatch | `code/apps/benchctl/src/ovlab_benchctl/evaluation_plan.py`, `evaluation_preparation.py` and `deployment.py` |
+| Execution backends | `code/apps/benchctl/src/ovlab_benchctl/compose_execution.py` and `evaluation_execution.py` |
+| Workflow plans and recovery | `code/apps/benchctl/src/ovlab_benchctl/workflow_plan.py`, `experiment_workflow.py` and `workflow_resume.py` |
+| Quantization algorithms | `modules/quantization-standard/src/ovlab_quantization_standard/` |
 | Checkpoint resolution | `code/apps/benchctl/src/ovlab_benchctl/checkpointing.py` |
-| Dataset lifecycle | `code/apps/benchctl/src/ovlab_benchctl/datasets.py` |
+| Dataset lifecycle and isolation | `code/apps/benchctl/src/ovlab_benchctl/datasets.py` and `dataset_launch.py` |
 | Training ownership | `code/apps/benchctl/src/ovlab_benchctl/training_deployment.py` |
 | Core contracts | `code/packages/ovlab-core/src/ovlab_core/contracts/` |
 | Capability negotiation | `code/packages/ovlab-core/src/ovlab_core/compatibility.py` |

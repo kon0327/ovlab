@@ -518,4 +518,4 @@ WSL device and driver mounts and verified CUDA 12.1, NCCL 2.19.3 and a BF16
 matrix multiplication. SSH attempts to the Karolina access address and all
 four login nodes timed out before authentication. The Slurm preflight and
 two-GPU jobs await a reachable cluster connection.
-[Local qualification evidence](../runs/karolina-qualification-2026-12-10/status.json)
+[Local qualification evidence](measurements/local-qualification-20261210.json)
