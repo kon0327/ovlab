@@ -17,7 +17,7 @@ from .source_checks import preview_sources
 from .execution_artifacts import from_environment
 from .execution_bindings import policy_requirements
 from .execution_jobs import bind_job, run_job
-from .policy_plugins import with_registry
+from .registry import with_registry
 from .strict_yaml import dumps
 from .rollout_coordinator import RolloutLaunch, RolloutWorkersRequired, storage_mode
 
@@ -133,7 +133,7 @@ class EngineEvaluation(EvaluationPreparation):
             if benchmark_needs.gpu and len(devices) > 1 and benchmark_binding['engine'] == 'docker':
                 if any(not item.isdecimal() for item in devices) or sorted(devices, key=int) != devices:
                     raise ExecutionCompatibilityError('sharded Docker benchmark requires ascending numeric GPU selectors')
-            common={'OVLAB_ROOT':'/opt/ovlab','OVLAB_PLUGIN_REGISTRY':'/opt/ovlab/configs/plugins/registry.json',
+            common={'OVLAB_ROOT':'/opt/ovlab',
                 'OVLAB_EXTENSION_REGISTRY':'/opt/ovlab/configs/extensions/registry.json',
                 'OVLAB_LOCAL_PROFILE':'/opt/ovlab/configs/plugins/runtime-profile.yaml',
                 'OVLAB_CONFIG_BUNDLE_SHA256':bundle.sha256,'OVLAB_DEPLOYMENT_PROFILE':plan.profile,

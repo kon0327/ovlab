@@ -15,7 +15,7 @@ import sys
 import time
 
 from .source_checks import planning_sources, preview_sources
-from .policy_plugins import with_registry
+from .registry import with_registry
 
 from .config_bundle import ConfigBundleBuilder
 from .config_paths import resolve_config_path
@@ -155,7 +155,6 @@ class ModelDeployment:
         for mount in mounts:
             command += ["--mount", docker_bind(mount["source"], mount["target"])]
             if mount.get("environment"): env[mount["environment"]] = mount["target"]
-        env["OVLAB_PLUGIN_REGISTRY"] = "/opt/ovlab/configs/plugins/registry.json"
         env["OVLAB_EXTENSION_REGISTRY"] = "/opt/ovlab/configs/extensions/registry.json"
         env["OVLAB_LOCAL_PROFILE"] = "/opt/ovlab/configs/plugins/runtime-profile.yaml"
         for key, value in env.items():

@@ -36,12 +36,7 @@ class ConfigReferences:
 
     def module_roots(self):
         from .extensions import ExtensionCatalog
-        from .policy_plugins import registry_path
-        roots = {}
-        path = registry_path(self.repository_root)
-        from .plugin_projects import read_document
-        if read_document(path).get("schema_version") == "ovlab.extensions/v1":
-            roots = ExtensionCatalog(self.repository_root, registry_path=path).config_roots(category="module")
+        roots = ExtensionCatalog(self.repository_root).config_roots(category="module")
         frozen = self.config_root / "modules/configs"
         if self.is_frozen and frozen.is_dir():
             roots.update({path.name: path.resolve() for path in frozen.iterdir() if path.is_dir()})

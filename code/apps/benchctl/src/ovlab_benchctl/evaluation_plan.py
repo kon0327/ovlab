@@ -10,7 +10,7 @@ import subprocess
 
 from .config_bundle import ConfigBundleBuilder
 from .errors import ConfigSchemaError
-from .policy_plugins import with_registry
+from .registry import with_registry
 from .source_checks import planning_sources
 
 

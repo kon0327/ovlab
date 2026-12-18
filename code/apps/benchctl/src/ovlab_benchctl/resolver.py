@@ -20,7 +20,7 @@ from ovlab_runner import (
 )
 
 from .source_checks import planning_sources
-from .policy_plugins import with_registry
+from .registry import with_registry
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
 from .models import (

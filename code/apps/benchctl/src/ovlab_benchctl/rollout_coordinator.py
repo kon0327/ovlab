@@ -13,7 +13,7 @@ import re
 from ovlab_core.artifact_identity import atomic_json
 from ovlab_execution_sdk import Endpoint, ExecutionCompatibilityError
 
-from .policy_plugins import with_registry
+from .registry import with_registry
 
 
 class RolloutWorkersRequired(RuntimeError):

@@ -23,8 +23,7 @@ def test_local_recipes_and_registry_overrides_cannot_change_public_bytes(studio_
     (root / "configs/extensions").mkdir(parents=True)
     registry = root / "configs/extensions/registry.json"
     registry.write_text("invalid private registry " + str(root))
-    for key in ("OVLAB_EXTENSION_REGISTRY", "OVLAB_PLUGIN_REGISTRY"):
-        monkeypatch.setenv(key, str(registry))
+    monkeypatch.setenv("OVLAB_EXTENSION_REGISTRY", str(registry))
     generator.main(["--check"], root=root)
     generator.main([], root=root)
     assert public.read_bytes() == expected

@@ -10,7 +10,7 @@ from .errors import ConfigError
 from .extensions import ExtensionCatalog
 from .module_artifacts import artifact_catalog, freeze_module_artifact, verify_module_artifact
 from .module_catalog import load_module, normalize_module_config
-from .policy_plugins import registry_path
+from .registry import registry_path
 from .training_errors import TrainingPlanError, TrainingRuntimeError
 
 QUANTIZER_MOUNT = "/opt/ovlab/training-quantizer"

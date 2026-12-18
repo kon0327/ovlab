@@ -10,7 +10,7 @@ from .errors import ConfigCompatibilityError
 from .extensions import ExtensionCatalog
 from .metric_selection import definition_document
 from .module_catalog import load_module
-from .policy_plugins import registry_path
+from .registry import registry_path
 
 _IMAGE_METADATA = Path("/usr/share/ovlab/module-image.json")
 

@@ -21,7 +21,8 @@ from ovlab_benchctl.benchmark_plugins import extension_catalog
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.experiment_workflow import ExperimentWorkflow, _DEFAULT_WORKERS, _MAX_WORKERS, _read_spec
 from ovlab_benchctl.module_catalog import load_module_config
-from ovlab_benchctl.policy_plugins import call_plugin, plugin_for_type, registry_scope, registry_document
+from ovlab_benchctl.policy_plugins import call_plugin, plugin_for_type, registry_document
+from ovlab_benchctl.registry import registry_scope
 from ovlab_benchctl.source_checks import planning_sources
 from ovlab_benchctl.training_composition import load_training_document
 

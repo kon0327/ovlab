@@ -123,7 +123,8 @@ def test_explicit_provider_selection_ignores_unused_remote_project(tmp_path, mon
 
 
 def test_runtime_projection_ignores_invalid_unselected_project(tmp_path):
-    from ovlab_benchctl.policy_plugins import registry_document, registry_scope
+    from ovlab_benchctl.registry import registry_scope
+    from ovlab_benchctl.policy_plugins import registry_document
 
     policy = _project(tmp_path / 'policy', category='plugin', identifier='isolation-policy')
     valid = json.loads((policy / 'extension.json').read_text())
@@ -221,7 +222,8 @@ def test_module_configuration_rejects_ambiguous_or_escaping_paths(tmp_path, refe
 
 
 def test_runtime_projection_preserves_equal_local_source_and_build_names(tmp_path):
-    from ovlab_benchctl.policy_plugins import registry_document, registry_scope
+    from ovlab_benchctl.registry import registry_scope
+    from ovlab_benchctl.policy_plugins import registry_document
     projects = {}
     for name in ('first', 'second'):
         source = _project(tmp_path / name, category='plugin', identifier=name)

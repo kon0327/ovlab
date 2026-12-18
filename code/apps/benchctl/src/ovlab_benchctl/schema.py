@@ -138,8 +138,8 @@ def validate_benchmark(doc, path):
         exact_type(signals["enabled"], bool, f"{path}.settings.privileged_signals.enabled")
         return
     from .benchmark_plugins import benchmark_for_document, call_benchmark
-    from .policy_plugins import _root
-    call_benchmark(benchmark_for_document(doc, _root()), "validate_benchmark", doc, path)
+    from .registry import repository_path
+    call_benchmark(benchmark_for_document(doc, repository_path()), "validate_benchmark", doc, path)
 
 
 def validate_policy(doc, path, *, checkpoint_template=False):
@@ -347,8 +347,8 @@ def validate_execution_profile(doc, path):
     header(doc, path, "execution_profile", identified=True)
     mapping(doc, path, required=("schema_version", "kind", "id", "execution", "provider"))
     from .benchmark_plugins import benchmark_for_reference, call_benchmark
-    from .policy_plugins import _root
-    call_benchmark(benchmark_for_reference(doc["provider"], _root()), "validate_execution_profile", doc, path)
+    from .registry import repository_path
+    call_benchmark(benchmark_for_reference(doc["provider"], repository_path()), "validate_execution_profile", doc, path)
 
 
 def validate_artifacts(doc, path):
@@ -422,7 +422,8 @@ def validate(doc: dict[str, Any], path: str, expected_kind: str | None = None, *
     kind = doc.get("kind")
     if expected_kind is not None and kind != expected_kind:
         raise ConfigSchemaError(f"{path}.kind must equal {expected_kind!r}, got {kind!r}")
-    from .policy_plugins import registry_scope, plugin_for_document, call_plugin
+    from .registry import registry_scope
+    from .policy_plugins import plugin_for_document, call_plugin
     with registry_scope(repository_root):
         validator = VALIDATORS.get(kind) if isinstance(kind, str) else None
         if validator is not None:

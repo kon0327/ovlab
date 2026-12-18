@@ -283,8 +283,8 @@ class _RegisteredDatasetProvider:
 def registered_dataset_providers(repository_root=None):
     """Read available dataset declarations without importing provider code."""
     from .benchmark_plugins import extension_catalog
-    from .policy_plugins import _root
-    catalog = extension_catalog(_root(repository_root))
+    from .registry import repository_path
+    catalog = extension_catalog(repository_path(repository_root))
     result = []
     for project in catalog.list_projects(category="plugin"):
         if project["status"] != "available":

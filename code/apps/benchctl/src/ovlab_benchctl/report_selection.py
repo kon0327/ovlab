@@ -6,7 +6,7 @@ from copy import deepcopy
 from .errors import ConfigCompatibilityError
 from .extensions import ExtensionCatalog
 from .module_catalog import load_module, load_module_config
-from .policy_plugins import registry_path
+from .registry import registry_path
 from .report_settings import ReportSelection, plain
 
 

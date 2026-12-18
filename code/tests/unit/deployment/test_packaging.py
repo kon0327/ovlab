@@ -31,13 +31,13 @@ def deployment_workspace(tmp_path_factory):
     shutil.copytree(ROOT / "config", root / "config")
     shutil.copytree(ROOT / "examples/experiments", root / "examples/experiments")
     shutil.copytree(ROOT / "deploy/compose", root / "deploy/compose")
-    (root / "configs/plugins").mkdir(parents=True)
+    (root / "configs/extensions").mkdir(parents=True)
     registry = local_registry()
     for source in registry.get("infrastructure", {}).get("sources", {}).values():
         if source["kind"] == "local": source["path"] = str(ROOT / source["path"])
     for entry in registry["projects"].values():
         entry["source"]["path"] = str(ROOT / entry["source"]["path"])
-    (root / "configs/plugins/registry.json").write_text(json.dumps(registry))
+    (root / "configs/extensions/registry.json").write_text(json.dumps(registry))
     write_evaluation_fixtures(root, root / "configs/.packaging")
     return root
 
@@ -161,7 +161,7 @@ def test_compose_is_socket_only_offline_and_least_privilege(deployment_workspace
             assert service["user"] == "10001:10001"
             assert service["cap_drop"] == ["ALL"]
             assert "ports" not in service
-            assert service["environment"]["OVLAB_PLUGIN_REGISTRY"] == "/opt/ovlab/configs/plugins/registry.json"
+            assert service["environment"]["OVLAB_EXTENSION_REGISTRY"] == "/opt/ovlab/configs/extensions/registry.json"
         assert policy["environment"]["HF_HUB_OFFLINE"] == "1"
         assert policy["environment"]["TRANSFORMERS_OFFLINE"] == "1"
         assert policy["command"][:2] == ["deploy", "serve"]
@@ -409,7 +409,7 @@ def test_portable_config_change_does_not_invalidate_image_source_hash(tmp_path):
         str(ROOT / "deploy/scripts/source_manifest.py")
     )["build_manifest"]
 
-    registry = {"schema_version": "ovlab.plugins/v1", "sources": {}, "plugins": {}, "builds": {}}
+    registry = {"schema_version": "ovlab.runtime-catalog/v1", "sources": {}, "plugins": {}, "builds": {}}
     initial = build_manifest(repository, registry=registry)["source_content_sha256"]
     config.write_text("name: second\n", encoding="utf-8")
     config_only = build_manifest(repository, registry=registry)["source_content_sha256"]

@@ -2,103 +2,32 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import cached_property, wraps
-import hashlib
+from functools import cached_property
 import importlib
-import json
-import os
 from pathlib import Path
 import re
 import sys
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
+from .extensions import ExtensionCatalog
+from .registry import RUNTIME_SCHEMA, repository_path
+from .runtime_catalog import runtime_document
 
-DEFAULT_REGISTRY = Path(__file__).with_name("plugins") / "registry.json"
 API_VERSION = "2"
 _NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
-_ROOT = ContextVar("ovlab_plugin_repository_root", default=None)
-_UNSET = object()
-_REGISTRY = ContextVar("ovlab_plugin_registry_override", default=_UNSET)
-_OFFLINE = ContextVar("ovlab_plugin_project_offline", default=False)
-
-
-@contextmanager
-def registry_scope(repository_root, environment=None, *, offline=None):
-    token = _ROOT.set(repository_root or _ROOT.get())
-    override = _REGISTRY.set(environment.get("OVLAB_EXTENSION_REGISTRY") or environment.get("OVLAB_PLUGIN_REGISTRY")) if environment is not None else None
-    network = _OFFLINE.set(offline) if offline is not None else None
-    try:
-        yield
-    finally:
-        _ROOT.reset(token)
-        if override is not None:
-            _REGISTRY.reset(override)
-        if network is not None:
-            _OFFLINE.reset(network)
-
-
-def with_registry(method):
-    """Apply an orchestrator's explicit environment without mutating os.environ."""
-    @wraps(method)
-    def scoped(self, *args, **kwargs):
-        values = kwargs.get("environment", getattr(self, "environment", None))
-        from .execution_artifacts import artifact_scope
-        with registry_scope(self.repository_root, values), artifact_scope(values):
-            return method(self, *args, **kwargs)
-    return scoped
-
-
-def _root(repository_root=None):
-    return Path(repository_root or _ROOT.get() or os.environ.get("OVLAB_ROOT", Path(__file__).resolve().parents[5])).resolve()
-
-
-def registry_path(repository_root=None):
-    root = _root(repository_root)
-    selected = _REGISTRY.get()
-    configured = (os.environ.get("OVLAB_EXTENSION_REGISTRY") or os.environ.get("OVLAB_PLUGIN_REGISTRY")) if selected is _UNSET else selected
-    if configured:
-        path = Path(configured).expanduser()
-        return path if path.is_absolute() else root / path
-    neutral = root / "configs/extensions/registry.json"
-    if neutral.is_file():
-        return neutral
-    local = root / "configs/plugins/registry.json"
-    if local.is_file():
-        return local
-    project_registry = root / "plugins/registry.json"
-    if project_registry.is_file():
-        return project_registry
-    installed = Path("/usr/share/ovlab/plugin-registry.json")
-    return installed if installed.is_file() else DEFAULT_REGISTRY
-
-
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ConfigSchemaError(f"duplicate plugin registry key: {key}")
-        result[key] = value
-    return result
 
 
 def registry_document(repository_root=None, *, document=None, offline=None):
-    if document is None:
-        path = registry_path(repository_root)
-        try:
-            document = json.loads(path.read_text(), object_pairs_hook=_unique)
-        except (OSError, ValueError) as exc:
-            raise ConfigSchemaError(f"cannot read plugin registry {path}: {exc}") from exc
-    if isinstance(document, dict) and document.get("schema_version") == "ovlab.extensions/v1":
-        from .extension_compat import expand_extension_registry
-        document = expand_extension_registry(document, _root(repository_root))
-    if isinstance(document, dict) and document.get("schema_version") == "ovlab.plugins/v2":
-        from .plugin_projects import expand_projects
-        document = expand_projects(document, _root(repository_root), offline=_OFFLINE.get() if offline is None else offline)
-    if not isinstance(document, dict) or document.get("schema_version") != "ovlab.plugins/v1":
-        raise ConfigSchemaError("plugin registry schema_version must be ovlab.plugins/v1 or ovlab.plugins/v2")
+    """Get the validated worker view of the selected registration snapshot."""
+    root = repository_path(repository_root)
+    catalog = ExtensionCatalog(root, document=document, offline=offline)
+    return _validate_runtime(runtime_document(catalog))
+
+
+def _validate_runtime(document):
+    if document.get("schema_version") != RUNTIME_SCHEMA:
+        raise ConfigSchemaError(f"worker catalog schema_version must be {RUNTIME_SCHEMA}")
     for name in ("sources", "plugins", "builds"):
         if not isinstance(document.get(name), dict):
             raise ConfigSchemaError(f"plugin registry {name} must be a mapping")
@@ -230,30 +159,14 @@ def registry_document(repository_root=None, *, document=None, offline=None):
 
 
 def registry_identity(repository_root=None, *, roles=None):
-    root = _root(repository_root)
-    from .plugin_projects import read_document
-    registration = read_document(registry_path(root))
-    if registration.get("schema_version") == "ovlab.extensions/v1":
-        from .extensions import ExtensionCatalog
-        catalog = ExtensionCatalog(root, document=registration)
-        runtime = registry_document(root)
-        selected = list(runtime["builds"]) if roles is None else [resolve_build_role(role, runtime) for role in roles]
-        builds = list(selected)
-        providers = [item["provider_ref"] for table in ("plugins", "benchmarks", "datasets") for item in runtime.get(table, {}).values()
-                     if item.get("deployment", {}).get("role") in selected and item.get("provider_ref")]
-        return catalog.snapshot(provider_refs=providers, build_refs=builds).sha256
-    document = registry_document(repository_root)
-    if roles is not None:
-        builds = {role: document["builds"][role] for role in roles}
-        sources = {name for build in builds.values() for name in build.get("sources", [])}
-        document = {**document, "builds": builds,
-                    "sources": {name: document["sources"][name] for name in sources},
-                    "plugins": {key: value for key, value in document["plugins"].items()
-                                if value.get("deployment", {}).get("role") in builds}}
-    from .plugin_identity import registered_source_identities
-    document = deepcopy(document)
-    document["sources"] = registered_source_identities(root, list(document["sources"]), registry=document)
-    return hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    root = repository_path(repository_root)
+    catalog = ExtensionCatalog(root)
+    runtime = runtime_document(catalog)
+    selected = list(runtime["builds"]) if roles is None else [resolve_build_role(role, runtime) for role in roles]
+    providers = [item["provider_ref"] for table in ("plugins", "benchmarks", "datasets")
+                 for item in runtime.get(table, {}).values()
+                 if item.get("deployment", {}).get("role") in selected and item.get("provider_ref")]
+    return catalog.snapshot(provider_refs=providers, build_refs=selected).sha256
 
 
 @dataclass
@@ -373,33 +286,12 @@ class LoadedPolicyPlugin:
 
 def plugin_project_root(project_id, repository_root=None):
     from .plugin_projects import project_root
-    root = _root(repository_root)
+    root = repository_path(repository_root)
     return project_root(project_id, root, registry_document(root))
 
 
 def plugin_config_roots(repository_root=None):
-    root = _root(repository_root)
-    from .plugin_projects import read_document
-    if not (root / "configs/.ovlab-bundle.json").is_file():
-        registration = read_document(registry_path(root))
-        if registration.get("schema_version") == "ovlab.extensions/v1":
-            from .extensions import ExtensionCatalog
-            return ExtensionCatalog(root, document=registration).config_roots(category="plugin")
-    registry = registry_document(root)
-    roots = {}
-    for name, project in registry.get("projects", {}).items():
-        frozen = root / "configs/plugins/configs" / name
-        if (root / "configs/.ovlab-bundle.json").is_file() and frozen.is_dir():
-            roots[name] = frozen.resolve()
-        else:
-            from .plugin_projects import project_root
-            try:
-                path = project_root(name, root, registry, acquire=False) / project.get("configs_root", "configs")
-            except ConfigReferenceError:
-                continue
-            if path.is_dir():
-                roots[name] = path.resolve()
-    return roots
+    return ExtensionCatalog(repository_path(repository_root)).config_roots(category="plugin")
 
 
 def plugin_config_path(reference, repository_root=None):
@@ -432,32 +324,23 @@ def plugin_config_alias(reference, repository_root=None):
 
 
 def registered_plugins(repository_root=None):
-    root = _root(repository_root)
+    root = repository_path(repository_root)
     document = registry_document(root)
     return [LoadedPolicyPlugin(deepcopy(d), root, document) for d in document["plugins"].values()]
 
 
 def plugin_for_type(config_type, repository_root=None, *, provider=None):
     if provider is not None:
-        from .plugin_projects import read_document
-        root = _root(repository_root)
-        if (root / "configs/.ovlab-bundle.json").is_file() and (root / "configs/extensions/lock.json").is_file():
-            from .benchmark_plugins import extension_catalog
-            extension_catalog(root).resolve_provider(provider, expected_kind="policy")
-        registration = read_document(registry_path(root))
-        if registration.get("schema_version") == "ovlab.extensions/v1":
-            from .extensions import ExtensionCatalog
-            selected = ExtensionCatalog(root, document=registration).resolve_provider(provider, expected_kind="policy")
-            if selected.descriptor.get("config_type") != config_type:
-                raise ConfigCompatibilityError(f"policy type {config_type!r} differs from its selected provider {provider}")
-            registration["projects"] = {selected.ref.project: registration["projects"][selected.ref.project]}
-            document = registry_document(root, document=registration)
-            return LoadedPolicyPlugin(deepcopy(document["plugins"][provider]), root, document)
-    plugins = registered_plugins(repository_root)
-    if provider is not None:
-        owners = [plugin for plugin in plugins if plugin.descriptor.get("provider_ref") == provider]
-        if len(owners) == 1 and owners[0].descriptor["config_type"] != config_type:
+        root = repository_path(repository_root)
+        catalog = ExtensionCatalog(root)
+        selected = catalog.resolve_provider(provider, expected_kind="policy")
+        if selected.descriptor.get("config_type") != config_type:
             raise ConfigCompatibilityError(f"policy type {config_type!r} differs from its selected provider {provider}")
+        document = _validate_runtime(runtime_document(catalog, projects=[selected.ref.project]))
+        if provider not in document["plugins"]:
+            raise ConfigReferenceError(f"selected policy is missing from worker catalog: {provider}")
+        return LoadedPolicyPlugin(deepcopy(document["plugins"][provider]), root, document)
+    plugins = registered_plugins(repository_root)
     matches = [plugin for plugin in plugins
                if plugin.descriptor["config_type"] == config_type
                and (provider is None or plugin.descriptor.get("provider_ref") == provider)]
@@ -470,7 +353,7 @@ def plugin_for_type(config_type, repository_root=None, *, provider=None):
 
 def checkpoint_validator(entry, repository_root=None, *, registry=None):
     """Select one declared validator, preferring the checkpoint's method owner."""
-    root = _root(repository_root)
+    root = repository_path(repository_root)
     registry = registry_document(root) if registry is None else registry
     candidates = [descriptor for descriptor in registry["plugins"].values() if descriptor.get("entrypoint")]
     identities = registry.get("source_identities")

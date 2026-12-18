@@ -56,7 +56,7 @@ def registry(tmp_path, monkeypatch):
     path.parent.mkdir(parents=True)
     monkeypatch.setenv("OVLAB_ROOT", str(root))
     monkeypatch.setenv("OVLAB_EXTENSION_REGISTRY", str(path))
-    monkeypatch.delenv("OVLAB_PLUGIN_REGISTRY", raising=False)
+    monkeypatch.delenv("OVLAB_EXTENSION_REGISTRY", raising=False)
     monkeypatch.setenv("OVLAB_MODEL_DATA_ROOT", str(tmp_path / "model-data"))
     projects = {}
 

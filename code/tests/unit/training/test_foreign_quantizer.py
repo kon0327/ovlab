@@ -10,7 +10,7 @@ import pytest
 
 from ovlab_benchctl import training_quantization
 from ovlab_benchctl.training_errors import TrainingRuntimeError
-from ovlab_benchctl.policy_plugins import registry_scope
+from ovlab_benchctl.registry import registry_scope
 from ovlab_benchctl.training_plugins import backend_for_profile
 from ovlab_benchctl.training_profiles import TrainingProfile, TrainingPlanner
 from ovlab_benchctl.training_runs import CheckpointBundleStore

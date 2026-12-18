@@ -17,7 +17,7 @@ from ovlab_core.progress import draw_progress_line, fit_progress_line
 from .config_bundle import ConfigBundleBuilder
 from .evaluation_plan import EvaluationDeploymentError, EvaluationPlan, compose_commands
 from .evaluation_preparation import EvaluationPreparation
-from .policy_plugins import with_registry
+from .registry import with_registry
 from .source_checks import planning_sources, preview_sources
 from .wandb_tracking import track_run
 
@@ -73,7 +73,7 @@ class ComposeDeployment(EvaluationPreparation):
                  'OVLAB_CHECKPOINT_SOURCE_KIND', 'OVLAB_CHECKPOINT_REPOSITORY', 'OVLAB_CHECKPOINT_REVISION',
                  'OVLAB_CHECKPOINT_SHA256', 'OVLAB_CONFIG_BUNDLE_SHA256')
         values = {name: str(environment[name]) for name in names}
-        values.update(OVLAB_ROOT='/opt/ovlab', OVLAB_PLUGIN_REGISTRY='/opt/ovlab/configs/plugins/registry.json',
+        values.update(OVLAB_ROOT='/opt/ovlab',
             OVLAB_EXTENSION_REGISTRY='/opt/ovlab/configs/extensions/registry.json',
             OVLAB_LOCAL_PROFILE='/opt/ovlab/configs/plugins/runtime-profile.yaml',
             HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', HF_HOME='/tmp/huggingface',
@@ -482,7 +482,7 @@ class ComposeDeployment(EvaluationPreparation):
             command.extend(("--mount", docker_bind(mount["source"], mount["target"])))
         controls = {key: value for key, value in environment.items()
                     if key.startswith("OVLAB_") and key not in {"OVLAB_LOCAL_PROFILE", "OVLAB_ROOT"}}
-        controls.update(OVLAB_ROOT="/opt/ovlab", OVLAB_PLUGIN_REGISTRY="/opt/ovlab/configs/plugins/registry.json",
+        controls.update(OVLAB_ROOT="/opt/ovlab",
                         OVLAB_EXTENSION_REGISTRY="/opt/ovlab/configs/extensions/registry.json",
                         OVLAB_LOCAL_PROFILE="/opt/ovlab/configs/plugins/runtime-profile.yaml")
         controls.update({mount["environment"]: mount["target"] for mount in mounts if mount.get("environment")})

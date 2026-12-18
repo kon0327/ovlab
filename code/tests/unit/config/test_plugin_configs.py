@@ -13,7 +13,7 @@ import pytest
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.config_references import ConfigReferences
 from ovlab_benchctl.errors import ConfigReferenceError
-from ovlab_benchctl.policy_plugins import registry_scope
+from ovlab_benchctl.registry import registry_scope
 from ovlab_benchctl.resolver import ConfigResolver
 from ovlab_benchctl.strict_yaml import dumps
 from ovlab_benchctl.training_composition import load_training_document
@@ -24,14 +24,14 @@ ROOT = Path(__file__).resolve().parents[4]
 def _project(tmp_path):
     root = tmp_path / "ovlab"
     project = tmp_path / "standalone"
-    (root / "configs/plugins").mkdir(parents=True)
+    (root / "configs/extensions").mkdir(parents=True)
     (project / "configs").mkdir(parents=True)
-    (project / "plugin.json").write_text(json.dumps({
-        "schema_version": "ovlab.plugin/v1", "api_version": "1", "kind": "policy",
-        "id": "demo", "version": "1", "configs": {"root": "configs"},
+    (project / "extension.json").write_text(json.dumps({
+        "schema_version": "ovlab.extension/v1", "category": "plugin", "providers": {},
+        "id": "demo", "version": "1.0.0", "configs": {"root": "configs"},
     }))
-    (root / "configs/plugins/registry.json").write_text(json.dumps({
-        "schema_version": "ovlab.plugins/v2", "plugins": {
+    (root / "configs/extensions/registry.json").write_text(json.dumps({
+        "schema_version": "ovlab.extensions/v1", "projects": {
             "demo": {"source": {"kind": "local", "path": str(project)}}},
     }))
     return root, project
@@ -82,7 +82,7 @@ def test_training_profile_can_extend_project_defaults(tmp_path):
 
 def test_bundle_contains_project_code_configs_and_resolves_without_original_project(tmp_path):
     root = tmp_path / "host"
-    (root / "configs/plugins").mkdir(parents=True)
+    (root / "configs/extensions").mkdir(parents=True)
     (root / "examples").mkdir()
     shutil.copytree(ROOT / "config", root / "config")
     registry = local_registry()
@@ -90,7 +90,7 @@ def test_bundle_contains_project_code_configs_and_resolves_without_original_proj
         if source["kind"] == "local": source["path"] = str(ROOT / source["path"])
     for item in registry["projects"].values():
         item["source"]["path"] = str(ROOT / item["source"]["path"])
-    (root / "configs/plugins/registry.json").write_text(json.dumps(registry))
+    (root / "configs/extensions/registry.json").write_text(json.dumps(registry))
     (root / "examples/eval.yaml").write_text(dumps({
         "schema_version": "0.1.0", "kind": "experiment",
         "extends": "plugin://openvla/evaluate/default.yaml",
@@ -116,7 +116,7 @@ def test_bundle_contains_project_code_configs_and_resolves_without_original_proj
     with builder.materialize(bundle) as frozen:
         worker = tmp_path / "worker"
         shutil.copytree(frozen, worker / "configs")
-        environment = dict(os.environ, OVLAB_ROOT=str(worker), OVLAB_PLUGIN_REGISTRY=str(worker / "configs/plugins/registry.json"))
+        environment = dict(os.environ, OVLAB_ROOT=str(worker), OVLAB_EXTENSION_REGISTRY=str(worker / "configs/extensions/registry.json"))
         # A fresh worker has SDK/core on PYTHONPATH, with no original model source roots.
         environment["PYTHONPATH"] = os.pathsep.join(str(path) for path in ROOT.glob("code/**/src"))
         script = (

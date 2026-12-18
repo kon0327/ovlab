@@ -17,7 +17,7 @@ from ovlab_core.contracts import OVLAB_VERSION
 from ovlab_core.experiment_scope import ExperimentScope
 
 from .source_checks import planning_sources
-from .policy_plugins import with_registry
+from .registry import with_registry
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError
 from .models import MockPolicySettings, ResolvedExperimentConfig
@@ -769,7 +769,7 @@ class OvlabApplication:
     def report_profiles(self):
         from .extensions import ExtensionCatalog
         from .module_catalog import load_module
-        from .policy_plugins import registry_path
+        from .registry import registry_path
         catalog = ExtensionCatalog(self.repository_root, registry_path=registry_path(self.repository_root))
         profiles = []
         references = [reference for project in catalog.list_projects(category="module")

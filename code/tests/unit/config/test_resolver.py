@@ -35,7 +35,7 @@ def profile(path, *, suffix="a", device="cuda:0"):
 def workspace(tmp_path):
     """Real plugin defaults plus isolated user overrides; no archived old recipes."""
     root = tmp_path / "workspace"
-    (root / "configs/plugins").mkdir(parents=True)
+    (root / "configs/extensions").mkdir(parents=True)
     (root / "experiments").mkdir()
     shutil.copytree(REPOSITORY / "config", root / "config")
     registry = local_registry()
@@ -43,7 +43,7 @@ def workspace(tmp_path):
         if source["kind"] == "local": source["path"] = str(REPOSITORY / source["path"])
     for entry in registry["projects"].values():
         entry["source"]["path"] = str(REPOSITORY / entry["source"]["path"])
-    (root / "configs/plugins/registry.json").write_text(json.dumps(registry))
+    (root / "configs/extensions/registry.json").write_text(json.dumps(registry))
     return root
 
 
@@ -480,7 +480,7 @@ def test_single_gpu_legacy_benchmark_keeps_configured_device(workspace, tmp_path
     import os
     from ovlab_benchctl.application import OvlabApplication
     from ovlab_benchctl.benchmark_plugins import worker_runtime
-    from ovlab_benchctl.policy_plugins import registry_scope
+    from ovlab_benchctl.registry import registry_scope
     from ovlab_libero.plugin import LiberoPlugin
 
     experiment = scenario(workspace)

@@ -17,7 +17,7 @@ from ovlab_core.experiment_scope import ExperimentScope
 from ovlab_policy_sdk.training_resume import PAUSED_EXIT_CODE, TrainingPaused, periodic_recovery_options, recovery_lock
 from ovlab_policy_sdk.training_support import TrainingRunContext, append_jsonl, utc_now
 
-from .policy_plugins import with_registry
+from .registry import with_registry
 from .application import OvlabApplication
 from .datasets import DatasetRequest, DatasetStore
 from .gpu_leases import lease_gpus, resolve_devices, slurm_allocation
@@ -388,7 +388,7 @@ class TrainingDeployment:
         if not isinstance(worker_environment, dict) or any(
             not isinstance(key, str) or re.fullmatch(r"[A-Z_][A-Z0-9_]*", key) is None
             or not isinstance(value, str) or "\0" in value
-            or key in {"OVLAB_PLUGIN_REGISTRY", "OVLAB_LOCAL_PROFILE", "OVLAB_ROOT", "OVLAB_TRAINING_BASE_CHECKPOINT"}
+            or key in {"OVLAB_EXTENSION_REGISTRY", "OVLAB_LOCAL_PROFILE", "OVLAB_ROOT", "OVLAB_TRAINING_BASE_CHECKPOINT"}
             for key, value in worker_environment.items()
         ):
             raise TrainingRuntimeError("training plugin returned invalid or reserved environment variables")

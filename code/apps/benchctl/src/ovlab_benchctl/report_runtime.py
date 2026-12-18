@@ -7,7 +7,7 @@ from pathlib import Path
 from .errors import ConfigCompatibilityError, ConfigSchemaError
 from .extensions import ExtensionCatalog
 from .module_catalog import load_module
-from .policy_plugins import registry_path
+from .registry import registry_path
 from .report_settings import ReportSelection, canonical, plain
 
 _IMAGE_METADATA = Path("/usr/share/ovlab/module-image.json")

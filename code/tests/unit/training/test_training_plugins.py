@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from ovlab_benchctl.policy_plugins import registry_scope
+from ovlab_benchctl.registry import registry_scope
 from ovlab_benchctl.training_plugins import (backend_for_profile, preparation_for_checkpoint,
                                             training_image, finalizer_image)
 from ovlab_benchctl.training_profiles import TrainingProfile, TrainingPlanner
@@ -99,9 +99,10 @@ def registered_trainer(tmp_path, *, include_training=True):
         training = Extension()
         preparation = Preparer()
     '''))
-    manifest = {"schema_version": "ovlab.plugin/v1", "api_version": "1", "kind": "policy",
+    manifest = {"schema_version": "ovlab.extension/v1", "category": "plugin",
                 "id": "fixture", "version": "1.0.0", "sources": {}, "builds": {},
-                "plugins": {"fixture_policy": {"id": "fixture", "family": "fixture",
+                "providers": {"fixture_policy": {"kind": "policy", "api_version": "2",
+                            "config_type": "fixture_policy", "id": "fixture", "family": "fixture",
                             "runtime_status": "unavailable", "sources": []}}}
     if include_training:
         manifest["training"] = {"entrypoint": module + ":training", "implementations": ["fixture-trainer"],
@@ -110,9 +111,9 @@ def registered_trainer(tmp_path, *, include_training=True):
                                 "finalizer": {"role": "fixture-finalize", "image": "fixture-finalize:local", "image_env": "FIXTURE_FINALIZER_IMAGE"}}
         manifest["preparation"] = {"entrypoint": module + ":preparation", "expected_loaders": ["fixture-loader"],
                                    "converter_version": "fixture-converter/v1"}
-    (project / "plugin.json").write_text(json.dumps(manifest))
-    (root / "plugins/registry.json").write_text(json.dumps({"schema_version": "ovlab.plugins/v2",
-        "plugins": {"fixture": {"source": {"kind": "local", "path": "plugins/fixture"}}}}))
+    (project / "extension.json").write_text(json.dumps(manifest))
+    (root / "plugins/registry.json").write_text(json.dumps({"schema_version": "ovlab.extensions/v1",
+        "projects": {"fixture": {"source": {"kind": "local", "path": "plugins/fixture"}}}}))
     (root / "configs").mkdir()
     profile = {"schema_version": "ovlab.training-profile/v1", "kind": "training", "id": "fixture-run",
                "trainer": {"id": "fixture", "implementation": "fixture-trainer"}, "custom_width": 3}
@@ -415,9 +416,9 @@ def test_declared_training_template_does_not_hide_invalid_values_or_headers(tmp_
     project = root / 'plugins/fixture'
     path = project / 'configs/train/default.yaml'
     path.parent.mkdir(parents=True)
-    manifest = json.loads((project / 'plugin.json').read_text())
+    manifest = json.loads((project / 'extension.json').read_text())
     manifest['configs'] = {'root':'configs','templates':{'train':['train/default.yaml']}}
-    (project / 'plugin.json').write_text(json.dumps(manifest))
+    (project / 'extension.json').write_text(json.dumps(manifest))
     document['custom_width'] = 'bad'
     path.write_text(dumps(document))
     row, = OvlabApplication(root, environment={}).train_profiles()['profiles']
@@ -438,9 +439,9 @@ def test_training_template_discovery_uses_declared_paths_outside_conventional_di
     path = project / "configs/recipes/adaptation.yaml"
     path.parent.mkdir(parents=True)
     path.write_text(dumps(document))
-    manifest = json.loads((project / "plugin.json").read_text())
+    manifest = json.loads((project / "extension.json").read_text())
     manifest["configs"] = {"root": "configs", "templates": {"train": ["recipes/adaptation.yaml"]}}
-    (project / "plugin.json").write_text(json.dumps(manifest))
+    (project / "extension.json").write_text(json.dumps(manifest))
     row, = OvlabApplication(root, environment={}).train_profiles()["profiles"]
     assert row["reference"] == "plugin://fixture/recipes/adaptation.yaml"
     assert row["valid"] is True and row["template"] is True

@@ -110,7 +110,7 @@ if {name!r} != 'openvla-oft':
     assert owner.descriptor['project'] == {name!r}
 '''
     subprocess.run([sys.executable,'-c',script], cwd=tmp_path, check=True, text=True, capture_output=True,
-                   env={**os.environ,'PYTHONPATH':os.pathsep.join(paths), 'OVLAB_PLUGIN_REGISTRY':str(registry)})
+                   env={**os.environ,'PYTHONPATH':os.pathsep.join(paths), 'OVLAB_EXTENSION_REGISTRY':str(registry)})
 
 
 def test_plugin_sources_use_public_contracts_without_importing_cli_internals():
@@ -221,4 +221,4 @@ assert (ExtensionCatalog(root).source_root('openvla-quic/openvla-support')/'src/
     paths=[str(path) for path in (ROOT/'code').glob('**/src')]
     subprocess.run([sys.executable,'-c',script],cwd=tmp_path,check=True,text=True,capture_output=True,
                    env={**os.environ,'PYTHONPATH':os.pathsep.join(paths),'OVLAB_ROOT':str(workspace),
-                        'OVLAB_PLUGIN_REGISTRY':str(workspace/'plugins/registry.json')})
+                        'OVLAB_EXTENSION_REGISTRY':str(workspace/'plugins/registry.json')})

@@ -4,15 +4,10 @@ Inventory, configuration readers and frozen workers remain read-only. Build and
 sync entrypoints call these helpers before deriving their selected recipes.
 """
 from .extensions import ExtensionCatalog, ProviderRef
-from .plugin_projects import read_document
-from .policy_plugins import registry_path
 
 
 def catalog_for_acquisition(root, *, offline=False):
-    path = registry_path(root)
-    if read_document(path).get("schema_version") != "ovlab.extensions/v1":
-        return None
-    catalog = ExtensionCatalog(root, registry_path=path, offline=offline)
+    catalog = ExtensionCatalog(root, offline=offline)
     return None if catalog.frozen else catalog
 
 

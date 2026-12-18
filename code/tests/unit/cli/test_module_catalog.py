@@ -13,7 +13,7 @@ from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigReferenceError
 from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_benchctl.module_catalog import load_module_config, module_config_identity
 from ovlab_benchctl.plugin_catalog import check_project
-from ovlab_benchctl.policy_plugins import registry_scope
+from ovlab_benchctl.registry import registry_scope
 
 ROOT = Path(__file__).resolve().parents[4]
 METRIC = "module:metric:example-metric/trace-length"

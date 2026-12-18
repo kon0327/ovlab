@@ -23,7 +23,7 @@ def _planner():
 
 def test_checked_in_catalog_matches_pinned_inputs_with_overrides_present(tmp_path):
     env = dict(os.environ, OVLAB_EXTENSION_REGISTRY=str(tmp_path / 'missing-registry.json'),
-               OVLAB_PLUGIN_REGISTRY=str(tmp_path / 'missing-plugin-registry.json'), PYTHONHASHSEED='123')
+               PYTHONHASHSEED='123')
     subprocess.run([sys.executable, ROOT / 'deploy/scripts/build-workflow-catalog.py', '--check'],
                    cwd=tmp_path, env=env, check=True)
 

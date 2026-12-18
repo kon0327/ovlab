@@ -19,7 +19,7 @@ from .training_errors import (
 )
 from .training_identity import canonical_json, identity
 from .source_checks import planning_sources
-from .policy_plugins import with_registry
+from .registry import with_registry
 
 
 TRAINING_PROFILE_SCHEMA = "ovlab.training-profile/v1"

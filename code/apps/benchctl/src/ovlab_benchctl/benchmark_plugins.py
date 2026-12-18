@@ -10,13 +10,7 @@ from .extensions import ExtensionCatalog, ProviderRef
 
 
 def extension_catalog(root):
-    from .policy_plugins import registry_path
-    from .plugin_projects import read_document
-    root = Path(root).resolve()
-    frozen = root / 'configs/extensions/registry.json'
-    path = frozen if (root / 'configs/.ovlab-bundle.json').is_file() and frozen.is_file() else registry_path(root)
-    document = read_document(path)
-    return ExtensionCatalog.from_runtime_registry(root, document)
+    return ExtensionCatalog(root)
 
 
 @dataclass

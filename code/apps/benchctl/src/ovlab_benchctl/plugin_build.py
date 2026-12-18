@@ -189,7 +189,7 @@ def build_images(repository_root, roles=None, *, offline=False, dry_run=False, i
         with tempfile.TemporaryDirectory(prefix="ovlab-plugin-build-") as temporary:
             manifest_path = Path(temporary) / "source-manifest.json"
             manifest_path.write_text(json.dumps(manifest, sort_keys=True))
-            registry_path = Path(temporary) / "plugin-registry.json"
+            registry_path = Path(temporary) / "extension-registry.json"
             image_registry = deepcopy(registry)
             from .plugin_identity import source_identities
             for row in rows:

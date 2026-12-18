@@ -14,7 +14,7 @@ import tempfile
 from typing import Iterator
 
 from .source_checks import excluded_source_path, planning_sources
-from .policy_plugins import with_registry
+from .registry import with_registry
 
 from .schema import validate
 from .strict_yaml import dumps, load
@@ -166,7 +166,7 @@ class ConfigBundleBuilder:
             if expected_kind in {"metric", "report"}:
                 from .extensions import ExtensionCatalog
                 from .module_catalog import normalize_module_config
-                from .policy_plugins import registry_path
+                from .registry import registry_path
                 normalize_module_config(ExtensionCatalog(self.repository_root, registry_path=registry_path(self.repository_root)),
                                         resolved, relative, expected_kind=expected_kind)
             else:
@@ -251,7 +251,7 @@ class ConfigBundleBuilder:
             if benchmark_provider is not None and execution_document.get("provider") != benchmark_provider:
                 raise ValueError("execution profile belongs to a different benchmark provider")
 
-        from .policy_plugins import registry_document, plugin_project_root
+        from .policy_plugins import registry_document
         extra_sources = {}
         registry_snapshot = deepcopy(registry_document(self.repository_root))
         for project_id, project in registry_snapshot.get("projects", {}).items():
@@ -285,22 +285,13 @@ class ConfigBundleBuilder:
                 project_ids.add(owner.descriptor["project"])
                 if owner.descriptor.get("provider_ref"):
                     provider_refs.add(owner.descriptor["provider_ref"])
-        from .plugin_projects import read_document
-        from .policy_plugins import registry_path
-        registration = read_document(registry_path(self.repository_root))
-        catalog = None
-        if registration.get("schema_version") == "ovlab.plugins/v1" and any(
-                value.get("provider_ref") for table in ("plugins", "benchmarks", "datasets")
-                for value in registration.get(table, {}).values()):
-            from .benchmark_plugins import extension_catalog
-            registration = extension_catalog(self.repository_root).document
-        if registration.get("schema_version") == "ovlab.extensions/v1":
-            from .extensions import ExtensionCatalog
-            catalog = ExtensionCatalog(self.repository_root, document=registration)
+        from .extensions import ExtensionCatalog
+        catalog = ExtensionCatalog(self.repository_root)
+        registration = catalog.document
         for project_id in sorted(project_ids):
-            category = catalog.project_manifest(project_id)["category"] if catalog else "plugin"
-            project_root = (catalog.project_root(project_id) if catalog else Path(plugin_project_root(project_id, self.repository_root))).resolve()
-            manifest_name = catalog.project_metadata(project_id)["manifest"] if catalog else "plugin.json"
+            category = catalog.project_manifest(project_id)["category"]
+            project_root = catalog.project_root(project_id).resolve()
+            manifest_name = catalog.project_metadata(project_id)["manifest"]
             candidates = [project_root / name for name in (manifest_name, "pyproject.toml")]
             if (project_root / "src").is_dir():
                 candidates.extend((project_root / "src").rglob("*"))
@@ -332,9 +323,8 @@ class ConfigBundleBuilder:
                 if descriptor.get("provider_ref") in provider_refs or (not descriptor.get("provider_ref") and descriptor.get("project") in project_ids):
                     control_sources.update(descriptor.get("control_sources", []))
         module_control_sources = set()
-        if catalog is not None:
-            for ref in module_provider_refs:
-                module_control_sources.update(catalog.resolve_provider(ref).descriptor["control_sources"])
+        for ref in module_provider_refs:
+            module_control_sources.update(catalog.resolve_provider(ref).descriptor["control_sources"])
         control_sources.update(module_control_sources)
         for source_id in sorted(control_sources):
             source_root = (catalog.source_root(source_id) if source_id in module_control_sources else
@@ -396,31 +386,30 @@ class ConfigBundleBuilder:
             owner = next((project_id for project_id, metadata in registry_snapshot["projects"].items()
                           if metadata["source_id"] == name), None)
             value["path"] = f"configs/plugins/projects/{owner}" if owner else f"external/{name}"
-        if catalog is not None:
-            refs = [value["provider_ref"] for value in descriptors if value.get("provider_ref")]
-            refs.extend(module_provider_refs)
-            config_refs = [f"{Path(reference).parts[0][:-1]}://{Path(reference).parts[2]}/{'/'.join(Path(reference).parts[3:])}"
-                           for reference in selected if Path(reference).parts[:2] in {("plugins", "configs"), ("modules", "configs")}]
-            snapshot = catalog.snapshot(provider_refs=refs, config_refs=config_refs)
-            portable_locations = {"projects": {}, "sources": {}}
-            for project_id, value in snapshot.lock["projects"].items():
-                portable_locations["projects"][project_id] = f"configs/{value['category']}s/projects/{project_id}"
-                portable_locations["sources"][f"{project_id}/self"] = portable_locations["projects"][project_id]
-                for source_name in catalog.project_manifest(project_id).get("sources", {}):
-                    source_id = f"{project_id}/{source_name}"
-                    if source_id in control_sources:
-                        category = "modules" if source_id in module_control_sources else "plugins"
-                        portable_locations["sources"][source_id] = f"configs/{category}/sources/{source_id}"
-            selected_registration = {**registration, "projects": {name: value for name, value in registration["projects"].items() if name in project_ids}}
-            selected_registration = deepcopy(selected_registration)
-            selected_registration["infrastructure"] = {"sources": {}, "builds": {}}
-            for project_id, value in selected_registration["projects"].items():
-                if value["source"]["kind"] == "local":
-                    value["source"]["path"] = portable_locations["projects"][project_id]
-            for reference, value in (("extensions/registry.json", selected_registration),
-                                     ("extensions/lock.json", {"lock": snapshot.lock, "locations": portable_locations})):
-                selected.add(reference)
-                overlays[reference] = json.dumps(value, sort_keys=True, indent=2) + "\n"
+        refs = [value["provider_ref"] for value in descriptors if value.get("provider_ref")]
+        refs.extend(module_provider_refs)
+        config_refs = [f"{Path(reference).parts[0][:-1]}://{Path(reference).parts[2]}/{'/'.join(Path(reference).parts[3:])}"
+                       for reference in selected if Path(reference).parts[:2] in {("plugins", "configs"), ("modules", "configs")}]
+        snapshot = catalog.snapshot(provider_refs=refs, config_refs=config_refs)
+        portable_locations = {"projects": {}, "sources": {}}
+        for project_id, value in snapshot.lock["projects"].items():
+            portable_locations["projects"][project_id] = f"configs/{value['category']}s/projects/{project_id}"
+            portable_locations["sources"][f"{project_id}/self"] = portable_locations["projects"][project_id]
+            for source_name in catalog.project_manifest(project_id).get("sources", {}):
+                source_id = f"{project_id}/{source_name}"
+                if source_id in control_sources:
+                    category = "modules" if source_id in module_control_sources else "plugins"
+                    portable_locations["sources"][source_id] = f"configs/{category}/sources/{source_id}"
+        selected_registration = {**registration, "projects": {name: value for name, value in registration["projects"].items() if name in project_ids}}
+        selected_registration = deepcopy(selected_registration)
+        selected_registration["infrastructure"] = {"sources": {}, "builds": {}}
+        for project_id, value in selected_registration["projects"].items():
+            if value["source"]["kind"] == "local":
+                value["source"]["path"] = portable_locations["projects"][project_id]
+        for reference, value in (("extensions/registry.json", selected_registration),
+                                 ("extensions/lock.json", {"lock": snapshot.lock, "locations": portable_locations})):
+            selected.add(reference)
+            overlays[reference] = json.dumps(value, sort_keys=True, indent=2) + "\n"
         policy_gpu = plugin.get("deployment", {}).get("gpu", bool(plugin))
         benchmark_gpu = any(value.get("kind") == "benchmark" and value.get("deployment", {}).get("gpu", False)
                             for value in descriptors)
@@ -432,7 +421,7 @@ class ConfigBundleBuilder:
             "paths": {"checkpoint_root": "/checkpoints/resolved", "dataset_root": "/datasets", "runs_root": "/var/lib/ovlab/runs"},
             "devices": {"primary_gpu": "cpu" if gpu is None else "cuda:0"},
         })
-        plugin_reference = "plugins/registry.json"
+        plugin_reference = "extensions/runtime.json"
         selected.add(plugin_reference)
         overlays[plugin_reference] = json.dumps(registry_snapshot, sort_keys=True, indent=2) + "\n"
 

@@ -41,7 +41,6 @@ def environment(root):
         OVLAB_COMPOSE_ENV_FILE=str(root / 'configs/local/cpu-plugin-example.env'),
         OVLAB_PROGRESS='off',
     )
-    values.pop('OVLAB_PLUGIN_REGISTRY', None)
     return values
 
 
@@ -95,7 +94,8 @@ from ovlab_benchctl import ConfigResolver
 from ovlab_benchctl.benchmark_plugins import benchmark_for_document, create_adapter
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.metric_runtime import runtime_registry
-from ovlab_benchctl.policy_plugins import registry_scope, plugin_for_type
+from ovlab_benchctl.registry import registry_scope
+from ovlab_benchctl.policy_plugins import plugin_for_type
 from ovlab_core.contracts import RunContext, RunId
 from ovlab_runner import ExperimentRunner, FilesystemRunArtifactStore, DeterministicClock, verify_run, recompute_run_metrics
 from ovlab_runner.reporting import build_run_report
@@ -161,7 +161,7 @@ def test_public_cli_cpu_compose_plan_has_no_native_runtime_requirements(example_
 
 def test_frozen_benchmark_control_dependencies_and_selection_are_closed(example_root, tmp_path, monkeypatch):
     from ovlab_benchctl.config_bundle import ConfigBundleBuilder
-    from ovlab_benchctl.policy_plugins import registry_scope
+    from ovlab_benchctl.registry import registry_scope
     root = example_root
     support = root / 'separate-control-project'
     support.mkdir()
@@ -192,7 +192,6 @@ def test_frozen_benchmark_control_dependencies_and_selection_are_closed(example_
     (root / 'examples').rename(root / 'unavailable-examples')
     values.update(OVLAB_ROOT=str(worker),
                   OVLAB_EXTENSION_REGISTRY=str(worker / 'configs/extensions/registry.json'),
-                  OVLAB_PLUGIN_REGISTRY=str(worker / 'configs/plugins/registry.json'),
                   PYTHONPATH=os.pathsep.join(str(path) for path in ROOT.glob('code/**/src')))
     script = '''
 from pathlib import Path

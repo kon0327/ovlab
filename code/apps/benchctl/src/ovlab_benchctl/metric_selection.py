@@ -9,7 +9,7 @@ from .errors import ConfigCompatibilityError
 from .extensions import ExtensionCatalog
 from .metric_settings import MetricSetSettings
 from .module_catalog import load_module, load_module_config
-from .policy_plugins import registry_path
+from .registry import registry_path
 from .schema import validate_metric_set
 
 

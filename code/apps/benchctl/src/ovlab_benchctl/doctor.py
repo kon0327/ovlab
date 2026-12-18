@@ -186,7 +186,7 @@ class Doctor:
                     if not isinstance(labels, dict) or labels.get(deployment._IMAGE_CONTRACT_LABEL) != expected:
                         raise ValueError("missing or incompatible deployment label")
                     if role == deployment._plugin(plan).descriptor["deployment"]["role"]:
-                        from .policy_plugins import registry_scope
+                        from .registry import registry_scope
                         from .plugin_identity import verify_plugin_image
                         with registry_scope(self.root, self.environment):
                             verify_plugin_image(labels, self.root, role)

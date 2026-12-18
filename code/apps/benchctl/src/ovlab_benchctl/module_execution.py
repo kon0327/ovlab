@@ -166,7 +166,7 @@ def prepare_metric_execution(repository_root, selection, *, benchmark_image, rep
     from .extensions import ExtensionCatalog
     from .module_artifacts import freeze_module_artifact
     if catalog is None:
-        from .policy_plugins import registry_path
+        from .registry import registry_path
         catalog = ExtensionCatalog(repository_root, registry_path=registry_path(repository_root), offline=offline)
     store = Path(store_root)
     configs = selection.normalized_config_documents()

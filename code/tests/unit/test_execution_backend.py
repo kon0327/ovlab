@@ -71,7 +71,7 @@ def cpu_root(tmp_path):
 
 def test_policy_identity_ignores_placement_but_binds_weights_and_plugin_sources(cpu_root):
     from ovlab_benchctl.policy_execution_identity import policy_execution_identity
-    from ovlab_benchctl.policy_plugins import registry_scope
+    from ovlab_benchctl.registry import registry_scope
     from ovlab_benchctl.strict_yaml import load, dumps
     reference = 'examples/benchmark-plugin/configs/evaluate.yaml'
     with registry_scope(cpu_root, {}):

@@ -53,7 +53,7 @@ resources:
     }
     shell = '# Source this file in bash before build, evaluation and replay.\n'
     shell += ''.join(f'export {key}={shlex.quote(value)}\n' for key, value in host_values.items())
-    shell += 'unset OVLAB_EXECUTION_PROFILE OVLAB_PLUGIN_REGISTRY\n'
+    shell += 'unset OVLAB_EXECUTION_PROFILE\n'
     files = {
         root / 'configs/extensions/cpu-example.json': json.dumps(registry, indent=2) + '\n',
         root / 'configs/evaluation/cpu-plugin-example.yaml': 'schema_version: "0.1.0"\nkind: experiment\nextends: plugin://example-benchmark/evaluate.yaml\n',

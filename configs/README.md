@@ -39,7 +39,7 @@ For machine paths and GPU selection, copy `config/local/example.yaml` to
 with the normal local-profile option. Checkpoint weights and generated run
 artifacts remain outside configuration directories.
 
-Plugin registration writes `configs/plugins/registry.json` by default. This is
+Plugin registration writes `configs/extensions/registry.json` by default. This is
 also local workspace state; the public registry in `plugins/registry.json` only
 provides the bundled reference projects. The same arrangement allows a future
 external configuration library without adding personal experiments to OVLAB.

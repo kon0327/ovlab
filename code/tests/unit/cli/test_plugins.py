@@ -13,6 +13,7 @@ import pytest
 from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.compose_execution import ComposeDeployment
 from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
+from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_benchctl.model_deployment import ModelDeployment
 from ovlab_benchctl.plugin_build import build_images
 from ovlab_benchctl.plugin_sources import sync_sources, tree_identity
@@ -23,11 +24,30 @@ from ovlab_benchctl.strict_yaml import dumps, load
 ROOT = Path(__file__).resolve().parents[4]
 
 
+@pytest.fixture(autouse=True)
+def isolate_registry(monkeypatch):
+    monkeypatch.delenv('OVLAB_EXTENSION_REGISTRY', raising=False)
+
+
 def write_registry(root, document):
-    path = root / 'configs/plugins/registry.json'
+    path = root / 'configs/extensions/registry.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document))
     return path
+
+
+def source_registry(source):
+    return {'schema_version': 'ovlab.extensions/v1', 'projects': {},
+            'infrastructure': {'sources': {'toy': source}, 'builds': {}}}
+
+
+def add_model_source(root, source, *, name='model-code'):
+    path = root / 'examples/policy-plugin/extension.json'
+    manifest = json.loads(path.read_text())
+    manifest['sources'][name] = source
+    manifest['providers']['constant']['sources'].append(name)
+    manifest['builds']['policy-example']['sources'].append(name)
+    path.write_text(json.dumps(manifest))
 
 
 def git(path, *args):
@@ -47,14 +67,15 @@ def test_remote_clone_uses_commit_not_moving_branch_and_protects_local_edits(tmp
     (upstream / 'model.py').write_text('VERSION = 2\n')
     git(upstream, 'commit', '-qam', 'second')
     root = tmp_path / 'ovlab'
-    registry = {'schema_version': 'ovlab.plugins/v1', 'sources': {'toy': {'kind': 'git', 'url': str(upstream), 'commit': pinned}}, 'plugins': {}, 'builds': {}}
+    registry = source_registry({'kind': 'git', 'url': str(upstream), 'commit': pinned})
     write_registry(root, registry)
     sync_sources(root, dry_run=True)
     assert not (root / 'external').exists()
     with pytest.raises(ConfigReferenceError, match='offline'):
         sync_sources(root, offline=True)
     rows = sync_sources(root)
-    destination = root / 'external/toy'
+    destination = root / 'external/extensions/@infrastructure/toy'
+    assert rows[0]['id'] == '@infrastructure/toy'
     assert rows[0]['revision'] == pinned
     assert (destination / 'model.py').read_text() == 'VERSION = 1\n'
     assert sync_sources(root, offline=True)[0]['content_sha256'] == rows[0]['content_sha256']
@@ -62,7 +83,7 @@ def test_remote_clone_uses_commit_not_moving_branch_and_protects_local_edits(tmp
     with pytest.raises(ConfigCompatibilityError, match='local changes'):
         sync_sources(root)
     assert (destination / 'model.py').read_text() == 'local work\n'
-    registry['sources']['toy']['commit'] = 'main'
+    registry['infrastructure']['sources']['toy']['commit'] = 'main'
     write_registry(root, registry)
     with pytest.raises(ConfigSchemaError, match='full lowercase Git commit'):
         registry_document(root)
@@ -72,12 +93,12 @@ def test_local_snapshot_hashes_bytes_and_rejects_snapshot_edits_and_escape(tmp_p
     root, original = tmp_path / 'ovlab', tmp_path / 'project'
     original.mkdir()
     (original / 'model.py').write_text('first')
-    write_registry(root, {'schema_version': 'ovlab.plugins/v1', 'sources': {'toy': {'kind': 'local', 'path': str(original)}}, 'plugins': {}, 'builds': {}})
+    write_registry(root, source_registry({'kind': 'local', 'path': str(original)}))
     first = sync_sources(root)[0]
     (original / 'model.py').write_text('second')
     second = sync_sources(root)[0]
     assert first['content_sha256'] != second['content_sha256']
-    snapshot = root / 'external/toy/model.py'
+    snapshot = root / 'external/extensions/@infrastructure/toy/model.py'
     assert snapshot.read_text() == 'second'
     snapshot.write_text('snapshot edits')
     with pytest.raises(ConfigCompatibilityError, match='snapshot has changes'):
@@ -90,8 +111,10 @@ def test_local_snapshot_hashes_bytes_and_rejects_snapshot_edits_and_escape(tmp_p
 
 @pytest.fixture
 def external_plugin(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, 'path', sys.path.copy())
+    packages = {'example_policy', 'example_benchmark'}
     for name in list(sys.modules):
-        if name == "example_policy" or name.startswith("example_policy."):
+        if name.partition('.')[0] in packages:
             monkeypatch.delitem(sys.modules, name)
     root = tmp_path / 'ovlab'
     shutil.copytree(ROOT / 'config', root / 'config')
@@ -113,7 +136,6 @@ def external_plugin(tmp_path, monkeypatch):
     registry = json.loads((ROOT / 'examples/benchmark-plugin/registry.json').read_text())
     shutil.copyfile(ROOT / 'examples/policy-plugin/configs/resources.yaml', root / 'configs/resources/registry.yaml')
     write_registry(root, registry)
-    monkeypatch.delenv('OVLAB_PLUGIN_REGISTRY', raising=False)
     policy = {'schema_version': '0.1.0', 'kind': 'policy', 'type': 'example_policy', 'provider': 'plugin:policy:example-policy/constant', 'settings': {
         'checkpoint_id': 'example-constant', 'input': {}, 'runtime': {'quantization': 'none'},
         'action': {'action_interface': 'plugin://example-policy/interfaces/planar-v1.yaml'}, 'raw_output': {'enabled': False}}}
@@ -134,7 +156,12 @@ def external_plugin(tmp_path, monkeypatch):
     deploy = {'schema_version': 'ovlab.deployment/v1', 'kind': 'deployment', 'id': 'example',
               'components': {'policy': 'policies/example.yaml'}, 'resources': {'registry': 'resources/registry.yaml'}, 'build': True}
     (root / 'configs/deploy/example.yaml').write_text(dumps(deploy))
-    return root
+    try:
+        yield root
+    finally:
+        for name in list(sys.modules):
+            if name.partition('.')[0] in packages:
+                del sys.modules[name]
 
 
 def test_external_plugin_resolves_predicts_and_plans_deployment_and_evaluation(external_plugin):
@@ -162,14 +189,18 @@ def test_external_plugin_resolves_predicts_and_plans_deployment_and_evaluation(e
     preview = deployment.run(plan, dry_run=True)
     assert preview['role'] == 'example-policy/policy-example'
     assert preview['build_command'][-1] == 'example-policy/policy-example'
-    assert '/opt/ovlab/configs/plugins/registry.json' in ' '.join(preview['run_command'])
+    assert 'OVLAB_EXTENSION_REGISTRY=/opt/ovlab/configs/extensions/registry.json' in preview['run_command']
     bundle_builder = ConfigBundleBuilder(root)
     bundle_before_sync = bundle_builder.build('configs/deploy/example.yaml', None, kind='deployment')
     sync_sources(root)
     bundle = bundle_builder.build('configs/deploy/example.yaml', None, kind='deployment')
     assert bundle.sha256 == bundle_before_sync.sha256
     with bundle_builder.materialize(bundle) as config:
-        document = json.loads((config / 'plugins/registry.json').read_text())
+        registration = json.loads((config / 'extensions/registry.json').read_text())
+        assert registration['schema_version'] == 'ovlab.extensions/v1'
+        assert set(registration['projects']) == {'example-policy'}
+        document = json.loads((config / 'extensions/runtime.json').read_text())
+        assert document['schema_version'] == 'ovlab.runtime-catalog/v1'
         assert document['plugins']['plugin:policy:example-policy/constant']['entrypoint'] == 'example_policy.plugin:plugin'
         assert len(document['source_identities']['example-policy/self']['content_sha256']) == 64
     assert not config.exists()
@@ -232,14 +263,8 @@ def test_isolated_build_combines_model_source_and_separate_adapter_without_exter
     if kind == 'git':
         (model / 'model.py').write_text('VERSION = 2\n')
         git(model, 'commit', '-qam', 'moving upstream')
-    registry = registry_document(root)
-    registry['sources']['model-code'] = (
-        {'kind': 'git', 'url': model.as_uri(), 'commit': pinned}
-        if kind == 'git' else {'kind': 'local', 'path': str(model)}
-    )
-    registry['plugins']['plugin:policy:example-policy/constant']['sources'].append('model-code')
-    registry['builds']['example-policy/policy-example']['sources'].append('model-code')
-    write_registry(root, registry)
+    add_model_source(root, {'kind': 'git', 'url': model.as_uri(), 'commit': pinned}
+                     if kind == 'git' else {'kind': 'local', 'path': str(model)})
     git(root, 'init', '-q')
     git(root, 'config', 'user.name', 'Fixture')
     git(root, 'config', 'user.email', 'fixture@example.invalid')
@@ -248,8 +273,8 @@ def test_isolated_build_combines_model_source_and_separate_adapter_without_exter
     external = root / 'external'
     if workspace_state != 'absent':
         destination = tmp_path / 'unrelated-workspace' if workspace_state == 'symlink' else external
-        (destination / 'model-code').mkdir(parents=True)
-        (destination / 'model-code/model.py').write_text('local work must survive')
+        (destination / 'extensions/example-policy/model-code').mkdir(parents=True)
+        (destination / 'extensions/example-policy/model-code/model.py').write_text('local work must survive')
         if workspace_state == 'symlink':
             external.symlink_to(destination, target_is_directory=True)
     contexts, secrets = [], []
@@ -259,7 +284,7 @@ def test_isolated_build_combines_model_source_and_separate_adapter_without_exter
         contexts.append(context)
         assert context != root
         assert kwargs['cwd'] == context
-        assert (context / 'external/model-code/model.py').read_text() == 'VERSION = 1\n'
+        assert (context / 'external/extensions/example-policy/model-code/model.py').read_text() == 'VERSION = 1\n'
         assert (context / 'external/extensions/example-policy/self/src/example_policy/plugin.py').is_file()
         assert Path(command[command.index('--file') + 1]).is_relative_to(context)
         for index, value in enumerate(command):
@@ -284,8 +309,8 @@ def test_isolated_build_combines_model_source_and_separate_adapter_without_exter
     if workspace_state == 'absent':
         assert not external.exists()
     else:
-        assert (external / 'model-code/model.py').read_text() == 'local work must survive'
-        assert not (external / 'example-policy').exists()
+        assert (external / 'extensions/example-policy/model-code/model.py').read_text() == 'local work must survive'
+        assert not (external / 'extensions/example-policy/self').exists()
         assert external.is_symlink() == (workspace_state == 'symlink')
 
 
@@ -359,12 +384,9 @@ def test_isolated_offline_build_reads_pinned_git_objects_without_dirty_checkout_
     git(upstream, 'add', '.')
     git(upstream, 'commit', '-qm', 'model')
     pinned = git(upstream, 'rev-parse', 'HEAD')
-    registry = registry_document(root)
-    registry['sources']['model-code'] = {'kind': 'git', 'url': upstream.as_uri(), 'commit': pinned}
-    registry['builds']['example-policy/policy-example']['sources'].append('model-code')
-    write_registry(root, registry)
-    sync_sources(root, ['model-code'])
-    cached = root / 'external/model-code'
+    add_model_source(root, {'kind': 'git', 'url': upstream.as_uri(), 'commit': pinned})
+    sync_sources(root, ['example-policy/model-code'])
+    cached = root / 'external/extensions/example-policy/model-code'
     (cached / 'model.py').write_text('dirty development changes')
     (cached / 'untracked.py').write_text('must not enter image')
     shutil.rmtree(upstream)
@@ -376,7 +398,7 @@ def test_isolated_offline_build_reads_pinned_git_objects_without_dirty_checkout_
     status = git(cached, 'status', '--porcelain')
 
     def docker(command, **kwargs):
-        source = Path(command[-1]) / 'external/model-code'
+        source = Path(command[-1]) / 'external/extensions/example-policy/model-code'
         assert (source / 'model.py').read_text() == 'PINNED = True\n'
         assert not (source / 'untracked.py').exists()
         assert git(source, 'rev-parse', 'HEAD') == pinned
@@ -395,13 +417,8 @@ def test_bundled_experiment_resolves_and_serves_without_git_or_source_inspection
     import ovlab_remote_policy.service
 
     root = external_plugin
-    manifest_path = root / 'examples/policy-plugin/extension.json'
-    registry = json.loads(manifest_path.read_text())
     remote = {'kind': 'git', 'url': 'https://example.invalid/model.git', 'commit': 'a' * 40}
-    registry['sources']['remote-model'] = remote
-    registry['providers']['constant']['sources'].append('remote-model')
-    registry['builds']['policy-example']['sources'].append('remote-model')
-    manifest_path.write_text(json.dumps(registry))
+    add_model_source(root, remote, name='remote-model')
     experiment = 'experiments/evaluation/example-plugin.yaml'
     resolver = ConfigResolver(root / 'configs', repository_root=root)
     host = resolver.resolve(experiment, local_profile='configs/local/example.yaml', environment={})
@@ -438,7 +455,6 @@ def test_bundled_experiment_resolves_and_serves_without_git_or_source_inspection
         config = worker_root / 'configs'
         environment = {
             'OVLAB_EXTENSION_REGISTRY': str(config / 'extensions/registry.json'),
-            'OVLAB_PLUGIN_REGISTRY': str(config / 'plugins/registry.json'),
             'OVLAB_LOCAL_PROFILE': str(config / 'plugins/runtime-profile.yaml'),
         }
         worker = ConfigResolver(config, repository_root=worker_root, environment=environment).resolve(
@@ -513,64 +529,87 @@ def test_plugin_image_identity_tracks_local_bytes_but_not_unrelated_registration
     from ovlab_benchctl.plugin_identity import plugin_build_identity
     root = external_plugin
     first = plugin_build_identity(root, 'policy-example')
-    registry = registry_document(root)
-    registry['plugins']['other'] = dict(id='other', family='other', runtime_status='unavailable', entrypoint=None, sources=[])
+    registry = ExtensionCatalog(root).document
+    other = root / 'other-policy'
+    other.mkdir()
+    manifest = {'schema_version': 'ovlab.extension/v1', 'category': 'plugin', 'id': 'other',
+                'version': '1.0.0', 'providers': {'other': {
+                    'kind': 'policy', 'api_version': '2', 'family': 'other',
+                    'config_type': 'other', 'runtime_status': 'unavailable'}}}
+    (other / 'extension.json').write_text(json.dumps(manifest))
+    registry['projects']['other'] = {'source': {'kind': 'local', 'path': str(other)}}
     write_registry(root, registry)
+    assert 'plugin:policy:other/other' in registry_document(root)['plugins']
     assert plugin_build_identity(root, 'policy-example') == first
     (root/'examples/policy-plugin/src/example_policy/runtime.py').write_text('# edited implementation')
     assert plugin_build_identity(root, 'policy-example') != first
 
 
 @pytest.mark.parametrize('mutation, message', [
-    ('omitted-source', 'omits required plugin sources'),
+    ('omitted-source', 'omits required provider sources'),
     ('different-image', 'image differs'),
     ('reserved-service', 'reserved infrastructure service'),
-    ('recipe-escape', 'paths must stay below'),
+    ('recipe-escape', 'must stay inside its project'),
     ('duplicate-document', 'registered by multiple plugins'),
 ])
 def test_invalid_registrations_fail_before_import_or_fetch(external_plugin, mutation, message):
     from copy import deepcopy
     root = external_plugin
-    registry = registry_document(root)
-    plugin = registry['plugins']['plugin:policy:example-policy/constant']
-    if mutation == 'omitted-source': registry['builds']['example-policy/policy-example']['sources'] = []
-    if mutation == 'different-image': plugin['deployment']['image'] = 'different:local'
-    if mutation == 'reserved-service': plugin['deployment']['policy_service'] = 'reporting'
-    if mutation == 'recipe-escape': registry['builds']['example-policy/policy-example']['dockerfile'] = '../outside/Dockerfile'
+    path = root / 'examples/policy-plugin/extension.json'
+    manifest = json.loads(path.read_text())
+    plugin = manifest['providers']['constant']
+    if mutation == 'omitted-source':
+        manifest['sources']['model'] = {'kind': 'git', 'url': 'https://example.invalid/model', 'commit': 'a'*40}
+        plugin['sources'].append('model')
+    if mutation == 'different-image':
+        plugin['deployment']['image'] = 'different:local'
+    if mutation == 'reserved-service':
+        plugin['deployment']['policy_service'] = 'reporting'
+    if mutation == 'recipe-escape':
+        manifest['builds']['policy-example']['dockerfile'] = '../outside/Dockerfile'
     if mutation == 'duplicate-document':
         plugin['document_kinds'] = ['custom_descriptor']
-        registry['plugins']['second'] = deepcopy(plugin)
-        registry['plugins']['second'].update(id='second', config_type='second', provider_ref='plugin:policy:second/default')
-    write_registry(root, registry)
+        manifest['providers']['second'] = dict(deepcopy(plugin), id='second', config_type='second')
+    path.write_text(json.dumps(manifest))
     with pytest.raises(ConfigSchemaError, match=message):
+        # Inventory discovery intentionally skips broken unrelated projects.
+        ExtensionCatalog(root).resolve_provider('plugin:policy:example-policy/constant')
         registry_document(root)
+    assert 'example_policy.plugin' not in sys.modules
     assert not (root/'external').exists()
 
 
 def test_explicit_python_environment_selects_registry_without_process_mutation(external_plugin, monkeypatch):
     from ovlab_benchctl.application import OvlabApplication
     root = external_plugin
-    registry = registry_document(root)
-    registry['builds']['example-policy/policy-example']['image'] = 'example-override:local'
-    registry['plugins']['plugin:policy:example-policy/constant']['deployment']['image'] = 'example-override:local'
+    registry = ExtensionCatalog(root).document
+    project = root / 'override-policy'
+    shutil.copytree(root / 'examples/policy-plugin', project)
+    path = project / 'extension.json'
+    manifest = json.loads(path.read_text())
+    manifest['builds']['policy-example']['image'] = 'example-override:local'
+    manifest['providers']['constant']['deployment']['image'] = 'example-override:local'
+    path.write_text(json.dumps(manifest))
+    registry['projects']['example-policy']['source']['path'] = str(project)
     override = root/'override.json'
     override.write_text(json.dumps(registry))
-    monkeypatch.setenv('OVLAB_PLUGIN_REGISTRY', '/nonexistent-global-registry.json')
-    owner = ModelDeployment(root, environment={'OVLAB_PLUGIN_REGISTRY': str(override)})
+    monkeypatch.setenv('OVLAB_EXTENSION_REGISTRY', '/nonexistent-global-registry.json')
+    owner = ModelDeployment(root, environment={'OVLAB_EXTENSION_REGISTRY': str(override)})
     assert owner.plan('example').image == 'example-override:local'
-    app = OvlabApplication(root, environment={'OVLAB_PLUGIN_REGISTRY': str(override)})
+    app = OvlabApplication(root, environment={'OVLAB_EXTENSION_REGISTRY': str(override)})
     assert app.resolve('configs/policies/example.yaml')['type'] == 'example_policy'
-    assert os.environ['OVLAB_PLUGIN_REGISTRY'] == '/nonexistent-global-registry.json'
+    assert ModelDeployment(root, environment={}).plan('example').image == 'ovlab-policy-example:local'
+    assert os.environ['OVLAB_EXTENSION_REGISTRY'] == '/nonexistent-global-registry.json'
 
 
 def test_local_source_replacement_restores_previous_snapshot_on_rename_failure(tmp_path, monkeypatch):
     root, original = tmp_path/'ovlab', tmp_path/'project'
     original.mkdir()
     (original/'runtime.py').write_text('first')
-    write_registry(root, {'schema_version': 'ovlab.plugins/v1', 'sources': {'toy': {'kind': 'local', 'path': str(original)}}, 'plugins': {}, 'builds': {}})
+    write_registry(root, source_registry({'kind': 'local', 'path': str(original)}))
     sync_sources(root)
     (original/'runtime.py').write_text('second')
-    destination = root/'external/toy'
+    destination = root/'external/extensions/@infrastructure/toy'
     rename = Path.rename
 
     def fail_publish(source, target):
@@ -582,14 +621,14 @@ def test_local_source_replacement_restores_previous_snapshot_on_rename_failure(t
     with pytest.raises(OSError, match='publish failure'):
         sync_sources(root)
     assert (destination/'runtime.py').read_text() == 'first'
-    assert not list((root/'external').glob('.toy-*'))
+    assert not list(destination.parent.glob('.toy-*'))
 
 
 def test_source_sync_refuses_symlinked_workspace_without_writing_outside(tmp_path):
     root, original, outside = tmp_path/'ovlab', tmp_path/'project', tmp_path/'outside'
     original.mkdir(); outside.mkdir()
     (original/'runtime.py').write_text('source')
-    write_registry(root, {'schema_version': 'ovlab.plugins/v1', 'sources': {'toy': {'kind': 'local', 'path': str(original)}}, 'plugins': {}, 'builds': {}})
+    write_registry(root, source_registry({'kind': 'local', 'path': str(original)}))
     (root/'external').symlink_to(outside, target_is_directory=True)
     with pytest.raises(ConfigReferenceError, match='cannot be symlinks'):
         sync_sources(root)
@@ -621,7 +660,7 @@ def test_build_detects_mutated_staged_source_and_cleans_secrets(external_plugin)
     {'source': 'relative', 'target': '/models'},
     {'source': '/tmp/data', 'target': '/models/../tmp'},
     {'source': '/tmp/data', 'target': '/models', 'required_files': ['../private']},
-    {'source': '/tmp/data', 'target': '/models', 'environment': 'OVLAB_PLUGIN_REGISTRY'},
+    {'source': '/tmp/data', 'target': '/models', 'environment': 'OVLAB_EXTENSION_REGISTRY'},
 ])
 def test_plugin_mount_contract_rejects_invalid_or_overlapping_paths(mount):
     from ovlab_benchctl.plugin_mounts import validate_runtime_mounts
@@ -630,7 +669,7 @@ def test_plugin_mount_contract_rejects_invalid_or_overlapping_paths(mount):
 
 
 @pytest.mark.parametrize('variable', [
-    'OVLAB_ROOT', 'OVLAB_EXTENSION_REGISTRY', 'OVLAB_PLUGIN_REGISTRY',
+    'OVLAB_ROOT', 'OVLAB_EXTENSION_REGISTRY', 'OVLAB_LOCAL_PROFILE',
     'OVLAB_EXPERIMENT_CONFIG', 'OVLAB_CONFIG_BUNDLE_PATH',
 ])
 def test_plugin_mount_environment_cannot_redirect_worker_configuration(variable):
@@ -701,9 +740,9 @@ def test_remote_sources_reject_ignored_code_but_allow_excluded_python_caches(tmp
     git(project, 'add', '.')
     git(project, 'commit', '-qm', 'fixture')
     root = tmp_path/'ovlab'
-    write_registry(root, {'schema_version':'ovlab.plugins/v1', 'sources':{'toy':{'kind':'git','url':str(project),'commit':git(project,'rev-parse','HEAD')}},'plugins':{},'builds':{}})
+    write_registry(root, source_registry({'kind': 'git', 'url': str(project), 'commit': git(project, 'rev-parse', 'HEAD')}))
     sync_sources(root)
-    snapshot = root/'external/toy'
+    snapshot = root/'external/extensions/@infrastructure/toy'
     (snapshot/'__pycache__').mkdir()
     (snapshot/'__pycache__/runtime.pyc').write_bytes(b'cache')
     baseline = tree_identity(snapshot)
@@ -729,9 +768,7 @@ def test_local_snapshot_excludes_generated_metadata_and_rollout_video(tmp_path):
     root, original = tmp_path/'ovlab', tmp_path/'project'
     original.mkdir()
     (original/'runtime.py').write_text('source')
-    write_registry(root, {'schema_version': 'ovlab.plugins/v1',
-                          'sources': {'toy': {'kind': 'local', 'path': str(original)}},
-                          'plugins': {}, 'builds': {}})
+    write_registry(root, source_registry({'kind': 'local', 'path': str(original)}))
     before = tree_identity(original)
     (original/'toy.egg-info').mkdir()
     (original/'toy.egg-info/PKG-INFO').write_text('generated')
@@ -740,7 +777,7 @@ def test_local_snapshot_excludes_generated_metadata_and_rollout_video(tmp_path):
     (original/'rollouts/day/analysis.py').write_text('important source')
     assert tree_identity(original) != before
     sync_sources(root)
-    snapshot = root/'external/toy'
+    snapshot = root/'external/extensions/@infrastructure/toy'
     assert not (snapshot/'toy.egg-info').exists()
     assert not (snapshot/'rollouts/day/result.mp4').exists()
     assert (snapshot/'rollouts/day/analysis.py').read_text() == 'important source'
@@ -757,12 +794,9 @@ def test_tracked_generated_files_are_never_overwritten(tmp_path):
     git(project, 'add', '.')
     git(project, 'commit', '-qm', 'fixture')
     root = tmp_path/'ovlab'
-    write_registry(root, {'schema_version': 'ovlab.plugins/v1',
-                          'sources': {'toy': {'kind': 'git', 'url': str(project),
-                                              'commit': git(project, 'rev-parse', 'HEAD')}},
-                          'plugins': {}, 'builds': {}})
+    write_registry(root, source_registry({'kind': 'git', 'url': str(project), 'commit': git(project, 'rev-parse', 'HEAD')}))
     sync_sources(root)
-    video = root/'external/toy/rollouts/tracked.mp4'
+    video = root/'external/extensions/@infrastructure/toy/rollouts/tracked.mp4'
     video.write_bytes(b'local modification')
     with pytest.raises(ConfigCompatibilityError, match='tracked.mp4'):
         sync_sources(root, offline=True)
@@ -776,8 +810,8 @@ def test_import_cache_cannot_silently_reuse_a_different_local_checkout(external_
     second = root/'other-project'
     shutil.copytree(root/'examples/policy-plugin', second)
     (second/'src/example_policy/plugin.py').write_text((second/'src/example_policy/plugin.py').read_text()+'\n# distinct implementation\n')
-    registry = registry_document(root)
-    registry['sources']['example-policy/self']['path'] = str(second)
+    registry = ExtensionCatalog(root).document
+    registry['projects']['example-policy']['source']['path'] = str(second)
     write_registry(root, registry)
     with pytest.raises(ConfigCompatibilityError, match='different source; restart'):
         plugin_for_type('example_policy', root).implementation

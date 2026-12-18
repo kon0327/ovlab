@@ -11,7 +11,7 @@ from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchema
 from .evaluation_execution import EngineEvaluation
 from .execution_artifacts import ExecutionArtifacts, canonical
 from .execution_engines import _digest
-from .policy_plugins import registry_scope
+from .registry import registry_scope
 from .prepare_execution import prepare_execution_images
 
 SCHEMA = 'ovlab.execution-bundle/v1'
@@ -164,7 +164,7 @@ def execute_evaluation_bundle(output, sha256, *, environment=None, local_profile
     environment = dict(os.environ if environment is None else environment)
     # Prepared controls own these selectors; inherited authoring profiles cannot
     # redirect a pinned packet to an unrelated project or artifact catalog.
-    for key in ('OVLAB_PLUGIN_REGISTRY', 'OVLAB_EXECUTION_PROFILE', 'OVLAB_REPORT_SELECTION',
+    for key in ('OVLAB_EXECUTION_PROFILE', 'OVLAB_REPORT_SELECTION',
                 'OVLAB_REPORT_EXECUTION', 'OVLAB_MODULE_STORE'):
         environment.pop(key, None)
     environment.update(document['environment'])

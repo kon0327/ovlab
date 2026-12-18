@@ -68,7 +68,7 @@ def check(project, *, library_imports=(), companion_projects=()):
             from ovlab_benchctl.extensions import ExtensionCatalog
             from ovlab_benchctl.extension_sources import prepare_projects
             from ovlab_benchctl.plugin_catalog import check_project
-            from ovlab_benchctl.policy_plugins import registry_scope
+            from ovlab_benchctl.registry import registry_scope
 
             original = json.loads((project / 'extension.json').read_text())
             manifests = [path for path in (installed / 'share/ovlab').rglob('extension.json')

@@ -89,7 +89,7 @@ def prepare_report_execution(repository_root, selection, *, reporting_image, sto
     """Freeze and compose only the report project, never model/benchmark/metrics."""
     from .extensions import ExtensionCatalog
     from .module_artifacts import freeze_module_artifact
-    from .policy_plugins import registry_path
+    from .registry import registry_path
     catalog = catalog or ExtensionCatalog(repository_root, registry_path=registry_path(repository_root), offline=offline)
     store = Path(store_root)
     artifact = freeze_module_artifact(catalog, [selection.provider], store / "artifacts", purpose="report",

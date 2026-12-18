@@ -14,7 +14,7 @@ from ovlab_benchctl.config_bundle import ConfigBundleBuilder
 from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigSchemaError
 from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_benchctl.metric_selection import resolve_metric_selection, validate_metric_dependencies
-from ovlab_benchctl.policy_plugins import registry_scope
+from ovlab_benchctl.registry import registry_scope
 from ovlab_benchctl.schema import validate_metric_set
 from ovlab_benchctl.strict_yaml import dumps, load
 from ovlab_metric_sdk.plugin import MetricDefinition, MetricDependency
@@ -218,8 +218,7 @@ assert Path(module.__file__).stat().st_mode & 0o111 == 0o100
 assert (Path(module.__file__).parents[2]/'assets/template.json').read_text() == '{"selected_resource": true}'
 '''
     environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
-                   "OVLAB_ROOT": str(worker), "OVLAB_EXTENSION_REGISTRY": str(worker / "configs/extensions/registry.json"),
-                   "OVLAB_PLUGIN_REGISTRY": str(worker / "configs/plugins/registry.json")}
+                   "OVLAB_ROOT": str(worker), "OVLAB_EXTENSION_REGISTRY": str(worker / "configs/extensions/registry.json")}
     completed = subprocess.run([sys.executable, "-c", script, str(worker), host.module_hash, package],
                                env=environment, text=True, capture_output=True)
     assert completed.returncode == 0, completed.stdout + completed.stderr

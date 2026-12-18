@@ -15,7 +15,7 @@ from ovlab_core.experiment_scope import ExperimentScope
 from .config_bundle import ConfigBundleBuilder
 from .evaluation_plan import EvaluationDeploymentError, EvaluationPlan, EvaluationPlanner
 from .image_metadata import IMAGE_CONTRACT_LABEL
-from .policy_plugins import with_registry
+from .registry import with_registry
 from .strict_yaml import load
 
 

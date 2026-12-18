@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
 from .source_checks import PinnedCheckout
+from . import registry
+from .registry import RUNTIME_SCHEMA
 
 REGISTRY_SCHEMA = "ovlab.extensions/v1"
 MANIFEST_SCHEMA = "ovlab.extension/v1"
@@ -172,7 +174,7 @@ def _mapping(value, label):
     return value
 
 
-def _read_json(path):
+def read_document(path):
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -186,7 +188,7 @@ def _read_json(path):
         raise ConfigSchemaError(f"cannot read extension document {path}: {exc}") from exc
 
 
-def _source(source, label):
+def validate_source(source, label):
     _mapping(source, label)
     kind = source.get("kind")
     if kind == "local":
@@ -210,36 +212,19 @@ def _source(source, label):
     return source
 
 
-def registry_path(repository_root, explicit=None, *, environment=None):
-    """Choose one registration document; never merge documents by precedence."""
-    root = Path(repository_root).resolve()
-    values = os.environ if environment is None else environment
-    configured = explicit or values.get("OVLAB_EXTENSION_REGISTRY") or values.get("OVLAB_PLUGIN_REGISTRY")
-    if configured:
-        path = Path(configured).expanduser()
-        return path if path.is_absolute() else root / path
-    candidates = (
-        root / "configs/extensions/registry.json", root / "configs/plugins/registry.json",
-        root / "plugins/registry.json", Path("/usr/share/ovlab/extension-registry.json"),
-        Path("/usr/share/ovlab/plugin-registry.json"),
-        Path(__file__).with_name("plugins") / "registry.json",
-    )
-    return next((path for path in candidates if path.is_file()), candidates[-1])
-
-
 def acquire_manifest(repository_root, source, manifest="extension.json", *, offline=False):
     """Acquire a pinned/local manifest before its declared project ID is known.
 
     This is an explicitly mutating registration primitive. The returned manifest
     is validated under its own ID; no registration document is written.
     """
-    _source(source, "extension registration source")
+    validate_source(source, "extension registration source")
     _relative(manifest, "extension manifest")
     registration = {"source": deepcopy(source), "manifest": manifest}
     pending = ExtensionCatalog(repository_root, document={"schema_version": REGISTRY_SCHEMA,
         "projects": {"acquisition": registration}}, offline=offline)
     path = pending.project_root("acquisition", acquire=True)
-    document = _read_json(_inside(path, manifest, "extension manifest"))
+    document = read_document(_inside(path, manifest, "extension manifest"))
     project = _identifier(document.get("id"), "extension project identifier")
     bound = ExtensionCatalog(repository_root, document={"schema_version": REGISTRY_SCHEMA,
         "projects": {project: registration}}, offline=offline)
@@ -344,7 +329,7 @@ class ExtensionCatalog:
     def __init__(self, repository_root, document=None, registry_path=None, *, environment=None, offline=False,
                  source_locations=()):
         self.root = Path(repository_root).resolve()
-        self.path = globals()["registry_path"](self.root, registry_path, environment=environment)
+        self.path = registry.registry_path(self.root, registry_path, environment=environment)
         self.offline = offline
         self._source_locations = tuple(source_locations)
         self.frozen = (self.root / "configs/.ovlab-bundle.json").is_file()
@@ -352,20 +337,29 @@ class ExtensionCatalog:
         if self.frozen:
             lock_path = self.root / "configs/extensions/lock.json"
             if lock_path.is_file():
-                self._frozen_snapshot = _read_json(lock_path)
-        self._document = deepcopy(document) if document is not None else _read_json(self.path)
+                self._frozen_snapshot = read_document(lock_path)
+        self._document = deepcopy(document) if document is not None else read_document(self.path)
+        self.installed_runtime = None
+        if document is None and self.path == registry.INSTALLED_REGISTRY and self._document.get("schema_version") == RUNTIME_SCHEMA:
+            self.installed_runtime = self._document
+            self._document, self._source_locations = self._runtime_sources(self.root, self.installed_runtime)
         self._validate_registry()
 
     @classmethod
     def from_runtime_registry(cls, repository_root, document):
+        registrations, locations = cls._runtime_sources(repository_root, document)
+        return cls(repository_root, document=registrations, source_locations=locations)
+
+    @staticmethod
+    def _runtime_sources(repository_root, document):
         """Read an image's resolved registry without changing source identities.
 
         Build records identify staged Git sources even though Docker excludes
         their .git directories. These explicit locations are distinct from a
         mutable development external/ and never authorize host acquisition.
         """
-        if document.get("schema_version") != "ovlab.plugins/v1":
-            return cls(repository_root, document=document)
+        if document.get("schema_version") != RUNTIME_SCHEMA:
+            raise ConfigSchemaError(f"worker catalog schema_version must be {RUNTIME_SCHEMA}")
         from .plugin_sources import _destination
         locations = []
         for name, identity in document.get("source_identities", {}).items():
@@ -378,7 +372,7 @@ class ExtensionCatalog:
         registrations = {"schema_version": REGISTRY_SCHEMA, "projects": {
             name: {"source": document["sources"][item["source_id"]], "manifest": item["manifest"]}
             for name, item in document.get("projects", {}).items()}}
-        return cls(repository_root, document=registrations, source_locations=locations)
+        return registrations, tuple(locations)
 
     @property
     def document(self):
@@ -395,7 +389,7 @@ class ExtensionCatalog:
             _mapping(registration, f"extension {name} registration")
             if set(registration) - {"source", "manifest"}:
                 raise ConfigSchemaError(f"extension {name} registration contains unknown fields")
-            _source(registration.get("source"), f"extension {name} source")
+            validate_source(registration.get("source"), f"extension {name} source")
             _relative(registration.get("manifest", "extension.json"), "extension manifest")
         infrastructure = _mapping(document.get("infrastructure", {}), "extension infrastructure")
         if set(infrastructure) - {"sources", "builds"}:
@@ -403,7 +397,7 @@ class ExtensionCatalog:
         sources = _mapping(infrastructure.get("sources", {}), "infrastructure sources")
         for name, source in sources.items():
             _identifier(name, "infrastructure source identifier")
-            _source(source, f"infrastructure source {name}")
+            validate_source(source, f"infrastructure source {name}")
         _validate_builds(infrastructure.get("builds", {}), set(sources), "infrastructure builds")
 
     def _registration(self, project):
@@ -468,7 +462,7 @@ class ExtensionCatalog:
     def project_manifest(self, project, *, acquire=False):
         root = self.project_root(project, acquire=acquire)
         relative = self._registration(project).get("manifest", "extension.json")
-        manifest = _read_json(_inside(root, relative, "extension manifest"))
+        manifest = read_document(_inside(root, relative, "extension manifest"))
         self._validate_manifest(project, manifest, root)
         if self.frozen:
             expected = self._frozen_snapshot["lock"]["projects"][project]["manifest_sha256"]
@@ -496,7 +490,7 @@ class ExtensionCatalog:
             raise ConfigSchemaError(f"extension {project} source self is reserved")
         for name, source in sources.items():
             _identifier(name, "extension source identifier")
-            _source(source, f"extension {project} source {name}")
+            validate_source(source, f"extension {project} source {name}")
             if source["kind"] == "local" and self._registration(project)["source"]["kind"] == "git":
                 path = Path(source["path"]).expanduser()
                 path = (path if path.is_absolute() else root / path).resolve()
@@ -549,7 +543,7 @@ class ExtensionCatalog:
             _inside(config_root, relative, "extension checkpoint catalog")
         aliases = manifest.get("config_aliases", {})
         if isinstance(aliases, str):
-            aliases = _read_json(_inside(root, aliases, "extension configuration aliases"))
+            aliases = read_document(_inside(root, aliases, "extension configuration aliases"))
         for source, target in _mapping(aliases, "extension configuration aliases").items():
             _relative(source, "extension alias")
             _inside(config_root, target, "extension alias target")
@@ -559,7 +553,7 @@ class ExtensionCatalog:
         configs = manifest.get("configs", {})
         aliases = manifest.get("config_aliases", {})
         if isinstance(aliases, str):
-            aliases = _read_json(_inside(self.project_root(project), aliases, "extension configuration aliases"))
+            aliases = read_document(_inside(self.project_root(project), aliases, "extension configuration aliases"))
         return {"id": project, "category": manifest["category"], "version": manifest["version"],
                 "description": manifest.get("description", ""), "source_id": f"{project}/self",
                 "manifest": self._registration(project).get("manifest", "extension.json"),

@@ -66,9 +66,9 @@ readiness. Incomplete configuration templates remain templates; validate the
 completed experiment separately. Control hooks must stay independent of model
 runtime libraries. Use `--offline` to require a previously cached Git project.
 
-Registrations normally go into ignored `configs/plugins/registry.json`.
+Registrations normally go into ignored `configs/extensions/registry.json`.
 `--registry PATH` selects another registry for a plugin command;
-`OVLAB_PLUGIN_REGISTRY` selects it for subsequent commands too. See
+`OVLAB_EXTENSION_REGISTRY` selects it for subsequent commands too. See
 [plugin development](../../../docs/POLICY_PLUGINS.md).
 
 ## Build images

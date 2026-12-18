@@ -155,7 +155,7 @@ def _parser() -> argparse.ArgumentParser:
     register = plugin_commands.add_parser("register", help="register a standalone local or pinned Git plugin project")
     register.add_argument("source", help="local project directory or Git repository URL")
     register.add_argument("--commit", help="full immutable Git commit for a remote project")
-    register.add_argument("--registry", help="destination user registry (default configs/plugins/registry.json)")
+    register.add_argument("--registry", help="destination user registry (default configs/extensions/registry.json)")
     register.add_argument("--dry-run", action="store_true")
     _output_options(register)
     update = plugin_commands.add_parser("update", help="validate and update one Git pin in an explicit user registry")
@@ -168,7 +168,7 @@ def _parser() -> argparse.ArgumentParser:
     for name, help_text in (("list", "list registered projects without model imports"), ("inspect", "inspect project variants, capabilities and sources"), ("check", "check project templates and SDK control API without loading a model"), ("sync", "materialize development sources into external/"), ("build", "build project images from registered recipes")):
         command = plugin_commands.add_parser(name, help=help_text)
         if name != "list": command.add_argument("plugin", nargs="?" if name in {"sync", "build"} else None, help="plugin project ID" + ("; omit to select all" if name in {"sync", "build"} else ""))
-        command.add_argument("--registry", help="registry JSON path (also OVLAB_PLUGIN_REGISTRY)")
+        command.add_argument("--registry", help="registry JSON path (also OVLAB_EXTENSION_REGISTRY)")
         if name in {"check", "sync", "build"}:
             command.add_argument("--offline", action="store_true")
         if name in {"sync", "build"}:
@@ -1296,7 +1296,7 @@ def _dispatch(args):
                                       offline=args.offline, dry_run=args.dry_run), args.json, None
         from .plugin_catalog import list_projects, inspect_project, check_project
         from .plugin_projects import register_extension_project
-        from .policy_plugins import registry_scope
+        from .registry import registry_scope
         root = _repository_root()
         values = dict(os.environ)
         if args.registry:
@@ -1318,7 +1318,7 @@ def _dispatch(args):
                 from .extensions import ExtensionCatalog, ProviderRef
                 from .module_artifacts import MODULE_PURPOSE_KINDS, freeze_module_artifact
                 from .module_catalog import load_module, load_module_config
-                from .policy_plugins import registry_path
+                from .registry import registry_path
                 catalog = ExtensionCatalog(root, registry_path=registry_path(root))
                 providers = list(args.provider)
                 configs = {}
@@ -1368,7 +1368,8 @@ def _dispatch(args):
         from .plugin_catalog import check_project, inspect_project, list_projects, project_roles, project_sources
         from .plugin_sources import sync_sources
         from .plugin_build import build_images
-        from .policy_plugins import registry_document, registry_scope
+        from .registry import registry_scope
+        from .policy_plugins import registry_document
         root = _repository_root()
         values = dict(os.environ)
         if args.registry:
@@ -1755,7 +1756,7 @@ def main(argv=None) -> int:
     command = _command_name(args)
     wants_json = bool(getattr(args, "json", False))
     try:
-        from .policy_plugins import registry_scope
+        from .registry import registry_scope
         with _json_diagnostics(wants_json), _configured_artifact_umask(), registry_scope(_repository_root(), os.environ):
             result, json_mode, render = _dispatch(args)
         diagnosis_failed = command == "doctor" and result["status"] == "error"

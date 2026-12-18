@@ -75,11 +75,11 @@ on that distribution. The independent `libero` project owns the benchmark and
 RLDS dataset provider. Transitional generic recipes remain under the registry's
 `infrastructure: {sources, builds}` table; they are not policy declarations.
 
-Selection starts with an explicit registry argument, then
-`OVLAB_EXTENSION_REGISTRY` (the temporary `OVLAB_PLUGIN_REGISTRY` alias is still
-accepted), `configs/extensions/registry.json`, the legacy user location
-`configs/plugins/registry.json`, the repository's `plugins/registry.json`, an
-installed registry and the packaged default. Relative registry and local source paths are
+A frozen bundle uses its sealed `configs/extensions/registry.json` and
+`configs/extensions/runtime.json` worker descriptors. On the host, selection
+starts with an explicit registry argument, then `OVLAB_EXTENSION_REGISTRY`,
+`configs/extensions/registry.json`, the repository's `plugins/registry.json`,
+an installed registry and the packaged default. Relative registry and local source paths are
 relative to the OVLAB repository. `plugin` commands also accept `--registry` for
 that one invocation. Python orchestrators honor their explicit environment
 mappings without modifying `os.environ`. A selected registry is a complete

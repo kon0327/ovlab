@@ -72,8 +72,8 @@ def test_frozen_experiment_references_never_fall_back_to_checkout(tmp_path, dire
     }))
     (configs / "extensions/lock.json").write_text(json.dumps({"lock": {"projects": {}}}))
     (configs / "plugins").mkdir()
-    (configs / "plugins/registry.json").write_text(json.dumps({
-        "schema_version": "ovlab.plugins/v1", "projects": {}, "sources": {}, "builds": {}, "plugins": {},
+    (configs / "extensions/runtime.json").write_text(json.dumps({
+        "schema_version": "ovlab.runtime-catalog/v1", "projects": {}, "sources": {}, "builds": {}, "plugins": {},
     }))
     original = tmp_path / directory / "source.yaml"
     original.parent.mkdir()
@@ -183,7 +183,7 @@ assert Path(module.__file__).is_relative_to(root)
 print('frozen model control and builtin references resolved')
 '''
         environment = dict(os.environ, OVLAB_ROOT=str(worker),
-                           OVLAB_PLUGIN_REGISTRY=str(worker / "configs/plugins/registry.json"))
+                           OVLAB_EXTENSION_REGISTRY=str(worker / "configs/extensions/registry.json"))
         environment["PYTHONPATH"] = os.pathsep.join(str(p) for p in ROOT.glob("code/**/src"))
         completed = subprocess.run([sys.executable, "-c", code, str(worker)], text=True,
                                    capture_output=True, env=environment)

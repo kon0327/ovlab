@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import sys
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[3]
 POLICY_REF = "plugin:policy:example-policy/constant"
@@ -87,17 +89,27 @@ def _install_control_wheels(temporary):
     return installed
 
 
-def test_registered_pinned_git_projects_freeze_into_clean_installed_worker(tmp_path, monkeypatch):
+@pytest.fixture
+def isolated_projects(monkeypatch):
+    """Restore both prior imports and the absence of a checkout after this test."""
+    names = {"example_policy", "example_benchmark"}
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    for name in list(sys.modules):
+        if name.partition(".")[0] in names:
+            monkeypatch.delitem(sys.modules, name)
+    try:
+        yield
+    finally:
+        for name in list(sys.modules):
+            if name.partition(".")[0] in names:
+                sys.modules.pop(name)
+
+
+def test_registered_pinned_git_projects_freeze_into_clean_installed_worker(tmp_path, isolated_projects):
     from ovlab_benchctl.config_bundle import ConfigBundleBuilder
     from ovlab_benchctl.extensions import ExtensionCatalog
     from ovlab_benchctl.plugin_projects import register_extension_project
-    from ovlab_benchctl.policy_plugins import registry_scope
-
-    # Other registration fixtures deliberately exercise changed source trees.
-    # This host composition must start without their cached Python namespaces.
-    for name in list(sys.modules):
-        if name.startswith(('example_policy', 'example_benchmark')):
-            monkeypatch.delitem(sys.modules, name)
+    from ovlab_benchctl.registry import registry_scope
 
     pins = {name: _git_project(tmp_path, name) for name in ("policy-plugin", "benchmark-plugin")}
     host = tmp_path / "host"

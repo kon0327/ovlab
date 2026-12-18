@@ -1,52 +1,22 @@
-"""Temporary policy facade while callers migrate to the neutral extension catalog.
-
-The catalog owns registration and discovery. This projection preserves the
-current policy worker format during the phased SDK migration; it is not a second
-registration authority.
-"""
+"""Derive worker descriptors and deployment recipes from an extension snapshot."""
 from copy import deepcopy
 
 from .errors import ConfigCompatibilityError, ConfigReferenceError, ConfigSchemaError
+from .extensions import ProviderRef, read_document
+from .registry import RUNTIME_SCHEMA
 
 
-def policy_manifest(manifest):
-    """Project a neutral manifest onto the current policy SDK descriptor format."""
-    if manifest.get("schema_version") != "ovlab.extension/v1":
-        return manifest
-    result = {key: deepcopy(value) for key, value in manifest.items()
-              if key not in {"category", "providers"}}
-    result.update(schema_version="ovlab.plugin/v1", api_version="1", kind="policy", plugins={})
-    for local_id, declaration in manifest.get("providers", {}).items():
-        if declaration.get("kind") != "policy":
-            continue
-        descriptor = deepcopy(declaration)
-        descriptor.pop("kind", None)
-        descriptor.setdefault("id", local_id)
-        descriptor["provider_ref"] = f"plugin:policy:{manifest['id']}/{local_id}"
-        config_type = descriptor.get("config_type")
-        if not isinstance(config_type, str) or not config_type:
-            raise ConfigSchemaError(f"policy provider {local_id} requires config_type")
-        if config_type in result["plugins"]:
-            raise ConfigSchemaError(f"ambiguous policy config type {config_type!r} in {manifest['id']}")
-        result["plugins"][config_type] = descriptor
-    return result
-
-
-def expand_extension_registry(document, root):
-    """Project neutral registrations without losing provider/source/build scope.
-
-    Only the worker data shape is transitional. Every runtime identifier remains
-    owned by its project, so unrelated equal local names cannot collide.
-    """
-    from .extensions import ExtensionCatalog, ProviderRef
-    from pathlib import Path
-    if (Path(root) / "configs/.ovlab-bundle.json").is_file():
-        from .plugin_projects import read_document
-        return read_document(Path(root) / "configs/plugins/registry.json")
-    catalog = ExtensionCatalog(root, document=document)
-    result = {"schema_version": "ovlab.plugins/v1", "sources": catalog.infrastructure_sources(),
+def runtime_document(catalog, *, projects=None):
+    """Resolve the selected projects or load the already frozen worker view."""
+    if catalog.frozen:
+        return read_document(catalog.root / "configs/extensions/runtime.json")
+    if catalog.installed_runtime is not None:
+        return deepcopy(catalog.installed_runtime)
+    if projects is None:
+        projects = catalog.document["projects"]
+    result = {"schema_version": RUNTIME_SCHEMA, "sources": catalog.infrastructure_sources(),
               "builds": catalog.infrastructure_builds(), "plugins": {}, "benchmarks": {}, "datasets": {}, "projects": {}}
-    for name in document["projects"]:
+    for name in projects:
         try:
             manifest = catalog.project_manifest(name)
         except (ConfigReferenceError, ConfigSchemaError, ConfigCompatibilityError):

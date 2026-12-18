@@ -29,7 +29,7 @@ from .training_composition import load_training_document, load_training_profile
 from .training_profiles import TrainingProfile
 from .schema import validate
 from .source_checks import planning_sources
-from .policy_plugins import with_registry
+from .registry import with_registry
 from ovlab_core.experiment_scope import ExperimentScope
 
 

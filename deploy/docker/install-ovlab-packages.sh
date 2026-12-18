@@ -10,7 +10,7 @@ python -m pip install --no-cache-dir --no-deps --no-build-isolation "${packages[
 # Infrastructure images can describe installed services without importing models.
 if [[ -s /run/secrets/ovlab_plugin_registry ]]; then
   install -d -o root -g root -m 0755 /usr/share/ovlab
-  install -o root -g root -m 0444 /run/secrets/ovlab_plugin_registry /usr/share/ovlab/plugin-registry.json
+  install -o root -g root -m 0444 /run/secrets/ovlab_plugin_registry /usr/share/ovlab/extension-registry.json
 fi
 
 # Optional explicit experiment/deployment closure; all archive members originate

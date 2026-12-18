@@ -15,7 +15,8 @@ from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigSchemaError
 from ovlab_benchctl.errors import ConfigReferenceError
 from ovlab_benchctl.plugin_build import build_images
 from ovlab_benchctl.plugin_projects import register_extension_project as register_project
-from ovlab_benchctl.policy_plugins import plugin_for_type, registry_document, registry_scope
+from ovlab_benchctl.registry import registry_scope
+from ovlab_benchctl.policy_plugins import plugin_for_type, registry_document
 from ovlab_benchctl.strict_yaml import dumps, load
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -57,7 +58,7 @@ def project(tmp_path, monkeypatch):
     (root / 'deploy/docker/base-images.lock').write_text('fixture')
     (root / 'VERSION').write_text('0.2.0')
     shutil.copyfile(ROOT / '.gitignore', root / '.gitignore')
-    monkeypatch.delenv('OVLAB_PLUGIN_REGISTRY', raising=False)
+    monkeypatch.delenv('OVLAB_EXTENSION_REGISTRY', raising=False)
     import sys
     for name in list(sys.modules):
         if name == 'registered_policy' or name.startswith('registered_policy.'):
@@ -244,7 +245,7 @@ def test_flat_layout_plugin_control_code_is_available_in_frozen_worker(project, 
         worker = tmp_path / 'flat-worker'
         shutil.copytree(config, worker / 'configs')
         env = dict(os.environ, OVLAB_ROOT=str(worker),
-                   OVLAB_PLUGIN_REGISTRY=str(worker / 'configs/plugins/registry.json'),
+                   OVLAB_EXTENSION_REGISTRY=str(worker / 'configs/extensions/registry.json'),
                    PYTHONPATH=os.pathsep.join(str(path) for path in ROOT.glob('code/**/src')))
         script = (
             'from pathlib import Path; from ovlab_benchctl.resolver import ConfigResolver; '
