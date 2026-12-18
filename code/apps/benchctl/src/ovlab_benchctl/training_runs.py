@@ -274,9 +274,14 @@ class CheckpointBundleStore:
         checkpoint_kind = {"adapter": "peft_adapter", "full": "full_checkpoint", "derived": "derived_checkpoint"}.get(kind)
         if checkpoint_kind is None:
             raise CheckpointBundleError(f"unknown checkpoint output kind: {kind}")
-        from .training_plugins import backend_for_plan
-        backend = backend_for_plan(plan)
-        adapter_config, tensors = backend.validate_staging(context)
+        from .training_providers import provider_for_plan, translate_provider_errors
+        # Artifact hooks validate only the supplied staging directory and plan.
+        # They must not resolve another run through the workflow service registry.
+        provider = provider_for_plan(plan)
+        with translate_provider_errors():
+            adapter_config, tensors = provider.validate_staging(context)
+            output_format = provider.checkpoint_format(scientific)
+            expected_loader = provider.expected_loader(scientific)
         files, content_digest, total_size = inventory(staging)
         staged_result_path = context.root / "result.json"
         staged_result = (
@@ -294,7 +299,7 @@ class CheckpointBundleStore:
         semantics = {
             "schema_version": CHECKPOINT_SCHEMA,
             "kind": checkpoint_kind,
-            "output_format": backend.checkpoint_format(scientific),
+            "output_format": output_format,
             "base_checkpoint": base,
             "adapter": adapter_config,
             "planned_peft": training.get("peft") if kind == "adapter" else None,
@@ -303,7 +308,7 @@ class CheckpointBundleStore:
             "content_digest": content_digest,
             "processor": "inherited" if not processor.is_dir() else "bundled",
             "merge_status": "unmerged" if kind == "adapter" else "not_applicable",
-            "expected_loader": backend.expected_loader(scientific),
+            "expected_loader": expected_loader,
         }
         if "quantizer" in scientific:
             semantics["quantizer"] = {
@@ -485,8 +490,9 @@ class CheckpointBundleStore:
             semantics = {key: value for key, value in checkpoint.items() if key not in {"checkpoint_id", "training_run_id"}}
             if identity("checkpoint", semantics, 32) != checkpoint_id:
                 raise CheckpointBundleError("quantized checkpoint identity mismatch")
-        from .training_plugins import backend_for_checkpoint
-        backend_for_checkpoint(checkpoint).verify_checkpoint(root, checkpoint)
+        from .training_providers import provider_for_checkpoint, translate_provider_errors
+        with translate_provider_errors():
+            provider_for_checkpoint(checkpoint).verify_checkpoint(root, checkpoint)
         return {
             "schema_version": "ovlab.checkpoint-verification/v1",
             "checkpoint_id": checkpoint_id,

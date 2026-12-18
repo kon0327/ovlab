@@ -21,7 +21,7 @@ from ovlab_benchctl.training_worker import _train
 
 def test_image_helper_uses_only_providers_whose_project_sources_are_frozen(monkeypatch):
     from types import SimpleNamespace
-    import ovlab_benchctl.training_plugins as extensions
+    import ovlab_benchctl.training_providers as extensions
 
     registry = {"projects": {"first": {"source_id": "plugin-first"},
                              "second": {"source_id": "plugin-second"}},
@@ -449,8 +449,8 @@ def test_training_template_discovery_uses_declared_paths_outside_conventional_di
 
 
 def test_missing_trainer_is_rejected_without_consulting_installed_plugins(monkeypatch):
-    from ovlab_benchctl import training_plugins
+    from ovlab_benchctl import training_plugins, training_providers
 
-    monkeypatch.setattr(training_plugins, "_extensions", lambda *_: pytest.fail("guessed installed trainer"))
+    monkeypatch.setattr(training_providers, "_extensions", lambda *_: pytest.fail("guessed installed trainer"))
     with pytest.raises(CheckpointBundleError, match="trainer identity"):
         training_plugins.backend_for_plan({"scientific": {"profile": {}}})

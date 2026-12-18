@@ -1,7 +1,7 @@
 """Host attribute lookups are independent of installed training extensions."""
 import pytest
 
-from ovlab_benchctl import checkpoint_preparation, training_plugins, training_runs
+from ovlab_benchctl import checkpoint_preparation, training_providers, training_runs
 from ovlab_core import artifact_identity
 from ovlab_policy_sdk import training_identity
 
@@ -14,7 +14,7 @@ def test_missing_host_attribute_does_not_discover_plugins(monkeypatch, module, h
     def forbidden(*args, **kwargs):
         pytest.fail("module attribute lookup triggered plugin discovery")
 
-    monkeypatch.setattr(training_plugins, "registered_plugins", forbidden)
+    monkeypatch.setattr(training_providers, "registered_plugins", forbidden)
     with pytest.raises(AttributeError):
         getattr(module, helper)
 

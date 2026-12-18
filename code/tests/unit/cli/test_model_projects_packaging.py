@@ -97,7 +97,7 @@ def test_each_model_loads_with_only_its_own_registration(tmp_path, name, policy_
     paths = [str(path) for path in (ROOT / 'code').glob('**/src')]
     script = f'''import sys
 from ovlab_benchctl.policy_plugins import registry_document, plugin_for_type
-from ovlab_benchctl.training_plugins import training_registration
+from ovlab_benchctl.training_providers import training_registration
 root={str(ROOT)!r}
 registry=registry_document(root)
 assert set(registry['projects']) == {{{name!r}}}
