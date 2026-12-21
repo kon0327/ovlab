@@ -17,6 +17,7 @@ from ovlab_benchctl.image_metadata import IMAGE_CONTRACT_LABEL
 from ovlab_benchctl.plugin_identity import PLUGIN_BUILD_LABEL, plugin_build_identity
 from ovlab_benchctl.model_deployment import ModelDeployment, resolve_policy_service
 from ovlab_benchctl.playground_models import PlaygroundModels
+from ovlab_benchctl.playground_runtime import playground_deployment, stop
 from ovlab_benchctl.strict_yaml import load
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -28,6 +29,7 @@ class Docker:
         self.created = False
         self.running = True
         self.plan = None
+        self.labels = {}
 
     def __call__(self, command, **kwargs):
         self.commands.append(command)
@@ -38,7 +40,7 @@ class Docker:
             plan = self.plan
             value = json.dumps([{
                 "Id": "container-1", "Image": "image-1",
-                "Config": {"Labels": {"ovlab.managed": "model-deployment", "ovlab.config-hash": plan.config_hash}},
+                "Config": {"Labels": self.labels},
                 "State": {"Running": self.running, "Health": {"Status": "healthy"}},
                 "HostConfig": {"PortBindings": {f"{plan.container_port}/tcp": [{"HostIp": plan.host, "HostPort": str(plan.port)}]}},
             }])
@@ -49,6 +51,7 @@ class Docker:
                 "io.github.ovlab.role": self.plan.role,
                 PLUGIN_BUILD_LABEL: plugin_build_identity(ROOT, self.plan.role)}}}])
         elif command[:2] == ["docker", "run"]:
+            self.labels = dict(command[i + 1].split("=", 1) for i, flag in enumerate(command) if flag == "--label")
             self.created = True
             value = "container-1"
         elif command[:3] == ["docker", "container", "rm"]:
@@ -103,6 +106,7 @@ def test_model_deployment_dry_run_has_no_docker_or_disk_side_effects(deployment)
 
 def test_playground_deploys_registered_yaml_and_reuses_only_verified_settings(deployment):
     owner, docker = deployment
+    owner.managed_by = playground_deployment(ROOT, environment=owner.environment).managed_by
     launcher = PlaygroundModels(ROOT, ["openvla-oft"], offline=True)
     launcher.owner = owner
     row = launcher.catalog()[0]
@@ -127,6 +131,41 @@ def test_playground_deploys_registered_yaml_and_reuses_only_verified_settings(de
     with pytest.raises(ValueError, match="different settings"):
         launcher.launch({**message, "quantization": "8bit"})
     assert docker.created
+    assert stop(owner) == {"sessions": 0, "models": ["openvla-oft"]}
+    assert not docker.created
+    assert stop(owner) == {"sessions": 0, "models": []}
+
+
+def test_playground_stop_preserves_external_services_and_replacements(deployment):
+    owner, docker = deployment
+    plan = owner.plan("configs/.tests/deploy/openvla.yaml")
+    docker.plan = plan
+    owner.run(plan)
+    playground = playground_deployment(ROOT, environment=owner.environment, runner=docker)
+    assert stop(playground)["models"] == [] and docker.created
+    owner.stop(plan.target)
+    owner.managed_by = playground.managed_by
+    owner.run(plan)
+    docker.labels["ovlab.owner"] = "another-playground"
+    with pytest.raises(RuntimeError, match="another owner"):
+        stop(playground)
+    assert docker.created
+
+
+def test_playground_shutdown_aborts_pending_model_startup(deployment):
+    owner, docker = deployment
+    launcher = PlaygroundModels(ROOT, ["openvla"])
+    docker.plan = owner.plan("configs/.tests/deploy/openvla.yaml")
+
+    def progress(message):
+        if docker.created:
+            launcher.closing = True
+        launcher._progress(message)
+
+    owner.progress = progress
+    with pytest.raises(RuntimeError, match="Playground is closing"):
+        owner.run(docker.plan)
+    assert not docker.created
 
 
 def test_deployment_rejects_existing_container_and_cleans_failed_start(deployment):

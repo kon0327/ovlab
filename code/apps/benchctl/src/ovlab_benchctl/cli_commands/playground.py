@@ -28,6 +28,17 @@ def register(commands):
     parser.add_argument("--no-build", action="store_true", help="use an existing model image for --deploy")
     parser.add_argument("--profile", help="local checkpoint profile for CLI and UI deployments")
     parser.add_argument("--offline", action="store_true", help="disable checkpoint downloads for CLI and UI deployments")
+    stop = parser.add_subparsers(dest="playground_command").add_parser(
+        "stop", help="stop local Playground sessions and the models they started",
+        description="Stop this user's Playground sessions and their model services in this checkout.")
+    stop.set_defaults(handler=_stop)
+    shared.output_options(stop, detail=False)
+
+
+def _stop(args):
+    from ..playground_runtime import playground_deployment, stop
+
+    return stop(playground_deployment(shared.repository_root()))
 
 
 def _episode_metrics(root, catalog):
@@ -44,17 +55,25 @@ def _playground(args):
         raise CliUsageError("Choose ports in 1..65535 or --port 0 for automatic assignment")
     if not 0 <= args.seed < 2**32 or args.initial_state < 0:
         raise CliUsageError("Choose an unsigned 32-bit seed and a non-negative initial state")
+    from ..playground_models import PlaygroundModels
+    from ..playground_runtime import running
+
+    root = shared.repository_root()
+    models = PlaygroundModels(root, {}, profile=args.profile, offline=args.offline)
+    with shared.interruptible(), running(models.owner):
+        return _serve(args, root, models)
+
+
+def _serve(args, root, models):
     from ovlab_benchmarks import BenchmarkPlugin
     from ..extensions import ExtensionCatalog
     from ..loopback import in_wsl, windows_reaches_session
-    from ..playground_models import PlaygroundModels
 
-    root = shared.repository_root()
     catalog = ExtensionCatalog(root, offline=True)
     benchmark = "plugin:benchmark:libero/libero"
     plugin = catalog.load_provider(benchmark, expected_kind="benchmark", contract=BenchmarkPlugin)
     reference, evaluate = _episode_metrics(root, catalog)
-    policies = {}
+    policies = models.projects
     for row in catalog.list_projects("plugin"):
         project = row["id"]
         for descriptor in catalog.project_manifest(project)["providers"].values():
@@ -80,8 +99,7 @@ def _playground(args):
         raise RuntimeError(f"Playground requires a LIBERO runtime and websockets. "
                            f"See code/apps/playground/README.md ({exc})") from exc
 
-    with shared.interruptible(), ExitStack() as stack:
-        models = PlaygroundModels(root, policies, profile=args.profile, offline=args.offline)
+    with ExitStack() as stack:
         if args.deploy:
             args.policy_port = models.start_cli(args)
         print("Loading LIBERO-Goal…", flush=True)
@@ -109,8 +127,15 @@ def _playground(args):
             get_ffmpeg_exe()
             session.records.video_encoder = write_frames
         server = PlaygroundServer(session, root / "code/apps/playground-ui", deployments=models)
+        async def serve():
+            try:
+                await server.run(args.port, check_loopback=windows_reaches_session if in_wsl() else None)
+            finally:
+                # Signal the browser's deployment worker before asyncio joins it.
+                models.closing = True
+
         try:
-            asyncio.run(server.run(args.port, check_loopback=windows_reaches_session if in_wsl() else None))
+            asyncio.run(serve())
         finally:
             try:
                 if session.mission:

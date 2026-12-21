@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .checkpointing import LatestCheckpointSelection, _hf_snapshot
 from .config_bundle import ConfigBundleBuilder
-from .model_deployment import ModelDeployment
+from .playground_runtime import playground_deployment
 from .policy_plugins import plugin_for_type
 from .registry import registry_scope
 from .source_checks import planning_sources
@@ -17,10 +17,15 @@ class PlaygroundModels:
         self.profile = profile
         self.offline = offline
         self.progress = ""
-        self.owner = ModelDeployment(root, progress=self._progress)
+        self.closing = False
+        self.owner = playground_deployment(root, progress=self._progress)
         self.choices = {}
 
     def _progress(self, message):
+        if self.closing:
+            raise RuntimeError("Playground is closing")
+        if message == self.progress:
+            return
         self.progress = message
         print(message, flush=True)
 
@@ -113,5 +118,5 @@ class PlaygroundModels:
         endpoint = owner.connection_endpoint(plan.target)
         if endpoint != {"host": plan.host, "port": plan.port}:
             raise ValueError("Deployment endpoint changed during startup")
-        print(f"Model ready. To stop it later run ./ovlab deploy stop {plan.deployment_id}", flush=True)
+        print(f"Model ready. Stop this service with ./ovlab deploy stop {plan.deployment_id}", flush=True)
         return plan.port

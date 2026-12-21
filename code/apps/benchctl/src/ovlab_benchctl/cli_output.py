@@ -373,6 +373,11 @@ SUMMARY_FIELDS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
 
 
 def compact(command: str, result) -> str:
+    if command == "playground stop":
+        if not result["sessions"] and not result["models"]:
+            return "No Playground sessions or managed models are running."
+        models = ", ".join(result["models"]) or "none"
+        return f"Playground sessions stopped: {result['sessions']}\nModels stopped: {models}"
     if command == "jobs list":
         return table(result, (("JOB", ("job_id",)), ("STATUS", ("status",)), ("EXPERIMENT", ("experiment_id", "id")),
                               ("EXIT", ("exit_code",))), empty="No detached workflows.")

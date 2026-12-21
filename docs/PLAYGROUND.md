@@ -13,6 +13,7 @@ With the native environment ready, run `./ovlab playground` for physics alone,
 motion or `./ovlab playground --policy-port 8000 --video` for an existing RPC
 service. Choose **Start locally** to launch a plugin or deployment YAML from
 the editor, or use `./ovlab playground --deploy openvla-oft` from the CLI.
+Run `./ovlab playground stop` to close the sessions and the models they launched.
 To choose the next implementation task, see [the delivery plan](#11-phases).
 
 The [metric and report module separation](MODULE_ARCHITECTURE.md) has shipped.

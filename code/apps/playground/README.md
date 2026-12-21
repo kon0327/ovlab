@@ -5,6 +5,24 @@ local service controls one simulator, one policy episode at a time and one
 browser tab. Closing the tab pauses an active mission. Reload the printed URL
 to reconnect. Ctrl+C ends the foreground service.
 
+To close all your local Playground sessions and release the GPUs used by
+models they started, run this from a second terminal in the same checkout.
+
+```bash
+./ovlab playground stop
+```
+
+The command stops model services created through **Start locally** or
+`--deploy`, including those left running after an earlier session closed.
+It preserves independently started services, even when Playground reused
+them, and keeps weights, missions and reports. Use the same model data root
+as at launch. Repeating the command is safe. Add `--json` for the session
+count and stopped deployment IDs.
+
+Processes and containers started before ownership tracking have no marker.
+For those sessions use Ctrl+C in the original terminal and
+`./ovlab deploy stop SERVICE_ID` for the associated deployment.
+
 ## Run from the checkout
 
 The host needs the registered LIBERO plugin control, its native runtime and

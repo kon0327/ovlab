@@ -86,6 +86,7 @@ arm, switch between Mounted Panda, Sawyer and KUKA iiwa, or restore a snapshot.
 Physics mode records the instruction and runs independently of inference.
 On Mounted Panda, choose **Connect model → Start locally** to launch a plugin
 or deployment YAML. The CLI equivalent is `./ovlab playground --deploy openvla-oft`.
+Run `./ovlab playground stop` to close your Playground sessions and the models they started.
 
 Exploratory missions and their reports stay in separate `playground/`
 directories. Use a fresh benchmark run to collect evaluation evidence.

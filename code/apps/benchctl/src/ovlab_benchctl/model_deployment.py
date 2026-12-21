@@ -65,6 +65,7 @@ class ModelDeployment:
         self.environment = dict(os.environ if environment is None else environment)
         self.runner = runner or subprocess.run
         self.progress = progress or (lambda message: None)
+        self.managed_by = None
         data = self.environment.get("OVLAB_MODEL_DATA_ROOT", self.environment.get(
             "OVLAB_DATA_ROOT", self.repository_root.parent / "ovlab-data"))
         self.data_root = Path(data).expanduser().resolve()
@@ -146,6 +147,8 @@ class ModelDeployment:
             "--health-interval", "5s", "--health-timeout", "8s", "--health-start-period", f"{plan.readiness_timeout_s}s",
             "--health-retries", "3",
         ]
+        if self.managed_by:
+            command += ["--label", f"ovlab.owner={self.managed_by}"]
         if plan.gpu is not None:
             command += ["--gpus", plan.gpu]
         if plan.port is not None:
@@ -274,14 +277,18 @@ class ModelDeployment:
             shutil.copytree(root, state / "configs")
         manifest = {**asdict(plan), "container_name": plan.container_name, "image_id": image["Id"],
                     "status": "starting", "checkpoint": checkpoint.as_dict()}
+        if self.managed_by:
+            manifest["managed_by"] = self.managed_by
         atomic_json(state / "deployment.json", manifest, exclusive=False, mode=0o644)
         created = False
         try:
-            self.progress(f"Loading {plan.deployment_id} on port {plan.port}…")
+            loading = f"Loading {plan.deployment_id} on port {plan.port}…"
+            self.progress(loading)
             self._checked(self._command(plan, checkpoint, mounts=mounts, image_id=image["Id"]))
             created = True
             deadline = time.monotonic() + plan.readiness_timeout_s
             while True:
+                self.progress(loading)
                 container = self._container(plan.container_name)
                 status = container["State"]
                 if status.get("Running") and status.get("Health", {}).get("Status") == "healthy":
@@ -322,6 +329,10 @@ class ModelDeployment:
     def inspect(self, target):
         _, record = self._record(target)
         container = self._container(record["container_name"])
+        return self._inspect_record(record, container)
+
+    @staticmethod
+    def _inspect_record(record, container):
         if container["Config"].get("Labels", {}).get("ovlab.managed") != "model-deployment":
             raise ConfigCompatibilityError("container is not an OVLAB model deployment")
         if container["Config"]["Labels"].get("ovlab.config-hash") != record["config_hash"]:
@@ -373,16 +384,39 @@ class ModelDeployment:
     def stop(self, target, *, dry_run=False):
         record_path, record = self._record(target)
         if dry_run:
-            return self._stop(target, record_path, record, dry_run=True)
+            return self._stop(record_path, record, dry_run=True)
         with self._lock(record["deployment_id"]):
             record_path, record = self._record(target)
-            return self._stop(target, record_path, record, dry_run=False)
+            return self._stop(record_path, record, dry_run=False)
 
-    def _stop(self, target, record_path, record, *, dry_run):
-        self.inspect(target)
+    def stop_owned(self, identifier):
+        """Stop only a container created by this owner, even if its YAML was deleted."""
+        if not self.managed_by or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", identifier):
+            raise ValueError("Expected a deployment owner and a valid deployment ID")
+        path = self.state_root / identifier / "deployment.json"
+        with self._lock(identifier):
+            record = json.loads(path.read_text())
+            if record.get("managed_by") != self.managed_by or record.get("status") == "stopped":
+                return False
+            if record["deployment_id"] != identifier or record["container_name"] != f"ovlab-{identifier}":
+                raise ConfigCompatibilityError("deployment identity differs from its record directory")
+            container = self._container(record["container_name"], required=False)
+            if container is None:
+                record["status"] = "stopped"
+                atomic_json(path, record, exclusive=False, mode=0o644)
+                return False
+            if container["Config"].get("Labels", {}).get("ovlab.owner") != self.managed_by:
+                raise ConfigCompatibilityError("deployment container has another owner")
+            self._stop(path, record, dry_run=False, container=container)
+            return True
+
+    def _stop(self, record_path, record, *, dry_run, container=None):
+        inspected = self._inspect_record(record, container or self._container(record["container_name"]))
+        # A concurrent replacement under the same name must never be removed.
+        target = inspected["container_id"] if container is not None else record["container_name"]
         commands = [
-            ["docker", "container", "stop", "--time", "30", record["container_name"]],
-            ["docker", "container", "rm", record["container_name"]],
+            ["docker", "container", "stop", "--time", "30", target],
+            ["docker", "container", "rm", target],
         ]
         if not dry_run:
             for command in commands:
