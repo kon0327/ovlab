@@ -19,6 +19,28 @@ retries automatic ports or rejects a conflicting fixed port. If the check is
 unavailable, Studio prints the link without opening it. Check localhost
 forwarding before using the link. Keep it private.
 
+## Add from the canvas
+
+Right-click a card in **Blocks** or **Builder** to open its menu. Right-click
+the background or use **Add** in the toolbar to work with the current
+selection. The menu shows the destination before you commit the change.
+Text inputs keep their normal editing menu.
+
+- In **Blocks**, **Add model** starts a blank workflow with a catalog model
+  and benchmark. On a model card it copies that branch for comparison,
+  preserving its training handoff and the shared benchmark. Choose the new
+  policy in the focused field.
+- **Group**, **Training**, **Evaluation** and **Train → evaluate** add a
+  child to the indicated node. Studio opens **Builder** and brings the new
+  node into view. Undo restores the previous document and selection.
+- Focus a card, its heading or the canvas and press **Shift+F10** to open
+  the menu. Use the arrow keys to move, Enter to add or Escape to cancel.
+  On touchscreens, select the parent in **Hierarchy** and tap **Add**.
+
+Use **Focus canvas** on a desktop to toggle the side panels. **Reset layout**
+returns moved blocks to their original positions. Narrow screens stack cards
+and preserve desktop positions for the next wide view.
+
 ## Blocks and runs
 
 The default **Blocks** view projects a single evaluation, a train → evaluate

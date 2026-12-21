@@ -71,14 +71,23 @@
         if (allowDraft !== 'replace') { before.source = null; before.advanced = null; }
         history.push(before); if (history.length > 80) history.shift(); future.length = 0;
       }
-      render(); persist(); return true;
+      const oldView = view;
+      render();
+      if (view !== oldView) before.view = oldView;
+      persist(); return true;
     } catch (error) { restore(before); toast(error.message); render(); return false; }
   }
   function undo(redo = false) {
     if (!canChange()) return;
     const from = redo ? future : history, to = redo ? history : future;
     if (!from.length) return;
-    to.push(snapshot()); restore(from.pop()); render(); persist();
+    const state = from.pop(), previous = snapshot();
+    if (state.view && ['blocks', 'builder'].includes(view)) {
+      previous.view = view;
+      view = state.view;
+    }
+    to.push(previous); restore(state); render(); persist();
+    revealSelected();
   }
   function entry() { return C.flatten(workflow).find(item => item.path === selected) || C.flatten(workflow)[0]; }
   function confirmAction(title, description, actionLabel = 'Continue') {
@@ -288,6 +297,8 @@
     }
     for (const button of document.querySelectorAll('[data-fix]')) button.disabled = pending;
     $('#add-node').disabled = pending;
+    $('#insert').disabled = pending;
+    if (pending) closeMenu();
     $('#undo').disabled = pending || !history.length;
     $('#redo').disabled = pending || !future.length;
     $('#undo').title = pending ? 'Apply or discard the draft before undoing.' : 'Undo (Ctrl/⌘ Z)';
@@ -314,6 +325,7 @@
     }
   }
   function render() {
+    closeMenu();
     analysis = C.analyze(workflow, catalog);
     if (!analysis.entries.length) throw new Error('Invalid workflow structure. Import a valid workflow to continue.');
     if (!analysis.entries.some(item => item.path === selected)) selected = '';
@@ -335,6 +347,10 @@
     if (!sourceDirty) $('#yaml-source').value = C.dumpYaml(workflow);
     for (const button of document.querySelectorAll('[data-view]')) { button.setAttribute('aria-selected', String(button.dataset.view === view)); button.tabIndex = button.dataset.view === view ? 0 : -1; }
     for (const name of ['blocks', 'builder', 'plan', 'yaml']) $('#view-' + name).hidden = name !== view;
+    $('#canvas-tools').hidden = !['blocks', 'builder'].includes(view);
+    $('#block-tools').hidden = view !== 'blocks';
+    $('#builder-tools').hidden = view !== 'builder';
+    if ($('#canvas-tools').hidden && $('.workspace').classList.contains('canvas-only')) focusMode(false);
     if (view === 'blocks') blocks.render(list);
   }
   function revealSelected() {
@@ -348,6 +364,123 @@
     area.scrollBy(dx, dy);
   }
   function select(path) { const previous = selected; selected = path; render(); persist(); if (previous !== selected) $('.inspector').scrollTop = 0; revealSelected(); }
+  const menu = $('#insert-menu'), insert = $('#insert');
+  let menuAnchor;
+  function closeMenu(restoreFocus = false) {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    insert.setAttribute('aria-expanded', 'false');
+    menuAnchor.classList.remove('insert-target');
+    if (restoreFocus) menuAnchor.focus({preventScroll: true});
+    menuAnchor = null;
+    menu.replaceChildren();
+  }
+  function openMenu(anchor, point) {
+    closeMenu();
+    if (!canChange()) return;
+    const block = anchor.closest('.block');
+    const path = anchor.dataset.select ?? block?.querySelector('[data-select]')?.dataset.select ?? selected;
+    const parent = analysis.entries.find(item => item.path === path);
+    if (!parent) return;
+    menuAnchor = anchor;
+    anchor.classList.add('insert-target');
+    if (anchor === insert) insert.setAttribute('aria-expanded', 'true');
+    function heading(text) {
+      const row = document.createElement('div');
+      row.className = 'insert-section';
+      row.title = row.textContent = text;
+      menu.append(row);
+    }
+    function item(label, glyph, action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      button.tabIndex = -1;
+      button.innerHTML = glyph + esc(label);
+      button.onclick = () => { closeMenu(true); action(); };
+      menu.append(button);
+    }
+    if (view === 'blocks') {
+      const cards = [...document.querySelectorAll('#blocks .model-block')];
+      const index = cards.findIndex(card => card.querySelector('[data-select]').dataset.select === path);
+      if (cards.length) {
+        const source = index < 0 ? cards.length - 1 : index;
+        heading('Compare with model ' + (source + 1));
+        item('Add model', icon('copy'), () => blocks.addModel(source));
+      } else if (blocks.starter) {
+        heading('Model and benchmark');
+        item('Add model', icon('plus'), () => blocks.addModel());
+      }
+    }
+    heading('Add child to ' + (path || workflow.id));
+    for (const template of document.querySelectorAll('#add-dialog [data-template]')) {
+      const badge = template.querySelector('.template-icon').cloneNode(true);
+      badge.setAttribute('aria-hidden', 'true');
+      item(template.querySelector('strong').textContent, badge.outerHTML, () => addNode(template.dataset.template, path));
+    }
+    if (view === 'blocks') {
+      const note = document.createElement('p');
+      note.textContent = 'Child nodes open in Builder.';
+      menu.append(note);
+    }
+    menu.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const x = point?.clientX ?? rect.left, y = point?.clientY ?? rect.bottom + 5;
+    const edge = 8;
+    const above = (point ? y : rect.top - 5) - menu.offsetHeight;
+    const top = y + menu.offsetHeight + edge <= innerHeight ? y :
+      above >= edge ? above : innerHeight - edge - menu.offsetHeight;
+    menu.style.left = Math.max(edge, Math.min(x, innerWidth - menu.offsetWidth - edge)) + 'px';
+    menu.style.top = Math.max(edge, top) + 'px';
+    menu.scrollTop = 0;
+    menu.querySelector('button').focus({preventScroll: true});
+  }
+  insert.onclick = () => menu.hidden ? openMenu(insert) : closeMenu();
+  for (const area of [$('#block-scroll'), $('#canvas-scroll'), $('#outline')]) {
+    function show(event, keyboard) {
+      if (!['builder', 'blocks'].includes(view) || event.target.closest('input, textarea, select, [contenteditable]')) return;
+      event.preventDefault();
+      const card = event.target.closest('.block');
+      const anchor = card?.querySelector('.block-handle') || event.target.closest('[data-select]') || area;
+      openMenu(anchor, keyboard ? null : event);
+    }
+    area.addEventListener('contextmenu', event => show(event, false));
+    area.addEventListener('keydown', event => {
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) show(event, true);
+    });
+  }
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') event.preventDefault();
+      closeMenu(true);
+      return;
+    }
+    const items = [...menu.querySelectorAll('button')], index = items.indexOf(document.activeElement);
+    const next = {Home: 0, End: items.length - 1, ArrowDown: (index + 1) % items.length,
+      ArrowUp: (index + items.length - 1) % items.length};
+    if (!own(next, event.key)) return;
+    event.preventDefault();
+    items[next[event.key]].focus();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target) && !insert.contains(event.target)) closeMenu();
+  }, true);
+  // A scroll that revealed the card can still be queued when its menu opens.
+  // Dismiss on fresh input outside the menu, not on that delayed scroll event.
+  document.addEventListener('wheel', event => {
+    if (!menu.contains(event.target)) closeMenu();
+  }, {passive: true});
+  window.addEventListener('blur', () => closeMenu());
+  window.addEventListener('resize', () => closeMenu());
+
+  function focusMode(active) {
+    $('.workspace').classList.toggle('canvas-only', active);
+    $('#focus-mode').setAttribute('aria-pressed', String(active));
+    $('#focus-mode').title = active ? 'Show side panels' : 'Hide side panels';
+    requestAnimationFrame(() => { if (view === 'builder') { renderCanvas(); revealSelected(); } });
+  }
+  $('#focus-mode').onclick = () => focusMode(!$('.workspace').classList.contains('canvas-only'));
+
   function showAdd() {
     if (!canChange()) return;
     const inherited = C.resolve(entry(), 'evaluate', catalog);
@@ -358,8 +491,9 @@
     $('[data-template="handoff"] span:last-child').textContent = 'Use a compatible plugin training and evaluation configuration with a finalized checkpoint binding.';
     $('#add-dialog').showModal();
   }
-  function addNode(template) {
-    change(() => {
+  function addNode(template, parentPath = selected) {
+    const added = change(() => {
+      selected = parentPath;
       const inheritedTraining = C.resolve(entry(), 'train', catalog);
       const referenceTraining = referenceConfigurations('train')[0];
       const training = inheritedTraining && !inheritedTraining.unavailable ? inheritedTraining : referenceTraining?.resolved;
@@ -394,7 +528,14 @@
       (parent.children ||= []).push(node); selected = path;
     });
     $('#add-dialog').close();
-    requestAnimationFrame(revealSelected);
+    if (!added) return;
+    if (view === 'blocks') { view = 'builder'; render(); }
+    if ($('.workspace').classList.contains('canvas-only')) focusMode(false);
+    $('.inspector').scrollTop = 0;
+    requestAnimationFrame(() => {
+      revealSelected();
+      $('#canvas .node-card.selected')?.focus({preventScroll: true});
+    });
   }
   async function nodeAction(action) {
     const item = entry(), node = item.node;
@@ -444,7 +585,13 @@
         }
       }); return;
     }
-    const selectedButton = event.target.closest('[data-select]'); if (selectedButton) { select(selectedButton.dataset.select); return; }
+    const selectedButton = event.target.closest('[data-select]'); if (selectedButton) {
+      const fromBlocks = selectedButton.closest('#blocks');
+      if (fromBlocks && $('.workspace').classList.contains('canvas-only')) focusMode(false);
+      select(selectedButton.dataset.select);
+      if (fromBlocks && matchMedia('(max-width:1000px)').matches) $('.inspector').scrollIntoView();
+      return;
+    }
     const action = event.target.closest('[data-action]'); if (action) { nodeAction(action.dataset.action); return; }
     const reset = event.target.closest('[data-reset]'); if (reset) { event.preventDefault(); change(() => C.set(entry().node, reset.dataset.reset, undefined)); return; }
     const remove = event.target.closest('[data-remove-dependency]'); if (remove) change(() => entry().node.depends_on.splice(Number(remove.dataset.removeDependency), 1));

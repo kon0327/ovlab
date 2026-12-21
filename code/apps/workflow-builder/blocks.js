@@ -36,7 +36,7 @@
     if (list.some(model => !model || !C.sameDocument(common(model), common(list[0])))) return null;
     return list;
   }
-  function compare(root, catalog, modes) {
+  function compare(root, catalog, modes, index = -1) {
     const models = project(root, catalog);
     if (!models?.length || (modes && (models.length !== 1 || models[0].training))) throw new Error('Choose a single evaluation to expand.');
     if (models[0].path === '') {
@@ -46,7 +46,7 @@
       delete root.config; delete root.execute;
       root.execution = {max_workers: 1}; root.children = [copy];
     }
-    const original = root.children.at(-1);
+    const original = root.children.at(index);
     if (modes) {
       if (modes.length < 2 || new Set(modes).size !== modes.length || modes.some(mode => !models[0].slots.quantization.includes(mode))) throw new Error('Select at least two supported modes.');
       root.children = modes.map((mode, index) => {
@@ -58,8 +58,10 @@
       });
     } else {
       const copy = C.clone(original);
-      copy.id = C.uniqueId(root, 'model-' + (root.children.length + 1));
-      copy.name = 'Model ' + (root.children.length + 1);
+      let number = root.children.length + 1;
+      while (root.children.some(node => node.id === 'model-' + number)) number++;
+      copy.id = 'model-' + number;
+      copy.name = 'Model ' + number;
       C.rewriteReferences(copy, original.id, copy.id);
       root.children.push(copy);
     }
@@ -71,6 +73,7 @@
     const modelOptions = catalog.components.policy.filter(row => C.pluginForPolicy(catalog, row.document));
     const observationPath = 'component_patches.benchmark.settings.observation';
     const recipes = catalog.workflows.map(row => row.document).filter(doc => doc.config?.evaluate);
+    const starter = recipes.find(doc => project(doc, catalog)?.[0]?.path === '');
     const observations = recipes.map(doc => C.get(doc.config.evaluate, observationPath)).filter(row => row?.profile);
     // Restoring an inherited value must also restore its source in the resolved plan.
     function componentValue(model, path, value) {
@@ -83,7 +86,7 @@
     let models, positions = {}, layoutId;
     const option = (value, label, active) => `<option value="${esc(value)}" ${active === value ? 'selected' : ''}>${esc(label)}</option>`;
     const field = (label, content) => `<label class="block-field">${esc(label)}${content}</label>`;
-    const heading = (name, title) => `<div class="block-handle"><span>${esc(name)}</span><strong>${esc(title)}</strong></div>`;
+    const heading = (name, title) => `<div class="block-handle" tabindex="0" aria-haspopup="menu"><span>${esc(name)}</span><strong>${esc(title)}</strong></div>`;
     const number = (label, path, value, min = 1) => field(label, `<input type="number" step="1" min="${min}" value="${esc(value)}" data-number="${path}">`);
     function modelCard(model, index) {
       const {resolved, slots, training, config, wire} = model;
@@ -159,7 +162,7 @@
     }
     function wires() {
       const svg = host.querySelector('svg');
-      if (!svg || !host.offsetWidth) return;
+      if (!svg || !host.offsetWidth || !svg.getClientRects().length) return;
       const link = (a, b, status) => {
         const x = a.offsetLeft + a.offsetWidth, y = a.offsetTop + 51, tx = b.offsetLeft, ty = b.offsetTop + 51;
         const mx = (x + tx) / 2;
@@ -176,7 +179,8 @@
       models = list;
       if (layoutId !== current().id) { positions = {}; layoutId = current().id; }
       $('#compare').disabled = hasDraft() || !list.length;
-      $('#block-message').textContent = list.length > 1 ? 'Sequential · grouped report' : 'Drag a heading to move a block';
+      $('#block-message').textContent = list.length > 1 ? 'Sequential · grouped report' : 'Right-click to add';
+      $('#reset-layout').disabled = !Object.keys(positions).length || !list.length;
       if (!list.length) {
         host.innerHTML = `<div class="empty-state"><h2>Start with a model and benchmark</h2>${catalog.workflows.map((w, index) => `<button class="button" data-starter="${index}">${esc(w.document.name)}</button>`).join('')}</div>`;
         return;
@@ -292,13 +296,31 @@
         change(() => compare(current(), catalog, modes));
       }
     });
-    $('#compare').onclick = () => {
-      if (change(() => compare(current(), catalog))) select(current().children.at(-1).id);
+    function addModel(index = -1) {
+      if (models.length) {
+        if (!change(() => compare(current(), catalog, undefined, index))) return;
+        select(current().children.at(-1).id);
+      } else {
+        if (!starter || !change(() => {
+          const {config, execute, children = []} = C.clone(starter);
+          Object.assign(current(), {config, execute, children});
+        })) return;
+        select('');
+      }
+      const card = host.querySelector('.model-block:last-child');
+      card.scrollIntoView({block: 'nearest', inline: 'nearest'});
+      card.querySelector('[data-model]').focus({preventScroll: true});
+    }
+    $('#compare').onclick = () => addModel();
+    $('#reset-layout').onclick = () => {
+      positions = {};
+      render(models);
+      $('#block-scroll').scrollTo(0, 0);
     };
     let drag;
     host.addEventListener('pointerdown', event => {
       const card = event.target.closest('.block-handle')?.parentElement;
-      if (!card || event.button) return;
+      if (!card || event.button || getComputedStyle(card).position !== 'relative') return;
       drag = {card, x: event.clientX - parseFloat(card.style.left), y: event.clientY - parseFloat(card.style.top)};
       card.setPointerCapture(event.pointerId);
     });
@@ -307,7 +329,7 @@
       const {card, x, y} = drag, dx = Math.round(event.clientX - x), dy = Math.round(event.clientY - y);
       if (card.offsetLeft + dx - parseFloat(card.style.left) < 0 || card.offsetTop + dy - parseFloat(card.style.top) < 0) return;
       card.style.left = dx + 'px'; card.style.top = dy + 'px';
-      positions[card.dataset.block] = [dx, dy]; wires();
+      positions[card.dataset.block] = [dx, dy]; $('#reset-layout').disabled = false; wires();
     });
     host.addEventListener('lostpointercapture', () => { drag = null; });
     host.addEventListener('toggle', wires, true);
@@ -329,7 +351,7 @@
       } catch (exc) { toast(exc.message); }
       event.target.value = '';
     };
-    return {render};
+    return {render, addModel, starter};
   }
   global.OVLABBlocks = {project, compare, mount};
 })(typeof window === 'undefined' ? globalThis : window);

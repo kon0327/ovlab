@@ -667,3 +667,93 @@ def test_pages_preview_exports_yaml_without_a_local_backend(browser, tmp_path):
             page.close()
             server.shutdown()
             thread.join()
+
+
+def test_blocks_menu_copies_the_clicked_model_and_preserves_its_binding(page, tmp_path):
+    page.click('#compare')
+    second = page.locator('.model-block').nth(1)
+    edit(page, '.model-block:nth-child(2) [data-number=train]', 17)
+    assert second.locator('[data-number=train]').input_value() == '17'
+    first = page.locator('.model-block').first
+    first.locator('.block-handle').click(button='right')
+    page.get_by_role('menuitem', name='Add model').click()
+    children = document(page)['children']
+    assert [item['id'] for item in children] == ['model-1', 'model-2', 'model-3']
+    assert children[2]['config']['train'] == children[0]['config']['train'] != children[1]['config']['train']
+    assert children[2]['config']['evaluate']['checkpoint_from'] == 'model-3'
+    assert page.locator('.model-block').last.locator('[data-model]').evaluate('e => e === document.activeElement')
+    plan = export_plan(page, tmp_path)
+    assert len(plan['steps']) == 6
+    page.click('#undo')
+    assert page.locator('.model-block').count() == 2
+
+
+def test_builder_menu_targets_card_without_changing_selection_on_cancel(page):
+    page.click('#tab-builder')
+    card = page.locator('.node-card[data-select="evaluate-checkpoint"]')
+    original = document(page)
+    card.click(button='right')
+    assert 'Add child to evaluate-checkpoint' in page.locator('#insert-menu').inner_text()
+    page.keyboard.press('Escape')
+    assert page.locator('#insert-menu').is_hidden()
+    assert card.evaluate('e => e === document.activeElement')
+    assert page.locator('.node-card.selected').get_attribute('data-select') == ''
+    assert document(page) == original
+    card.press('Shift+F10')
+    page.keyboard.press('Home')
+    page.keyboard.press('Enter')
+    assert document(page)['children'][0]['children'][0]['id'] == 'group'
+    assert page.locator('.node-card.selected').get_attribute('data-select') == 'evaluate-checkpoint/group'
+    page.click('#undo')
+    assert document(page) == original
+    page.click('#redo')
+    assert document(page)['children'][0]['children'][0]['id'] == 'group'
+
+
+def test_add_from_blank_blocks_and_builder_background(page, tmp_path):
+    page.click('#new-workflow')
+    page.click('#insert')
+    page.get_by_role('menuitem', name='Add model').click()
+    assert document(page)['id'] == 'new-experiment'
+    assert page.locator('.model-block').count() == 1
+    page.click('#undo')
+    page.locator('#blocks').click(position={'x': 6, 'y': 6}, button='right')
+    page.get_by_role('menuitem', name='Group', exact=True).click()
+    assert page.locator('#view-builder').is_visible()
+    page.click('#undo')
+    assert page.locator('#view-blocks').is_visible()
+    page.click('#redo')
+    page.locator('#canvas-scroll').click(position={'x': 6, 'y': 6}, button='right')
+    page.get_by_role('menuitem', name='Train → evaluate').click()
+    plan = export_plan(page, tmp_path)
+    assert [step['node'] for step in plan['steps']] == [
+        'group/train-evaluate', 'group/train-evaluate/evaluate-checkpoint']
+
+
+def test_canvas_controls_keep_native_editing_and_drafts_safe(page):
+    initial = document(page)
+    page.click('#focus-mode')
+    assert page.locator('.inspector').is_hidden()
+    page.locator('.model-block [data-select]').click()
+    assert page.locator('.inspector').is_visible()
+    assert page.locator('[data-tasks]').evaluate(
+        "e => e.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))")
+    page.click('#tab-yaml')
+    page.fill('#yaml-source', 'pending: true')
+    page.click('#tab-blocks')
+    assert page.locator('#insert').is_disabled()
+    page.locator('.block-handle').first.click(button='right')
+    assert page.locator('#insert-menu').is_hidden()
+    assert page.locator('#yaml-source').input_value() == 'pending: true'
+    assert document(page) == initial
+
+
+def test_insert_menu_fits_small_screens_and_dismisses_outside(page):
+    page.set_viewport_size({'width': 360, 'height': 640})
+    page.locator('#block-scroll').scroll_into_view_if_needed()
+    assert page.locator('#block-scroll').evaluate('e => e.scrollWidth <= e.clientWidth')
+    page.click('#insert')
+    menu = page.locator('#insert-menu')
+    assert menu.evaluate('e => {const r=e.getBoundingClientRect();return r.left>=0 && r.top>=0 && r.bottom<=innerHeight && r.right<=innerWidth}')
+    page.mouse.click(352, 8)
+    assert menu.is_hidden()

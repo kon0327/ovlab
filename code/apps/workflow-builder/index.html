@@ -28,7 +28,7 @@
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
   </defs></svg>
   <header class="topbar">
-    <a class="brand" href="index.html" aria-label="OVLAB Workflow Studio"><span class="brand-mark"><svg><use href="#i-branch"/></svg></span><strong>OVLAB</strong><span class="brand-divider"></span><span>Workflow Studio</span><span class="version">LOCAL</span></a>
+    <a class="brand" href="index.html" aria-label="OVLAB Workflow Studio"><span class="brand-mark"><svg viewBox="0 0 64 64" aria-hidden="true"><path stroke-width="5" d="M32 9v12m-9 17-8-7 9-10h16l9 10-8 7"/><path fill="currentColor" d="M32 35l8 5v10l-8 5-8-5V40Z"/></svg></span><strong>OVLAB</strong><span class="brand-divider"></span><span>Workflow Studio</span><span class="version">LOCAL</span></a>
     <div class="top-actions">
       <span id="save-state" class="save-state" role="status">Saved in this browser</span>
       <button id="undo" class="button icon-button" title="Undo (Ctrl/⌘ Z)" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
@@ -56,31 +56,45 @@
     </aside>
     <main class="main">
       <section class="workflow-heading">
-        <div><div class="breadcrumb">Experiments <span>/</span> Workflow builder</div><h1 id="workflow-title">Untitled experiment</h1><p id="workflow-subtitle"></p></div>
+        <div><h1 id="workflow-title">Untitled experiment</h1><p id="workflow-subtitle"></p></div>
         <div id="workflow-counts" class="workflow-counts"></div>
       </section>
       <div class="workspace-tabs" role="tablist" aria-label="Workspace view">
-        <button id="tab-blocks" role="tab" aria-selected="true" aria-controls="view-blocks" data-view="blocks">Blocks</button>
+        <button id="tab-blocks" role="tab" aria-selected="true" aria-controls="view-blocks" data-view="blocks"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="2"/><rect x="14" y="4" width="7" height="10" rx="2"/></svg>Blocks</button>
         <button id="tab-builder" role="tab" aria-selected="false" aria-controls="view-builder" data-view="builder" title="Advanced tree editor"><svg><use href="#i-branch"/></svg>Builder</button>
         <button id="tab-plan" role="tab" aria-selected="false" aria-controls="view-plan" data-view="plan"><svg><use href="#i-plan"/></svg>Execution plan<span id="plan-count" class="tab-count">0</span></button>
         <button id="tab-yaml" role="tab" aria-selected="false" aria-controls="view-yaml" data-view="yaml"><svg><use href="#i-code"/></svg>YAML</button>
         <button id="validation-status" class="validation-status" title="Show browser validation results"></button>
       </div>
       <section id="draft-notice" class="draft-notice" role="status" hidden></section>
-      <section id="view-blocks" role="tabpanel" aria-labelledby="tab-blocks" hidden>
-        <div class="block-tools">
-          <button class="button small" id="compare">+ Compare model</button>
+      <div id="canvas-tools" aria-label="Canvas tools" role="group">
+        <button id="insert" class="button small primary" aria-haspopup="menu" aria-controls="insert-menu" aria-expanded="false" title="Add an element (Shift+F10 on the canvas)"><svg aria-hidden="true"><use href="#i-plus"/></svg>Add</button>
+        <div id="block-tools">
+          <button class="button small" id="compare">Compare model</button>
           <span id="block-message"></span>
           <button class="text-button" id="save-layout">Save layout</button>
           <button class="text-button" id="load-layout">Load layout</button>
+          <button class="text-button" id="reset-layout" title="Return all blocks to their original positions">Reset layout</button>
           <input type="file" id="layout-file" accept=".json" hidden>
         </div>
-        <div id="block-scroll"><div id="blocks"></div></div>
+        <div id="builder-tools" hidden>
+          <span class="canvas-tip">Right-click to add · Drag to pan</span>
+          <button id="edit-selected" class="button small mobile-edit">Edit node ↓</button>
+          <button id="zoom-out" class="button icon-button" aria-label="Zoom out">−</button>
+          <span id="zoom-label">100%</span>
+          <button id="zoom-in" class="button icon-button" aria-label="Zoom in">+</button>
+          <button id="zoom-fit" class="button small">Fit</button>
+        </div>
+        <button id="focus-mode" class="button icon-button" aria-label="Focus canvas" title="Hide side panels" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M8 4v16m8-16v16"/></svg>
+        </button>
+      </div>
+      <section id="view-blocks" role="tabpanel" aria-labelledby="tab-blocks" hidden>
+        <div id="block-scroll" role="region" aria-label="Blocks canvas" tabindex="0"><div id="blocks"></div></div>
       </section>
       <section id="view-builder" class="builder-view" role="tabpanel" aria-labelledby="tab-builder">
         <div id="canvas-scroll" class="canvas-scroll" role="region" aria-label="Workflow canvas" aria-describedby="canvas-help" tabindex="0"><div id="canvas" class="canvas"></div></div>
-        <div class="canvas-toolbar"><span>Parent → child configuration <span class="legend-line"></span></span><div><button id="edit-selected" class="button small mobile-edit">Edit node ↓</button><button id="zoom-out" class="button icon-button" aria-label="Zoom out">−</button><span id="zoom-label">100%</span><button id="zoom-in" class="button icon-button" aria-label="Zoom in">+</button><button id="zoom-fit" class="button small">Fit</button></div></div>
-        <div class="canvas-note" id="canvas-help"><span class="info-icon">i</span><span>Drag the background to pan. Group nodes pass settings down; only enabled <strong>Train</strong> or <strong>Evaluate</strong> phases create runs.</span></div>
+        <div class="canvas-note" id="canvas-help"><span class="info-icon">i</span><span>Child nodes inherit parent settings. Enable Train or Evaluate to create a run.</span></div>
       </section>
       <section id="view-plan" class="content-view" role="tabpanel" aria-labelledby="tab-plan" hidden></section>
       <section id="view-yaml" class="content-view yaml-view" role="tabpanel" aria-labelledby="tab-yaml" hidden>
@@ -93,6 +107,7 @@
     </main>
     <aside class="inspector" aria-label="Node configuration"><div id="inspector"></div></aside>
   </div>
+  <div id="insert-menu" role="menu" aria-label="Add to workflow" hidden></div>
   <dialog id="add-dialog" class="modal">
     <form method="dialog"><div class="modal-title"><div><span class="eyebrow">BUILD YOUR WORKFLOW</span><h2>Add a node</h2></div><button value="cancel" class="close-button" aria-label="Close">×</button></div></form>
     <p id="add-parent" class="muted"></p>
