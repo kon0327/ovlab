@@ -8,6 +8,7 @@ from http import HTTPStatus
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -62,8 +63,32 @@ class PlaygroundServer:
         if entry is None:
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
         path, mime = entry
-        response = connection.respond(HTTPStatus.OK, "")
-        response.body = path.read_bytes()
+        if mime == "video/mp4":
+            # Browsers request byte ranges when loading metadata and seeking.
+            size = path.stat().st_size
+            start, end = 0, size - 1
+            requested = request.headers.get("Range", "")
+            match = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", requested)
+            if match and any(match.groups()):
+                left, right = match.groups()
+                start = int(left) if left else max(0, size - int(right))
+                if left and right:
+                    end = min(end, int(right))
+                if start > end:
+                    response = connection.respond(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "")
+                    response.headers["Content-Range"] = f"bytes */{size}"
+                    return response
+                response = connection.respond(HTTPStatus.PARTIAL_CONTENT, "")
+                response.headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+            else:
+                response = connection.respond(HTTPStatus.OK, "")
+            response.headers["Accept-Ranges"] = "bytes"
+            with path.open("rb") as stream:
+                stream.seek(start)
+                response.body = stream.read(end - start + 1)
+        else:
+            response = connection.respond(HTTPStatus.OK, "")
+            response.body = path.read_bytes()
         del response.headers["Content-Length"]
         response.headers["Content-Length"] = str(len(response.body))
         del response.headers["Content-Type"]
@@ -146,9 +171,9 @@ class PlaygroundServer:
                         next_step = max(started, next_step) + interval
                         # The native control dt is constant. Fast modes skip
                         # viewport frames, never physics steps or video samples.
-                        video_due = (session.mission and session.records.video_encoder
-                                     and len(session.mission.steps) % 4 == 0)
-                        if session.phase == "RUNNING" and now < next_frame and not video_due:
+                        if session.phase == "RUNNING" and now < next_frame:
+                            if session.records.video_due(session.mission):
+                                session.render()  # Encode without also sending a JPEG to the UI.
                             continue
                         next_frame = now + (1 / 12 if session.speed == "max" else 1 / 30)
                     else:
@@ -176,7 +201,7 @@ class PlaygroundServer:
                             self.steps.clear()
                             next_frame = next_step = time.monotonic()
                             next_sensors = next_frame + 1
-                        redraw = op not in ("session.set", "engine.speed", "snapshot.save", "model.select",
+                        redraw = op not in ("session.set", "engine.speed", "video.configure", "snapshot.save", "model.select",
                                             "model.connect", "mission.resume")
                 except ConnectionClosed:
                     raise

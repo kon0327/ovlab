@@ -190,6 +190,42 @@ function chunk(state) {
   }
 }
 
+function selectClip() {
+  const clip = state.recordings.find(item => item.id === $("clip").value);
+  if (!clip) return;
+  for (const id of ["downloadVideo", "saveReplay"]) {
+    $(id).href = clip.url;
+    $(id).download = state.session + "-" + clip.id + ".mp4";
+  }
+  $("replayTitle").textContent = "Mission " + clip.id + " · " + clip.fps + " fps";
+}
+
+function updateVideo(previous) {
+  // An existing server can still be running when the UI files are upgraded.
+  if (!Array.isArray(state.recordings)) {
+    $("recordVideo").closest(".recordControls").hidden = true;
+    return;
+  }
+  const fps = state.video_fps;
+  const edit = state.phase === "EDIT";
+  $("recordVideo").checked = !!fps;
+  $("videoFps").disabled = !fps;
+  if (fps) $("videoFps").value = String(fps);
+  $("videoHint").hidden = !fps;
+  $("videoError").hidden = !state.video_error;
+  $("videoError").textContent = state.video_error || "";
+  $("recording").hidden = edit || !fps || !!state.video_error;
+  const paused = state.phase === "PAUSED";
+  $("recording").classList.toggle("paused", paused);
+  $("recording").textContent = (paused ? "Recording paused" : "REC") + " · " + fps + " fps";
+  $("recordings").hidden = !edit || !state.recordings.length;
+  if (edit && state.recordings.length && state.recordings.length !== previous?.recordings?.length) {
+    $("clip").replaceChildren(...state.recordings.slice().reverse().map(clip =>
+      new Option(clip.id + " · " + clip.fps + " fps", clip.id)));
+    selectClip();
+  }
+}
+
 function update(message) {
   const first = !state;
   const previous = state;
@@ -227,6 +263,7 @@ function update(message) {
   }
   $("controls").disabled = $("speed").disabled = $("after").disabled = false;
   for (const field of ["configuration","assets","editor","jog","snapshots","setup"]) $(field).disabled = !edit;
+  updateVideo(previous);
   $("speed").value = state.speed;
   $("rate").textContent = state.phase === "RUNNING" ? state.step_hz.toFixed(1) + " steps/s" : "";
   $("moveTool").disabled = !edit;
@@ -413,6 +450,22 @@ $("remove").onclick = () => send("scene.remove", {id:selected});
 $("save").onclick = () => send("snapshot.save");
 $("restore").onclick = () => send("snapshot.restore", {id:$("snapshot").value});
 $("after").onchange = () => send("session.set", {after_mission:$("after").value});
+$("recordVideo").onchange = $("videoFps").onchange = () => {
+  send("video.configure", {fps:$("recordVideo").checked ? Number($("videoFps").value) : 0});
+};
+$("clip").onchange = selectClip;
+$("playVideo").onclick = () => {
+  $("playbackError").hidden = true;
+  $("player").src = $("downloadVideo").href;
+  $("replay").showModal();
+  $("player").play().catch(() => { if ($("replay").open) $("playbackError").hidden = false; });
+};
+$("closeReplay").onclick = () => $("replay").close();
+$("replay").onclose = () => {
+  $("player").pause();
+  $("player").removeAttribute("src");
+  $("player").load();
+};
 $("start").onclick = () => send("mission.start", {text:$("instruction").value, max_steps:$("limit").valueAsNumber,
                                                    goal:$("goal").value || null});
 $("revise").onclick = () => send("mission.update_instruction", {text:$("instruction").value, flush:$("flush").checked});

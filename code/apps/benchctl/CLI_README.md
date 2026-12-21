@@ -10,7 +10,7 @@ after installing `ovlab-benchctl`. Use `--help` on any command for its options.
 | Command | Responsibility |
 | --- | --- |
 | `editor` | Open Workflow Studio offline or use `--serve` for local execution. |
-| `playground` | [Edit and simulate a LIBERO-Goal scene](../playground/README.md) with optional scripted motion (`--demo`), a running policy (`--policy-port`) or a plugin or deployment YAML (`--deploy`). |
+| `playground` | [Edit and simulate a LIBERO-Goal scene](../playground/README.md) with optional scripted motion (`--demo`), a running policy (`--policy-port`) or a plugin or deployment YAML (`--deploy`). [Record MP4](../playground/README.md#record-a-mission) with `--video` or `--video-fps 10`. |
 | `playground stop` | Close local Playground sessions and stop their model services. Add `--json` for the session count and deployment IDs. |
 | `jobs` | List, inspect, follow logs for and cancel detached workflows. |
 | `doctor` | Diagnose host, Docker and optional experiment readiness without changing files. |

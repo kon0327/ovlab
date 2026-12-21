@@ -6,6 +6,8 @@ from threading import Event
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -340,6 +342,73 @@ def test_model_connection_respects_compatibility_and_saved_identity(tmp_path):
         app.command({"type": "model.select", "id": "tcp-8000"})
     summary = json.loads((app.records.root / "missions/m001/mission.json").read_text())
     assert summary["robot"] == "Mounted Panda" and summary["policy"]["checkpoint"] == "test-model"
+
+
+def test_video_samples_simulation_steps_and_final_frame(tmp_path, monkeypatch):
+    samples = []
+
+    def writer(path, size, **kwargs):
+        assert size == (6, 4) and kwargs["fps"] == 10
+        try:
+            while True:
+                frame = yield
+                samples.append(int(frame[0, 0, 0]))
+        finally:
+            Path(path).write_bytes(bytes(samples))
+
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg",
+                        SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg", write_frames=writer))
+    app = session(tmp_path)
+    app.simulator.render = lambda actions: ([np.full((4, 6, 3), app.simulator.position, dtype=np.uint8)], [])
+    for invalid in (True, 7, "10", -1):
+        with pytest.raises(ValueError):
+            app.command({"type": "video.configure", "fps": invalid})
+    app.command({"type": "video.configure", "fps": 10})
+    app.command({"type": "mission.start", "text": "move", "max_steps": 5})
+    app.command({"type": "mission.pause"})
+    with pytest.raises(ValueError, match="PAUSED"):
+        app.command({"type": "video.configure", "fps": 0})
+    app.command({"type": "mission.resume"})
+    for _ in range(5):
+        app.advance()
+        app.render()
+        app.render()
+    assert samples == [2, 4, 5] and app.simulator.position == 0
+    directory = app.records.root / "missions/m001"
+    assert (directory / "video.mp4").read_bytes() == (app.records.reports / "m001.mp4").read_bytes()
+    assert json.loads((directory / "checksums.json").read_text())["video.mp4"] == sha256(bytes(samples)).hexdigest()
+    app.command({"type": "video.configure", "fps": 0})
+    app.command({"type": "mission.start", "text": "move", "max_steps": 1})
+    app.advance()
+    assert app.last["video"] is None
+    assert app.state()["recordings"] == [{"id": "m001", "fps": 10, "url": "/reports/m001.mp4"}]
+
+
+def test_video_failure_preserves_mission(tmp_path):
+    app = session(tmp_path)
+    app.simulator.render = lambda actions: ([np.zeros((4, 6, 3), dtype=np.uint8)], [])
+
+    def broken_encoder(*args, **kwargs):
+        raise OSError("encoder unavailable")
+
+    app.records.video_encoder = broken_encoder
+    app.records.video_fps = 20
+    app.command({"type": "mission.start", "text": "move", "max_steps": 1})
+    app.advance()
+    assert "encoder unavailable" in app.last["video_error"]
+    assert app.state()["recordings"] == []
+    assert (app.records.reports / "m001.html").is_file()
+    assert (app.records.root / "missions/m001/trace_lite.npz").is_file()
+
+
+def test_cli_video():
+    parser = build_parser()
+    assert not parser.parse_args(["playground"]).video
+    assert parser.parse_args(["playground", "--video"]).video
+    assert parser.parse_args(["playground", "--record-video"]).video
+    assert parser.parse_args(["playground", "--video-fps", "10"]).video_fps == 10
+    with pytest.raises(SystemExit):
+        parser.parse_args(["playground", "--video-fps", "30"])
 
 
 def test_cli_model_optional_and_endpoints_exclusive():

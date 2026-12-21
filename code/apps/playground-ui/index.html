@@ -58,6 +58,12 @@
     <p id="connectError" role="alert"></p>
     <div class="row"><button id="cancelConnect">Cancel</button><button class="primary" id="connect">Connect</button></div>
   </dialog>
+  <dialog id="replay" aria-labelledby="replayTitle">
+    <div class="taskTitle"><h2 id="replayTitle">Mission video</h2><button id="closeReplay">Close</button></div>
+    <video id="player" controls muted playsinline></video>
+    <p id="playbackError" hidden>Playback is unavailable in this browser. Download the MP4 to watch it locally.</p>
+    <a id="saveReplay" download>Download MP4</a>
+  </dialog>
   <main>
     <aside class="library">
       <section>
@@ -114,6 +120,7 @@
         <div id="stage">
           <img id="frame0" alt="Free camera of the LIBERO tabletop">
           <svg id="path" viewBox="0 0 800 500" aria-hidden="true"></svg>
+          <span id="recording" role="status" hidden></span>
           <span id="busy" role="status">Loading scene…</span>
         </div>
       </div>
@@ -139,7 +146,15 @@
         <fieldset id="setup" disabled>
           <label>Success criterion<select id="goal"><option value="">Operator verdict</option></select></label>
           <label>Step limit<input id="limit" type="number" value="280" min="1" max="2000"></label>
+          <div class="recordControls">
+            <label class="inline"><input id="recordVideo" type="checkbox">Record video</label>
+            <select id="videoFps" aria-label="Video frame rate" disabled>
+              <option value="5">5 fps</option><option value="10">10 fps</option><option value="20">20 fps</option>
+            </select>
+          </div>
+          <p id="videoHint" hidden>Main camera · MP4 · simulation time</p>
         </fieldset>
+        <p id="videoError" role="alert" hidden></p>
         <label>After run<select id="after" disabled><option value="reset_to_snapshot">Reset to start</option><option value="keep_state">Keep final state</option></select></label>
         <div id="verdict" hidden><p id="criterion"></p><div class="row"><button id="success">Success</button><button id="failure">Failure</button></div></div>
       </section>
@@ -152,6 +167,10 @@
           <div><dt>Inference p95</dt><dd id="p95">—</dd></div>
         </dl>
         <div id="summary" hidden><strong id="result"></strong><a id="report" target="_blank" rel="noopener">Lite report ↗</a></div>
+        <div id="recordings" hidden>
+          <label>Recordings<select id="clip"></select></label>
+          <div class="row"><button id="playVideo">Play video</button><a id="downloadVideo" download>Download MP4</a></div>
+        </div>
       </section>
       <section>
         <h2>Snapshots</h2>

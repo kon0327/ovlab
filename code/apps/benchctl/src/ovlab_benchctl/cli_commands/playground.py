@@ -17,7 +17,10 @@ def register(commands):
     parser.add_argument("--port", type=int, default=0, help="loopback UI port (default: choose a free port)")
     parser.add_argument("--seed", type=int, default=0, help="LIBERO and policy seed")
     parser.add_argument("--initial-state", type=int, default=0, help="LIBERO-Goal initial state index")
-    parser.add_argument("--video", action="store_true", help="include a 5 fps viewport replay in each report")
+    parser.add_argument("--video", "--record-video", action="store_true",
+                        help="record each mission's main camera as MP4 (default 5 fps)")
+    parser.add_argument("--video-fps", type=int, choices=(5, 10, 20),
+                        help="enable recording at this frame rate in simulation time")
     endpoint = parser.add_mutually_exclusive_group()
     endpoint.add_argument("--demo", action="store_true", help="scripted motion preview without a model")
     endpoint.add_argument("--policy-port", type=int, help="existing OVLAB policy RPC port on 127.0.0.1")
@@ -122,10 +125,9 @@ def _serve(args, root, models):
         session = Session(simulator, policy, runs, exports, seed=args.seed, evaluate=evaluate,
                           worker=worker, connect_port=connect_port, initial_port=args.policy_port,
                           providers={"benchmark": benchmark, "metrics": reference, "policies": policies})
-        if args.video:
-            from imageio_ffmpeg import get_ffmpeg_exe, write_frames
-            get_ffmpeg_exe()
-            session.records.video_encoder = write_frames
+        if args.video or args.video_fps:
+            session.records.configure_video(args.video_fps or 5)
+            print(f"Recording at {session.records.video_fps} fps · {session.records.reports}", flush=True)
         server = PlaygroundServer(session, root / "code/apps/playground-ui", deployments=models)
         async def serve():
             try:

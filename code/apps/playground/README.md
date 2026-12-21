@@ -171,6 +171,27 @@ a valid prediction. You can still orbit, pause, edit instructions or stop.
    try another instruction from the same state during this session. Snapshots
    include the robot, native integration state, gripper control, time and scene additions.
 
+## Record a mission
+
+Before starting a run, enable **Run settings → Record video** and choose
+5, 10 or 20 fps. The setting stays on for subsequent missions until you
+turn it off. Recording is off by default. You can also enable it at launch.
+
+```bash
+./ovlab playground --video
+./ovlab playground --demo --video-fps 10
+./ovlab playground --deploy openvla-oft --record-video --video-fps 20
+```
+
+`--video` and `--record-video` select 5 fps by default. Specifying
+`--video-fps` alone also enables recording. Each MP4 captures the main
+camera in simulation time. Pauses and waits for inference add no footage.
+At 20 fps every control step is recorded, which can slow down Max speed.
+
+After a run ends, choose a mission under **Recordings** and use **Play video**
+or **Download MP4**. This list covers the current session. The files remain
+on disk after you close Playground.
+
 ## Output
 
 The launcher honors `OVLAB_RUNS_ROOT` and `OVLAB_EXPORTS_ROOT`. Otherwise it uses
@@ -182,9 +203,9 @@ the selected runs root. Each output goes under `playground/pg-<uuid>/`.
   inference chunks, executed action indices, episode metrics and SHA-256 checksums.
 - Physics-only traces record hold commands with empty prediction IDs and
   chunk index −1. Their instruction has no effective prediction step.
-- **Lite report** opens a per-mission HTML file under exports. With `--video`,
-  the viewport is recorded every fourth control step at 5 fps of simulation
-  time. Keep the adjacent MP4 with the HTML file when copying a report.
+- **Lite report** opens a per-mission HTML file under exports. Keep the adjacent
+  `<mission-id>.mp4` with the HTML file when copying a recorded mission.
+  The original video is in `missions/<mission-id>/video.mp4` under the session's runs directory.
 - Unscored stops and timeouts have no operator verdict. Only native predicates
   supply a benchmark success signal. The standard episode methods report
   unavailable or insufficient data explicitly. Elapsed time includes pauses.

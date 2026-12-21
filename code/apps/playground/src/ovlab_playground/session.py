@@ -134,6 +134,9 @@ class Session:
                 "models": [entry[1] for entry in self.models.values()],
                 "waiting": bool(mission and mission.pending), "stepping": self.step_once,
                 "selected": self.selected, "policy": self.identity, "after_mission": self.after,
+                "video_fps": self.records.video_fps, "video_error": self.records.video_error,
+                "recordings": [{"id": row["id"], "fps": row["video_fps"], "url": "/reports/" + row["video"]}
+                               for row in self.records.document["missions"] if row["video"]] if not mission else [],
                 "snapshots": self.records.document["snapshots"], "snapshot": self.snapshot,
                 "live": mission.live() if mission else None,
                 "goal": mission.goal if mission else None,
@@ -144,7 +147,7 @@ class Session:
 
     def render(self):
         frames, trajectory = self.simulator.render(self.mission.remaining if self.mission else np.empty((0, 0)))
-        if self.mission and self.records.video_encoder:
+        if self.records.video_due(self.mission):
             self.records.sample_video(self.mission, frames[0])
         return frames, trajectory
 
@@ -180,6 +183,7 @@ class Session:
                 self.closing.pop(self.policy).result()
             self.policy.reset_episode(context)
         self.mission = mission
+        self.records.video_error = None
         self.phase = "RUNNING"
 
     def _finish(self, outcome, source=None):
@@ -198,6 +202,13 @@ class Session:
                 else:
                     self.policy.end_episode(mission.context)
         finally:
+            # The normal viewport update comes after restoring the start snapshot.
+            if self.records.video_due(mission, final=True):
+                try:
+                    frames, _ = self.simulator.render(mission.remaining)
+                    self.records.sample_video(mission, frames[0])
+                except Exception as exc:
+                    self.records.video_failed(mission, exc)
             self._save(f"{mission.context.episode_id} · {outcome}")
             metrics = {**live, "outcome": outcome, "success_source": source,
                        "success": outcome == "success" if source else None,
@@ -246,7 +257,9 @@ class Session:
                 raise ValueError("Unknown reset mode")
             self.after = message["after_mission"]
         elif self.phase == "EDIT":
-            if op == "model.select":
+            if op == "video.configure":
+                self.records.configure_video(message.get("fps"))
+            elif op == "model.select":
                 self._select(message.get("id"))
             elif op == "model.connect":
                 self._connect(message.get("port"), message.get("project"))

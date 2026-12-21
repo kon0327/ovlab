@@ -13,6 +13,9 @@ With the native environment ready, run `./ovlab playground` for physics alone,
 motion or `./ovlab playground --policy-port 8000 --video` for an existing RPC
 service. Choose **Start locally** to launch a plugin or deployment YAML from
 the editor, or use `./ovlab playground --deploy openvla-oft` from the CLI.
+Enable **Run settings → Record video** or pass `--video-fps 10` to
+[record the main camera](../code/apps/playground/README.md#record-a-mission).
+Each recorded mission is available under **Recordings** for playback and download.
 Run `./ovlab playground stop` to close the sessions and the models they launched.
 To choose the next implementation task, see [the delivery plan](#11-phases).
 
@@ -243,7 +246,7 @@ The intended contents include
 - metrics cards;
 - the instruction timeline;
 - introspection excerpts;
-- a low-fps video;
+- an optional MP4 recording of the main camera;
 - comparisons of missions branched from the same snapshot.
 
 It reads only Playground records and writes only to the Playground export
@@ -279,7 +282,7 @@ record into canonical evidence.
 │       ├── trace_lite.npz
 │       ├── introspection.jsonl
 │       ├── metrics.json
-│       ├── video.mp4                 # optional 5 fps viewport
+│       ├── video.mp4                 # optional main camera at 5, 10 or 20 fps
 │       └── checksums.json
 └── exports/playground/<session-id>/
     ├── <mission-id>.html
@@ -305,6 +308,7 @@ mission. Each JSON command has a `type` and a maximum size of 8 KiB.
 | `model.select`, `model.connect` | Select a local mode or connected model by `id`, or attach a running loopback service by `port` and optional catalog `project` in EDIT. |
 | `model.catalog`, `model.launch` | List plugin defaults and local deployment YAML files. Start or reuse a listed `target` with `port`, `quantization`, `build` and `download` on Mounted Panda in EDIT. The server reports progress and connects after verification. |
 | `engine.speed` | `speed` is one of the strings `1`, `2`, `max`. The control timestep remains fixed. |
+| `video.configure` | Set integer `fps` to 5, 10 or 20 in EDIT. Use 0 to disable recording. |
 | `scene.add`, `scene.update`, `scene.remove` | Add with `asset`, update or remove by `id`. Add and update take `x,y` in metres or normalized viewport `u,v`. Changes apply immediately in EDIT. |
 | `camera.orbit`, `pick` | `azimuth,elevation,distance` or normalized `x,y` |
 | `mission.start`, `mission.update_instruction` | Start with `text`, optional `max_steps` and `goal`. Update with `text` and optional boolean `flush`. |

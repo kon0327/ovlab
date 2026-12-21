@@ -21,7 +21,7 @@ def exercise(port, screenshot, physics=False):
         expect(page.locator("#busy")).to_be_hidden(timeout=30000)
         expect(page.locator("#snapshot option")).to_have_count(1)
         expect(page.locator("#phase")).to_have_text("EDIT")
-        page.wait_for_function("document.querySelector('#frame0').naturalWidth === 800")
+        expect(page.locator("#frame0")).to_have_js_property("naturalWidth", 800)
         assert page.request.get(base + "/session", headers={"Origin": "https://example.org"}).status == 403
         assert page.request.get(base + "/reports/unknown.html").status == 404
         duplicate = browser.new_page()
@@ -29,6 +29,7 @@ def exercise(port, screenshot, physics=False):
         expect(duplicate.locator("#error")).to_contain_text("Another tab")
         duplicate.close()
         if physics:
+            expect(page.locator("#recordVideo")).not_to_be_checked()
             expect(page.locator("#model")).to_have_value("physics")
             expect(page.locator("#instruction")).to_be_editable()
             page.fill("#filter", "bowl")
@@ -42,6 +43,7 @@ def exercise(port, screenshot, physics=False):
             expect(page.locator("#phase")).to_have_text("RUNNING")
             expect(page.locator("#phase")).to_have_text("EDIT", timeout=60000)
             expect(page.locator("#steps")).to_have_text("140 / 140")
+            expect(page.locator("#recordings")).to_be_hidden()
             expect(page.locator("#p50")).to_have_text("—")
             print("140 steps at Max speed in", page.locator("#elapsed").inner_text())
             page.click('#jog button[data-axis="2"][data-direction="1"]')
@@ -58,6 +60,8 @@ def exercise(port, screenshot, physics=False):
             assert not errors, errors
             browser.close()
             return
+        expect(page.locator("#recordVideo")).to_be_checked()
+        expect(page.locator("#videoFps")).to_have_value("5")
         for index, asset in enumerate(("akita_black_bowl", "plate"), 5):
             started = time.monotonic()
             page.click(f'#assets [data-asset="{asset}"]')
@@ -76,6 +80,8 @@ def exercise(port, screenshot, physics=False):
         expect(page.locator("#path polyline")).to_have_count(1, timeout=30000)
         page.click("#pause")
         expect(page.locator("#phase")).to_have_text("PAUSED")
+        expect(page.locator("#recording")).to_contain_text("paused")
+        expect(page.locator("#recordVideo")).to_be_disabled()
         page.fill("#instruction", "Open the top drawer of the cabinet")
         page.click("#revise")
         expect(page.locator("#pending")).to_contain_text("Queued")
@@ -102,8 +108,31 @@ def exercise(port, screenshot, physics=False):
         expect(report.locator("body")).to_contain_text("Open the top drawer of the cabinet")
         expect(report.locator("body")).to_contain_text("action.variance")
         expect(report.locator("video")).to_have_count(1)
-        assert page.request.get(base + "/reports/m001.mp4").body()[4:8] == b"ftyp"
         report.close()
+        clip = base + "/reports/m001.mp4"
+        data = page.request.get(clip).body()
+        assert data[4:8] == b"ftyp"
+        partial = page.request.get(clip, headers={"Range": "bytes=0-31"})
+        assert partial.status == 206 and partial.body() == data[:32]
+        assert page.request.get(clip, headers={"Range": f"bytes={len(data)}-"}).status == 416
+        page.click("#playVideo")
+        expect(page.locator("#player")).to_be_visible()
+        expect(page.locator("#player")).to_have_js_property("videoWidth", 800)
+        page.click("#closeReplay")
+        with page.expect_download() as download:
+            page.click("#downloadVideo")
+        assert download.value.path().read_bytes() == data
+        page.uncheck("#recordVideo")
+        expect(page.locator("#videoFps")).to_be_disabled()
+        page.check("#recordVideo")
+        page.select_option("#videoFps", "20")
+        page.select_option("#speed", "max")
+        page.fill("#limit", "10")
+        page.click("#start")
+        expect(page.locator("#clip")).to_have_value("m002", timeout=30000)
+        expect(page.locator("#clip option:checked")).to_contain_text("20 fps")
+        page.select_option("#clip", "m001")
+        expect(page.locator("#downloadVideo")).to_have_attribute("href", "/reports/m001.mp4")
         page.select_option("#snapshot", "s000")
         page.click("#restore")
         expect(page.locator("#count")).to_have_text("4", timeout=30000)

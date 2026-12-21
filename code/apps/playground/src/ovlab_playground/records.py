@@ -54,20 +54,51 @@ class Recorder:
         self.video_encoder = None
         self.video = None
         self.video_step = None
+        self.video_fps = 0
+        self.video_error = None
+
+    def configure_video(self, fps):
+        if type(fps) is not int or fps not in (0, 5, 10, 20):
+            raise ValueError("Choose 5, 10 or 20 fps, or 0 to turn recording off")
+        if fps:
+            try:
+                from imageio_ffmpeg import get_ffmpeg_exe, write_frames
+                get_ffmpeg_exe()
+            except (ImportError, OSError, RuntimeError) as exc:
+                raise RuntimeError("Video recording needs imageio-ffmpeg and a working FFmpeg executable.") from exc
+            self.video_encoder = write_frames
+        self.video_fps = fps
+        self.video_error = None
+
+    def video_due(self, mission, *, final=False):
+        # LIBERO runs at 20 Hz. Repaints, pauses and reconnects can repeat a step.
+        if not self.video_fps or self.video_error or mission is None:
+            return False
+        step = len(mission.steps)
+        return step != self.video_step and (final or (step > 0 and step % (20 // self.video_fps) == 0))
+
+    def video_failed(self, mission, exc):
+        self.video_error = f"Video recording failed. {str(exc)[:200]}"
+        if self.video is not None:
+            try:
+                self.video.close()
+            except Exception:
+                pass
+        self.video = None
+        (self.root / f".{mission.context.episode_id}.mp4").unlink(missing_ok=True)
 
     def sample_video(self, mission, frame):
-        # Sample in simulation time (20 Hz). Pause, orbit and reconnect events
-        # can render the same step several times.
-        step = len(mission.steps)
-        if step % 4 or step == self.video_step:
-            return
-        if self.video is None:
-            height, width = frame.shape[:2]
-            self.video = self.video_encoder(str(self.root / f".{mission.context.episode_id}.mp4"),
-                                            (width, height), fps=5, macro_block_size=2, codec="libx264")
-            self.video.send(None)
-        self.video.send(np.ascontiguousarray(frame))
-        self.video_step = step
+        try:
+            if self.video is None:
+                height, width = frame.shape[:2]
+                self.video = self.video_encoder(str(self.root / f".{mission.context.episode_id}.mp4"),
+                                                (width, height), fps=self.video_fps, macro_block_size=2,
+                                                codec="libx264", output_params=["-movflags", "+faststart"])
+                self.video.send(None)
+            self.video.send(np.ascontiguousarray(frame))
+            self.video_step = len(mission.steps)
+        except Exception as exc:
+            self.video_failed(mission, exc)
 
     def _index(self):
         path = self.root / "session.json"
@@ -104,16 +135,23 @@ class Recorder:
         directory.mkdir()
         video = None
         if self.video is not None:
-            self.video.close()
-            self.video = self.video_step = None
-            (self.root / f".{name}.mp4").replace(directory / "video.mp4")
-            video = name + ".mp4"
-            shutil.copyfile(directory / "video.mp4", self.reports / video)
+            try:
+                self.video.close()
+                path = self.root / f".{name}.mp4"
+                if not path.stat().st_size:
+                    raise RuntimeError("FFmpeg produced an empty file.")
+                path.replace(directory / "video.mp4")
+                shutil.copyfile(directory / "video.mp4", self.reports / f"{name}.mp4")
+                video = name + ".mp4"
+            except Exception as exc:
+                self.video_failed(mission, exc)
+        self.video = self.video_step = None
         events = mission.timeline()
         summary = {"schema_version": "ovlab.playground-mission/v1", "exploratory": True,
                    "id": name, "start_snapshot": mission.start_snapshot, "end_snapshot": end_snapshot,
                    "policy": self.document["policy"], "rpc": self.document["rpc"], "robot": self.document["simulator"]["robot"],
-                   "goal": mission.goal, "instruction_events": events, "metrics": metrics, "video": video}
+                   "goal": mission.goal, "instruction_events": events, "metrics": metrics, "video": video,
+                   "video_fps": self.video_fps if video else None, "video_error": self.video_error}
         _write(directory / "mission.json", summary)
         _write(directory / "scene.json", mission.scene)
         _write(directory / "metrics.json", metrics)
@@ -129,11 +167,13 @@ class Recorder:
         )
         _write(directory / "checksums.json", {p.name: _digest(p) for p in sorted(directory.iterdir())})
         self.document["missions"].append({"id": name, "start_snapshot": mission.start_snapshot,
-                                          "end_snapshot": end_snapshot, "outcome": metrics["outcome"], "video": video})
+                                          "end_snapshot": end_snapshot, "outcome": metrics["outcome"], "video": video,
+                                          "video_fps": summary["video_fps"]})
         self._index()
         location = self.reports / f"{name}.html"
         location.write_text(lite_report(summary, self.document["policy"]), encoding="utf-8")
-        return {"id": name, "metrics": metrics, "report": f"/reports/{location.name}"}
+        return {"id": name, "metrics": metrics, "report": f"/reports/{location.name}",
+                "video": f"/reports/{video}" if video else None, "video_error": self.video_error}
 
 
 def lite_report(summary, policy):
@@ -150,6 +190,7 @@ def lite_report(summary, policy):
     values = "".join(row(key, result["value"] if result["value"] is not None else result["status"],
                          result["unit"], result["reason"] or "") for key, result in metrics["episode"].items())
     video = (f'<video controls muted playsinline style="width:100%" src="{show(summary["video"])}"></video>'
+             f'<a href="{show(summary["video"])}" download>Download MP4</a>'
              if summary["video"] else "")
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
