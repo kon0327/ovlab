@@ -88,6 +88,7 @@ def lease_gpus(environment, *, count=1, data_root=None, timeout=None):
     directory = Path(root).expanduser().resolve() / ".gpu-leases" / host
     directory.mkdir(parents=True, exist_ok=True)
     deadline = None if timeout is None else time.monotonic() + timeout
+    waiting = False
     while True:
         with ExitStack() as locks:
             selected = []
@@ -101,8 +102,18 @@ def lease_gpus(environment, *, count=1, data_root=None, timeout=None):
                     continue
                 selected.append(selector)
                 if len(selected) == count:
+                    if waiting:
+                        from .workflow_events import gpu_event
+                        gpu_event(environment, "gpu_acquired")
+                    if "OVLAB_REQUIRE_FREE_GIB" in environment:
+                        from .workflow_targets import check_vram
+                        check_vram(str(index), float(environment["OVLAB_REQUIRE_FREE_GIB"]))
                     yield tuple(selected)
                     return
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError(f"timed out waiting for {count} GPUs from pool {pool}")
+        if not waiting:
+            from .workflow_events import gpu_event
+            gpu_event(environment, "waiting_for_gpu")
+            waiting = True
         time.sleep(0.1)

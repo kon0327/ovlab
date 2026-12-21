@@ -10,9 +10,12 @@ from . import shared
 def register(commands):
     editor = commands.add_parser(
         "editor", help="open the visual workflow editor in a browser",
-        description="Open the local Workflow Studio in the default browser. No server or Docker image is needed.",
+        description="Open Workflow Studio in the default browser. Use --serve for local planning and execution.",
     )
     editor.set_defaults(handler=_editor)
+    editor.add_argument("--serve", action="store_true", help="enable live planning and supervised execution")
+    editor.add_argument("--port", type=int, default=0, help="loopback port (default: automatically assigned)")
+    editor.add_argument("--no-open", action="store_true", help="print the Studio URL without opening a browser")
     shared.output_options(editor)
 
     doctor = commands.add_parser("doctor", help="diagnose host deployment readiness without changing files")
@@ -38,6 +41,12 @@ def register(commands):
 
 
 def _editor(args):
+    if args.serve:
+        from ..workflow_server import serve
+        return serve(shared.repository_root(), port=args.port, open_browser=not args.no_open)
+    if args.port or args.no_open:
+        from ..command_protocol import CliUsageError
+        raise CliUsageError("--port and --no-open require --serve")
     from ..workflow_editor import open_workflow_editor
     return open_workflow_editor(shared.repository_root())
 

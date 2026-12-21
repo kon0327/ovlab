@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -130,10 +131,187 @@ def test_offline_default_export_uses_its_own_training_checkpoint(page, tmp_path)
     assert plan['steps'] == [{'node': '', 'phase': 'train'}, {'node': 'evaluate-checkpoint', 'phase': 'evaluate'}]
 
 
+def test_block_comparison_preserves_handoffs_and_shared_benchmark(page, tmp_path):
+    assert page.locator('#tab-blocks').get_attribute('aria-selected') == 'true'
+    assert page.locator('#run').is_disabled()
+    before = document(page)
+    page.click('#compare')
+    assert page.locator('.model-block').count() == 2
+    edit(page, '#blocks [data-number="rollouts_per_task"]', 3)
+    plan = export_plan(page, tmp_path)
+    assert plan['execution']['max_workers'] == 1
+    assert [s['node'] for s in plan['steps'] if s['phase'] == 'train'] == ['model-1', 'model-2']
+    for row in plan['nodes']:
+        if 'evaluate' in row['execute']:
+            config = row['configuration']['evaluate']
+            assert row['path'].startswith(config['checkpoint_from'] + '/')
+            assert config['compatibility']['episodes'] == 3
+    page.click('#undo')
+    page.click('#undo')
+    assert document(page) == before
+
+
+def test_precision_sweep_and_layout_stay_separate(page, tmp_path):
+    page.select_option('#preset', 'examples/experiments/openvla-eval.yaml')
+    before = document(page)
+    with page.expect_download() as save:
+        page.click('#save-layout')
+    assert save.value.suggested_filename.endswith('.studio.json')
+    assert document(page) == before
+    page.click('.sweep summary')
+    page.click('[data-sweep]')
+    assert page.locator('.model-block').count() == 3
+    plan = export_plan(page, tmp_path)
+    assert [row['configuration']['evaluate']['component_documents']['policy']['document']
+            ['settings']['runtime']['quantization'] for row in plan['nodes'][1:]] == ['none', '8bit', '4bit']
+    assert plan['execution']['max_workers'] == 1
+
+
+def test_rebuild_openvla_from_blocks_matches_entire_plan(page, tmp_path):
+    page.select_option('#blocks [data-model]', 'plugin://openvla/policy/lora.yaml')
+    for mode in ('8bit', 'none'):
+        page.select_option('#blocks [data-quant]', mode)
+    for count, tasks in ((2, '0,1'), (1, '0')):
+        edit(page, '#blocks [data-number="rollouts_per_task"]', count)
+        edit(page, '#blocks [data-tasks]', tasks)
+    actual = export_plan(page, tmp_path)
+    expected = _planner().plan('openvla-eval')
+    assert actual == {**expected, 'spec': actual['spec']}
+
+
+def test_model_change_reselects_the_declared_observation_and_adapter(page, tmp_path):
+    models = '#blocks [data-model]'
+    page.select_option(models, 'plugin://openvla-oft/policy/default.yaml')
+    expected = _planner().plan('openvla-oft-eval')
+    actual = export_plan(page, tmp_path)
+    assert actual == {**expected, 'spec': actual['spec']}
+    page.select_option(models, 'plugin://openvla-quic/policy/default.yaml')
+    result = export_plan(page, tmp_path)
+    assert result['steps'] == _planner().plan('plugin-pipeline-smoke')['steps']
+    assert result['nodes'][1]['configuration']['evaluate']['checkpoint_from'] == ''
+
+
+def test_model_change_preserves_custom_workflow_and_benchmark(page):
+    edit(page, '[data-field="name"]', 'Custom evaluation')
+    edit(page, '#blocks [data-tasks]', '2,3')
+    before = document(page)
+    page.select_option('#blocks [data-model]', 'plugin://openvla/policy/lora.yaml')
+    after = document(page)
+    assert (after['id'], after['name']) == (before['id'], before['name'])
+    assert after['config']['evaluate']['patch']['experiment']['tags'] == ['openvla', 'smoke']
+    assert page.locator('#blocks [data-tasks]').input_value() == '2,3'
+    page.click('#undo')
+    assert document(page) == before
+
+
+@pytest.fixture
+def connected(browser, tmp_path):
+    from ovlab_benchctl.workflow_server import Studio
+    environment = {'OVLAB_EXTENSION_REGISTRY': str(ROOT / 'plugins/registry.json'),
+                   'OVLAB_DATA_ROOT': str(tmp_path)}
+    with Studio(ROOT, environment=environment) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        context = browser.new_context()
+        try:
+            page = context.new_page()
+            yield page, server
+        finally:
+            context.close()
+            server.shutdown()
+            thread.join()
+
+
+def connect(page, server):
+    page.goto(server.origin + '/#' + server.token)
+    page.locator('#run:enabled').wait_for()
+    assert '#' not in page.url
+
+
+def test_connected_planning_requires_confirmation_and_preserves_yaml(connected, monkeypatch):
+    page, server = connected
+    received = []
+
+    def capture(plan, **kwargs):
+        received.append((plan, kwargs))
+        return {'job_id': 'a' * 32}
+
+    monkeypatch.setattr(server.jobs, 'start', capture)
+    connect(page, server)
+    page.click('#run')
+    page.locator('#start-run:enabled').wait_for()
+    assert 'template' in page.locator('#run-plan').inner_text()
+    assert not received
+    with page.expect_response('**/api/start') as response:
+        page.click('#start-run')
+    assert response.value.ok
+    plan, options = received[0]
+    assert options['studio'] is True and options['document'] == document(page)
+    assert plan['nodes'] == _planner().plan('plugin-pipeline-smoke')['nodes']
+
+
+def test_blocks_reject_incompatible_observation_and_insufficient_vram(connected, tmp_path, monkeypatch):
+    page, server = connected
+    target = ROOT / 'examples/targets/workstation.yaml'
+    monkeypatch.setattr('ovlab_benchctl.workflow_server.target_files', lambda root: {'workstation': target})
+    # Exercise the actual admission check without requiring an NVIDIA device on CI.
+    probe = tmp_path / 'nvidia-smi'
+    probe.write_text('#!/bin/sh\necho 16384\n')
+    probe.chmod(0o700)
+    monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
+    connect(page, server)
+    page.select_option('#blocks [data-model]', 'plugin://openvla-oft/policy/default.yaml')
+    page.select_option('#blocks [data-observation]', '-2')
+    page.click('#run')
+    page.locator('#run-error:not(:empty)').wait_for()
+    assert page.locator('#start-run').is_disabled()
+    page.keyboard.press('Escape')
+    page.locator('#blocks svg g.bad').wait_for(state='attached')
+    assert 'proprioception' in page.locator('.wire-label.bad').inner_text()
+    page.select_option('#blocks [data-model]', 'plugin://openvla/policy/lora.yaml')
+    original = document(page)
+    page.select_option('#blocks [data-target]', 'workstation')
+    assert document(page) == original
+    page.click('#run')
+    page.locator('#start-run:enabled').wait_for()
+    expected = _planner().plan('openvla-eval')['nodes'][0]['configuration']['evaluate']
+    assert expected['compatibility']['scientific_config_hash'] in page.locator('#run-plan').inner_text()
+    page.locator('#blocks svg g.good').wait_for(state='attached')
+    with page.expect_response('**/api/start') as response:
+        page.click('#start-run')
+    assert response.value.status == 400
+    page.locator('#run-error:not(:empty)').wait_for()
+    assert '16.000 GiB free, requires 18 GiB' in page.locator('#run-error').inner_text()
+    assert page.locator('#start-run').is_disabled()
+    assert not server.jobs.list() and not server.jobs.runs.exists()
+
+
+def test_unsupported_pair_stays_editable_in_blocks(connected):
+    page, server = connected
+    server.catalog['slots']['plugin:policy:openvla/lora']['quantization'] = ['none', '8bit']
+    connect(page, server)
+    page.select_option('#blocks [data-model]', 'plugin://openvla/policy/lora.yaml')
+    assert page.locator('#blocks [data-quant] option').all_text_contents() == ['none', '8bit']
+    page.select_option('#blocks [data-component-ref="benchmark"]', 'ovlab://benchmarks/mock.yaml')
+    assert page.locator('#tab-blocks').get_attribute('aria-selected') == 'true'
+    page.click('#run')
+    page.locator('#run-error:not(:empty)').wait_for(timeout=10000)
+    assert page.locator('#start-run').is_disabled()
+    page.keyboard.press('Escape')
+    assert 'mock' in page.locator('.wire-label.bad').inner_text()
+    assert not server.jobs.list()
+    page.click('#undo')
+    page.click('#run')
+    page.locator('#start-run:enabled').wait_for()
+    assert 'compatible' in page.locator('#run-plan').inner_text()
+
+
 def test_graphical_build_rename_move_undo_and_export_keep_handoff(page, tmp_path):
     page.get_by_role('button', name='New', exact=True).click()
     page.get_by_role('button', name='Add child node', exact=True).first.click()
     page.locator('[data-template="handoff"]').click()
+    assert page.locator('#tab-blocks').is_disabled()
+    assert page.locator('#view-builder').is_visible()
     edit(page, '#node-id', 'adaptation')
     assert document(page)['children'][0]['children'][0]['config']['evaluate']['checkpoint_from'] == 'adaptation'
     choose(page, '')

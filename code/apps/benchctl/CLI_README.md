@@ -9,7 +9,8 @@ after installing `ovlab-benchctl`. Use `--help` on any command for its options.
 
 | Command | Responsibility |
 | --- | --- |
-| `editor` | Open the local visual workflow editor. |
+| `editor` | Open Workflow Studio offline or use `--serve` for local execution. |
+| `jobs` | List, inspect, follow logs for and cancel detached workflows. |
 | `doctor` | Diagnose host, Docker and optional experiment readiness without changing files. |
 | `plugin` | Register, inspect, check, sync and build plugin projects. |
 | `config` | Validate or resolve composed configurations. |
@@ -132,6 +133,47 @@ Evaluation uses a validated, hashed configuration bundle shared by policy and
 benchmark containers. User YAML edits normally do not require rebuilding images;
 packaged code, source revisions and locked dependencies do. Containers and private
 RPC volumes are removed after an evaluation; canonical run data remains.
+
+## Workflow Studio and detached local jobs
+
+```bash
+./ovlab editor --serve
+./ovlab editor --serve --no-open --port 8766
+./ovlab run openvla-eval --target examples/targets/workstation.yaml --plan --json
+./ovlab run openvla-eval --target examples/targets/workstation.yaml --detach
+./ovlab jobs list
+./ovlab jobs status JOB_ID
+./ovlab jobs logs JOB_ID --lines 50
+./ovlab jobs cancel JOB_ID
+./ovlab run --resume EXPERIMENT_ID --detach
+```
+
+The server binds to `127.0.0.1` and prints a private URL. Keep the token in
+that URL private. Closing the tab or stopping the server leaves the supervisor
+running. Start Studio again with the same checkout, registry and runs directory
+to reconnect. Each user can run one Studio job per runs directory at a time.
+The CLI can also inspect jobs started outside Studio. Use the job ID for
+monitoring and cancellation, and the experiment ID to resume. Job records
+and log tails live in a private `.ovlab-jobs-*` directory beside the runs
+directory. Linux cancellation verifies the supervisor process before sending
+SIGINT. The workflow retains its evidence and records progress in
+`.experiment/events.jsonl`.
+
+The CLI accepts a target path or a name from `configs/targets/`. Studio accepts
+names only. Copy a suitable [example](../../../examples/targets/) under that
+directory and keep its filename stem equal to its `id`. Configure machine paths
+on disk. A local target selects Compose or independent engines, role bindings,
+an optional local profile and optionally one GPU index or UUID. A managed TCP
+endpoint on `127.0.0.1` accepts `port: auto`. The chosen port is allocated at
+launch. Training uses the configured artifact catalog for Apptainer and Docker
+otherwise. A conflicting training engine is refused.
+
+Leave `deployment.execution` and `deployment.backend` out of a targeted experiment.
+Use either `--gpu-pool` or `--target`. Resume reuses the saved target.
+The target contributes to execution provenance and leaves scientific identity
+unchanged. With `vram.require_free_gib`, OVLAB queries `nvidia-smi` before
+launch and checks again when acquiring the GPU. This is a point-in-time check.
+It neither reserves memory nor enforces a cap.
 
 ## Resume a workflow and distribute evaluation
 

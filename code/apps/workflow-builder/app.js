@@ -1,20 +1,24 @@
-(function () {
+(async function () {
   'use strict';
-  const C = window.OVLABBuilder, catalog = window.OVLAB_BUILDER_CATALOG;
+  const C = window.OVLABBuilder, live = window.OVLABRun, B = window.OVLABBlocks;
+  let catalog;
+  try { catalog = await live.open(); }
+  catch (error) { document.body.textContent = 'Could not open Studio. Reopen the link printed by ovlab editor. ' + error.message; return; }
   const $ = selector => document.querySelector(selector);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
   const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
   if (!catalog || !C || !window.OVLABStudioDOM) { document.body.innerHTML = '<p class="fatal-error">Builder files are missing. Keep all editor files together and run python deploy/scripts/build-workflow-catalog.py from the repository.</p>'; return; }
-  const storageKey = catalog.private ? `ovlab.workflow-studio.private.${catalog.source_sha256}` : 'ovlab.workflow-studio.v1';
+  const storageKey = live.state.online ? `ovlab.workflow-studio.live.${catalog.source_sha256}` :
+    catalog.private ? `ovlab.workflow-studio.private.${catalog.source_sha256}` : 'ovlab.workflow-studio.v1';
   const own = C.own;
   const methodLabel = method => String(method || '').replace(/_/g, ' ');
-  let workflow, selected = '', view = 'builder', zoom = 1, analysis, sourceDirty = false, toastTimer;
+  let workflow, selected = '', view = 'blocks', zoom = 1, analysis, sourceDirty = false, toastTimer;
   let advancedDraft = null, advancedError = '', restored = false, storageAvailable = true;
   const history = [], future = [];
   const blank = () => ({schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'new-experiment', name: 'New experiment', reporting: {config: catalog.reports?.[0]?.ref || ''}, execution: {max_workers: 1}, children: []});
   const defaultPreset = catalog.workflows.find(item => C.flatten(item.document).some(node => (node.node.execute || []).includes('train'))) || catalog.workflows[0];
   function phaseConfiguration(state, phase) {
-    const keys = phase === 'train' ? ['profile', 'patch'] : ['profile', 'patch', 'component_patches', 'checkpoint_from'];
+    const keys = phase === 'train' ? ['profile', 'patch'] : ['profile', 'patch', 'component_patches', 'checkpoint_from', 'checkpoint'];
     return Object.fromEntries(keys.filter(key => own(state, key)).map(key => [key, C.clone(state[key])]));
   }
   function referenceConfigurations(phase) {
@@ -87,7 +91,7 @@
     if (!result.entries.length) throw new Error(result.issues.find(item => item.severity === 'error')?.message || 'Import an OVLAB workflow YAML or JSON document.');
     if ((history.length || hasDraft() || restored) && !await confirmAction('Replace this workflow?', 'Your current workflow and any unapplied draft can be restored with Undo. Export first to keep a separate file.', 'Replace workflow')) return;
     change(() => { workflow = C.clone(document); selected = ''; }, 'replace'); restored = false;
-    view = 'builder'; render(); requestAnimationFrame(() => fitCanvas(false)); toast(message);
+    view = 'blocks'; render(); requestAnimationFrame(() => fitCanvas(false)); toast(message);
   }
   const phasePills = node => (node.execute || []).map(phase => `<span class="pill ${phase}">${phase === 'train' ? 'Train' : 'Evaluate'}</span>`).join('') || '<span class="pill group">Group only</span>';
 
@@ -118,9 +122,11 @@
         const precision = resolved.components.policy?.settings.runtime?.quantization || 'native';
         subtitle += phase === 'train' ? ` · ${resolved.document.training.max_steps} optimizer steps` : ` · ${resolved.components.protocol?.execution.rollouts_per_task} episode(s) · ${precision === 'none' ? 'full' : precision}`;
       }
-      const bound = phases.includes('evaluate') && own(item.state.evaluate, 'checkpoint_from');
+      const evaluation = item.state.evaluate;
+      const bound = phases.includes('evaluate') && (evaluation?.checkpoint ||
+        (own(evaluation, 'checkpoint_from') && (evaluation.checkpoint_from || '<root>') + ':train'));
       const count = item.node.children?.length;
-      return `<button class="node-card${item.path === selected ? ' selected' : ''}${analysis.issues.some(issue => issue.path === item.path && issue.severity === 'error') ? ' error' : ''}" data-select="${esc(item.path)}" style="left:${point.x}px;top:${point.y}px" aria-label="Select ${esc(item.node.name || item.node.id)}" title="${esc((item.path || '<root>') + '\n' + (item.node.name || item.node.id))}"><span class="node-top"><span class="node-icon ${phase === 'train' ? 'train-icon' : phase === 'evaluate' ? 'eval-icon' : ''}">${phase === 'train' ? 'T' : phase === 'evaluate' ? 'E' : '▦'}</span><span class="node-title">${esc(item.node.name || item.node.id)}</span></span><span class="node-subtitle">${esc(subtitle)}</span><span class="node-bottom">${phasePills(item.node)}<span class="node-count-label">${count ? count + (count === 1 ? ' child' : ' children') : 'leaf'}</span></span>${bound ? `<span class="node-binding" title="Uses the finalized training checkpoint">↳ ${esc((item.state.evaluate.checkpoint_from || '<root>') + ':train')}</span>` : ''}</button>`;
+      return `<button class="node-card${item.path === selected ? ' selected' : ''}${analysis.issues.some(issue => issue.path === item.path && issue.severity === 'error') ? ' error' : ''}" data-select="${esc(item.path)}" style="left:${point.x}px;top:${point.y}px" aria-label="Select ${esc(item.node.name || item.node.id)}" title="${esc((item.path || '<root>') + '\n' + (item.node.name || item.node.id))}"><span class="node-top"><span class="node-icon ${phase === 'train' ? 'train-icon' : phase === 'evaluate' ? 'eval-icon' : ''}">${phase === 'train' ? 'T' : phase === 'evaluate' ? 'E' : '▦'}</span><span class="node-title">${esc(item.node.name || item.node.id)}</span></span><span class="node-subtitle">${esc(subtitle)}</span><span class="node-bottom">${phasePills(item.node)}<span class="node-count-label">${count ? count + (count === 1 ? ' child' : ' children') : 'leaf'}</span></span>${bound ? `<span class="node-binding" title="Uses the finalized training checkpoint">↳ ${esc(bound)}</span>` : ''}</button>`;
     }).join('');
     $('#canvas').style.width = Math.max(width * zoom, $('#canvas-scroll').clientWidth - 40) + 'px';
     $('#canvas').style.height = Math.max(height * zoom, $('#canvas-scroll').clientHeight - 40) + 'px';
@@ -177,7 +183,11 @@
     if (resolved && !resolved.unavailable) {
       const {document: doc, components} = resolved, policy = components.policy, method = C.family(resolved, 'evaluate');
       body += `<div class="profile-info"><strong>${esc(methodLabel(method))}</strong> · ${esc(policy?.settings?.checkpoint_id || 'mock policy')}<br>${esc(doc.deployment ? doc.deployment.profile + ' deployment · ' + (doc.deployment.execution_profile || doc.deployment.renderer || resolved.benchmarkPlugin?.default_execution_profile || 'benchmark default') : 'Native mock evaluation')}</div>`;
-      body += '<div class="field"><label for="checkpoint-source">Checkpoint source</label><select id="checkpoint-source" data-checkpoint><option value="__inherit__" ' + (!own(local, 'checkpoint_from') ? 'selected' : '') + '>' + esc(own(inherited, 'checkpoint_from') ? 'Inherit · ' + (inherited.checkpoint_from || '<root>') + ':train' : 'Configured policy checkpoint') + '</option>';
+      const sourceLabel = inherited?.checkpoint || (own(inherited, 'checkpoint_from') ? (inherited.checkpoint_from || '<root>') + ':train' : '');
+      body += '<div class="field"><label for="checkpoint-source">Checkpoint source</label><select id="checkpoint-source" data-checkpoint><option value="__inherit__" ' + (!own(local, 'checkpoint_from') && !local?.checkpoint ? 'selected' : '') + '>' + esc(sourceLabel ? 'Inherit · ' + sourceLabel : 'Configured policy checkpoint') + '</option>';
+      const saved = new Set(live.state.checkpoints.map(row => row.checkpoint_id));
+      if (local?.checkpoint) saved.add(local.checkpoint);
+      for (const id of saved) body += `<option value="saved:${esc(id)}" ${local?.checkpoint === id ? 'selected' : ''}>${esc(id)}</option>`;
       body += analysis.entries.filter(node => (node.node.execute || []).includes('train')).map(source => {
         const sourceMethod = C.family(C.resolve(source, 'train', catalog), 'train');
         const compatible = C.bindingCompatible(C.resolve(source, 'train', catalog), resolved);
@@ -187,7 +197,8 @@
       body += '</select><small>Training sources add a dependency and use their finalized output. Configured checkpoints use the policy settings.</small></div>';
       if (own(inherited, 'checkpoint_from') && !own(local, 'checkpoint_from')) body += `<p class="inheritance-note">Binding inherited from <button class="text-button" data-select="${esc(item.state.evaluate.checkpointSource)}">${esc(item.state.evaluate.checkpointSource || '<root>')}</button>. Edit that node to remove the binding, or choose another training source here.</p>`;
       const quantization = policy?.settings?.runtime?.quantization;
-      if (quantization !== undefined) body += selectField('Inference quantization', 'config.evaluate.component_patches.policy.settings.runtime.quantization', quantization, (resolved.plugin?.deployment?.quantization || [quantization]).map(value => [value, value === 'none' ? 'Full precision' : value]));
+      const modes = catalog.slots?.[resolved.plugin?.provider_ref]?.quantization || resolved.plugin?.deployment?.quantization;
+      if (quantization !== undefined) body += selectField('Inference quantization', 'config.evaluate.component_patches.policy.settings.runtime.quantization', quantization, (modes || [quantization]).map(value => [value, value === 'none' ? 'Full precision' : value]));
       const benchmark = components.benchmark, protocol = components.protocol;
       if (resolved.benchmarkPlugin?.authoring?.task_selection?.format === 'indices') body += field('Evaluation task indices', 'config.evaluate.component_patches.benchmark.settings.task_indices', benchmark.settings.task_indices, {hint: 'Comma-separated task indices, e.g. 0, 1. Use all for the entire suite.'}) + '<div class="task-shortcuts"><button data-eval-tasks="0">Task 0</button><button data-eval-tasks="0,1">First 2</button><button data-eval-tasks="all">All tasks</button></div>';
       body += '<div class="field-row">' + field('Episodes per task', 'config.evaluate.component_patches.protocol.execution.rollouts_per_task', protocol?.execution?.rollouts_per_task, {type: 'number', min: 1, step: 1, integer: true}) + field('Max. episode steps', 'config.evaluate.component_patches.protocol.execution.maximum_episode_steps', protocol?.execution?.maximum_episode_steps, {type: 'number', min: 1, step: 1, integer: true}) + '</div>';
@@ -200,7 +211,7 @@
         body += `<div class="field"><label for="component-${kind}">${esc(kind[0].toUpperCase() + kind.slice(1))} component</label><select id="component-${kind}" data-component="${kind}"><option value="__inherit__" ${!current ? 'selected' : ''}>From profile / parent</option>${options(candidates, current, option => option.ref)}</select><small class="effective">${esc(doc.components[kind])}</small></div>`;
       }
       const identity = resolved.plugin?.capabilities?.checkpoint_binding?.adapter_identity;
-      if (identity && !own(item.state.evaluate, 'checkpoint_from')) {
+      if (identity && !own(item.state.evaluate, 'checkpoint_from') && !item.state.evaluate.checkpoint) {
         body += '<div class="profile-info">Select a training checkpoint above, or configure an existing adapter and its hashes below.</div>';
         for (const key of [identity.path, ...identity.hashes]) body += field(key.replace(/_/g, ' '), 'config.evaluate.component_patches.policy.settings.' + identity.settings_path + '.' + key, C.get(policy.settings, identity.settings_path + '.' + key));
       }
@@ -217,7 +228,7 @@
     if (item.parent !== null) html += `<div class="field"><label for="node-parent">Parent node</label><select id="node-parent" data-parent>${options(analysis.entries.filter(other => other.path !== item.path && !other.path.startsWith(item.path + '/')).map(other => ({ref: other.path, label: other.path || '<root>'})), item.parent)}</select></div><div class="button-row"><button class="button small" data-action="up">↑ Move up</button><button class="button small" data-action="down">↓ Move down</button></div>`;
     else {
       html += field('Concurrent workers', 'execution.max_workers', catalog.execution.default_workers, {type: 'number', integer: true, min: 1, step: 1, hint: `1 = sequential. Maximum ${catalog.execution.max_workers}. This controls concurrent phases. GPU requests are separate.`});
-      html += field('Report module configuration', 'reporting.config', '', {hint: 'Explicit module:// reference or a local report configuration. Presentation does not change scientific identity.'});
+      html += field('Report module configuration', 'reporting.config', '', {hint: live.state.online ? 'Use a registered module:// report from the catalog.' : 'Explicit module:// reference or a local report configuration. Presentation does not change scientific identity.'});
     }
     html += '</section><section class="inspector-section" data-inspector-key="execution"><h3>Execute at this node</h3><div class="execution-switches">' + C.PHASES.map(phase => `<label class="phase-toggle"><input type="checkbox" data-execute="${phase}" ${(node.execute || []).includes(phase) ? 'checked' : ''}>${phase === 'train' ? 'Train' : 'Evaluate'}</label>`).join('') + `</div><p class="execution-hint">${(node.execute || []).length ? 'Enabled phases create runs at this node, even when children execute too.' : 'Group only. Settings below are inherited by children without creating a run here.'}</p></section>`;
     html += renderTraining(item) + renderEvaluation(item);
@@ -244,17 +255,17 @@
           if (Number.isInteger(row.gpuCount)) settings += ` · GPU request: ${row.gpuCount}`;
           settings += `<small>${esc(profile.dataset.ref)}${profile.dataset.partition?.groups ? ' · ' + profile.dataset.partition.groups.length + ' task groups' : ''}</small>`;
         } else {
-          const components = row.resolved.components, taskSet = components.benchmark?.settings?.task_indices;
+          const components = row.resolved.components, taskSet = components.benchmark?.settings?.task_indices ?? components.benchmark?.settings?.task_ids;
           const tasks = Array.isArray(taskSet) ? taskSet.join(', ') : taskSet || 'all';
           const precision = components.policy?.settings.runtime?.quantization || 'native';
-          settings = `${esc(components.benchmark?.settings?.suite || 'mock')} · tasks ${esc(tasks)}<small>${esc(components.protocol?.execution?.rollouts_per_task)} episode(s) · ${esc(components.protocol?.execution?.maximum_episode_steps)} max. steps · ${esc(precision === 'none' ? 'full precision' : precision)}</small>`;
+          settings = `${esc(components.benchmark?.settings?.suite || components.benchmark?.type || 'benchmark')} · tasks ${esc(tasks)}<small>${esc(components.protocol?.execution?.rollouts_per_task)} episode(s) · ${esc(components.protocol?.execution?.maximum_episode_steps)} max. steps · ${esc(precision === 'none' ? 'full precision' : precision)}</small>`;
         }
       }
       const attention = row.blocked || errors.some(issue => issue.path === row.path);
-      return `<tr class="${attention ? 'plan-attention' : ''}"><td>${row.blocked ? '—' : String(index + 1).padStart(2, '0')}</td><td><button data-select="${esc(row.path)}">${esc(row.path || '<root>')}</button><small title="${esc(row.resolved?.source?.ref || row.resolved?.reference)}">${esc((row.resolved?.source?.ref || row.resolved?.reference || 'Profile missing').split('/').at(-1))}</small>${row.blocked ? '<span class="pill train">Blocked by dependencies</span>' : ''}</td><td><span class="pill ${row.phase}">${row.phase === 'train' ? 'Train' : 'Evaluate'}</span></td><td>${settings}</td><td>${row.checkpoint !== undefined ? '<span class="pill bound">' + esc((row.checkpoint || '<root>') + ':train') + '</span>' : '<span class="muted">' + (row.phase === 'train' ? 'Final training output' : 'Policy checkpoint') + '</span>'}${row.dependencies.size ? `<small>After: ${[...row.dependencies].map(key => { const [path, phase] = JSON.parse(key); return esc((path || '<root>') + ':' + phase); }).join(', ')}</small>` : ''}</td></tr>`;
+      return `<tr class="${attention ? 'plan-attention' : ''}"><td>${row.blocked ? '—' : String(index + 1).padStart(2, '0')}</td><td><button data-select="${esc(row.path)}">${esc(row.path || '<root>')}</button><small title="${esc(row.resolved?.source?.ref || row.resolved?.reference)}">${esc((row.resolved?.source?.ref || row.resolved?.reference || 'Profile missing').split('/').at(-1))}</small>${row.blocked ? '<span class="pill train">Blocked by dependencies</span>' : ''}</td><td><span class="pill ${row.phase}">${row.phase === 'train' ? 'Train' : 'Evaluate'}</span></td><td>${settings}</td><td>${row.checkpoint !== undefined ? '<span class="pill bound">' + esc((row.checkpoint || '<root>') + ':train') + '</span>' : '<span class="muted">' + (row.phase === 'train' ? 'Final training output' : esc(row.resolved?.state?.checkpoint || 'Policy checkpoint')) + '</span>'}${row.dependencies.size ? `<small>After: ${[...row.dependencies].map(key => { const [path, phase] = JSON.parse(key); return esc((path || '<root>') + ':' + phase); }).join(', ')}</small>` : ''}</td></tr>`;
     }).join('');
     const table = rows.length ? `<div class="plan-scroll"><table class="plan-table"><thead><tr><th scope="col">#</th><th scope="col">Node / profile</th><th scope="col">Phase</th><th scope="col">Settings</th><th scope="col">Checkpoint / ordering</th></tr></thead><tbody>${tableRows}</tbody></table></div>` : '<div class="empty-state"><strong>No phases configured yet</strong><p>Add a training or evaluation node, or enable a phase in the inspector.</p><button class="button primary small" data-action="add-child">Add a node</button></div>';
-    window.OVLABStudioDOM.render($('#view-plan'), header + (errors.length ? '<p class="plan-warning">Preview only. Resolve the configuration errors before this workflow can run. Blocked phases remain visible below.</p>' : '') + table + `<div class="command-box">Export YAML into <code>experiments/workflows/</code>, then validate with the actual resolver:<br><code>ovlab run experiments/workflows/${esc(workflow.id)}.yaml --plan</code><br>Model, dataset and GPU availability are checked when the experiment starts.</div>`);
+    window.OVLABStudioDOM.render($('#view-plan'), header + (errors.length ? '<p class="plan-warning">Preview only. Resolve the configuration errors before this workflow can run. Blocked phases remain visible below.</p>' : '') + table + `<div class="command-box">Export YAML into <code>experiments/workflows/</code> and check it with the CLI.<br><code>${esc($('#copy-command').textContent)}</code><br>Model, dataset and GPU availability are checked when the experiment starts.</div>`);
   }
   function renderIssues() {
     const errors = analysis.issues.filter(issue => issue.severity === 'error'), warnings = analysis.issues.filter(issue => issue.severity === 'warning');
@@ -288,6 +299,7 @@
     const advanced = $('#advanced-config');
     if (advanced) advanced.readOnly = sourceDirty || (!!advancedDraft && !owned);
     renderIssues();
+    run.sync();
   }
   function discardDraft() {
     sourceDirty = false; advancedDraft = null; advancedError = '';
@@ -313,11 +325,17 @@
     $('#workflow-counts').innerHTML = `<span class="metric"><strong>${trains}</strong>training</span><span class="metric"><strong>${evaluations}</strong>evaluation</span>`;
     $('#plan-count').textContent = analysis.phaseCount;
     $('#undo').disabled = !history.length; $('#redo').disabled = !future.length;
-    $('#copy-command').textContent = `ovlab run experiments/workflows/${workflow.id}.yaml --plan`;
+    const target = live.state.target ? ' --target ' + live.state.target : '';
+    $('#copy-command').textContent = `ovlab run experiments/workflows/${workflow.id}.yaml${target} --plan`;
+    const list = B.project(workflow, catalog);
+    if (!list && view === 'blocks') view = 'builder';
+    $('#tab-blocks').disabled = !list;
+    $('#tab-blocks').title = list ? 'Edit shared benchmark and model settings' : 'Use Builder to preserve this workflow’s structure';
     renderOutline(); renderCanvas(); renderInspector(); renderPlan(); renderDraftState();
     if (!sourceDirty) $('#yaml-source').value = C.dumpYaml(workflow);
     for (const button of document.querySelectorAll('[data-view]')) { button.setAttribute('aria-selected', String(button.dataset.view === view)); button.tabIndex = button.dataset.view === view ? 0 : -1; }
-    for (const name of ['builder', 'plan', 'yaml']) $('#view-' + name).hidden = name !== view;
+    for (const name of ['blocks', 'builder', 'plan', 'yaml']) $('#view-' + name).hidden = name !== view;
+    if (view === 'blocks') blocks.render(list);
   }
   function revealSelected() {
     if (view !== 'builder') return;
@@ -360,6 +378,7 @@
           if (choice) {
             node.config.evaluate = C.clone(choice.config);
             delete node.config.evaluate.checkpoint_from;
+            delete node.config.evaluate.checkpoint;
             if (source && C.bindingCompatible(trained, choice.resolved)) node.config.evaluate.checkpoint_from = source.path;
           }
         }
@@ -368,6 +387,7 @@
         const choice = evaluationFor(training);
         const evaluate = choice ? C.clone(choice.config) : {};
         delete evaluate.checkpoint_from;
+        delete evaluate.checkpoint;
         if (choice && C.bindingCompatible(training, choice.resolved)) evaluate.checkpoint_from = path;
         node.children = [{id: 'evaluate-checkpoint', name: 'Evaluate finalized checkpoint', execute: ['evaluate'], config: {evaluate}}];
       }
@@ -436,7 +456,13 @@
     if (target.matches('[data-execute]')) { change(() => { const phases = new Set(node.execute || []); target.checked ? phases.add(target.dataset.execute) : phases.delete(target.dataset.execute); node.execute = C.PHASES.filter(phase => phases.has(phase)); }); return; }
     if (target.matches('[data-profile]')) { change(() => C.set(node, 'config.' + target.dataset.profile + '.profile', target.value === '__inherit__' ? undefined : target.value)); return; }
     if (target.matches('[data-component]')) { change(() => C.set(node, 'config.evaluate.patch.components.' + target.dataset.component, target.value === '__inherit__' ? undefined : target.value)); return; }
-    if (target.matches('[data-checkpoint]')) { change(() => C.set(node, 'config.evaluate.checkpoint_from', target.value === '__inherit__' ? undefined : target.value.slice(5))); return; }
+    if (target.matches('[data-checkpoint]')) {
+      change(() => {
+        C.set(node, 'config.evaluate.checkpoint_from', target.value.startsWith('node:') ? target.value.slice(5) : undefined);
+        C.set(node, 'config.evaluate.checkpoint', target.value.startsWith('saved:') ? target.value.slice(6) : undefined);
+      });
+      return;
+    }
     if (target.matches('[data-select-field]')) { change(() => C.set(node, target.dataset.selectField, target.value === '__inherit__' ? undefined : target.value === 'true' ? true : target.value === 'false' ? false : target.value)); return; }
     if (target.matches('[data-train-task]')) {
       change(() => {
@@ -487,7 +513,7 @@
   });
   $('.workspace-tabs').addEventListener('keydown', event => {
     if (!event.target.matches('[role=tab]') || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault(); const tabs = [...document.querySelectorAll('[role=tab]')], current = tabs.indexOf(event.target);
+    event.preventDefault(); const tabs = [...document.querySelectorAll('[role=tab]:enabled')], current = tabs.indexOf(event.target);
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     tabs[next].click(); tabs[next].focus();
   });
@@ -557,9 +583,12 @@
   window.addEventListener('beforeunload', event => { if (!storageAvailable && (history.length || hasDraft())) { event.preventDefault(); event.returnValue = ''; } });
   $('#catalog-summary').textContent = `${catalog.private ? 'Private · ' : ''}${catalog.training.length} training · ${catalog.evaluation.length} evaluation profiles`;
   $('#catalog-info').addEventListener('click', () => {
-    $('#catalog-detail').innerHTML = `<p>${catalog.private ? 'Private bundle with local recipes. Keep these files private.' : 'Public examples from the pinned repository registry.'} ${catalog.training.length} training profiles, ${catalog.evaluation.length} evaluation profiles and ${Object.values(catalog.components).reduce((count, items) => count + items.length, 0)} reusable components.</p><p><strong>Supported:</strong> hierarchical groups, full and PEFT training, evaluation, declared inference quantization choices, task selection, inherited patches, checkpoint handoff, dependencies, YAML/JSON workflow import, YAML export and local undo/redo.</p><p>Model capabilities and checkpoint compatibility come from the registered plugin manifests. PTQ, QAT and training checkpoint inputs require the CLI.</p><p>Browser checks do not replace the full CLI schema validation and cannot inspect your GPU, dataset or model files.</p><div class="command-box">Refresh after repository configuration changes:<br><code>python deploy/scripts/build-workflow-catalog.py${catalog.private ? ' --private NEW_DIRECTORY' : ''}</code></div><p class="muted">Catalog identity: ${esc(catalog.source_sha256.slice(0, 16))}</p>${catalog.excluded.length ? '<p>Excluded unsupported examples:</p><ul>' + catalog.excluded.map(item => '<li>' + esc(item.ref) + '</li>').join('') + '</ul>' : ''}`;
+    $('#catalog-detail').innerHTML = `<p>${live.state.online ? 'Connected to the active local registry.' : catalog.private ? 'Private bundle with local recipes. Keep these files private.' : 'Public examples from the pinned repository registry.'} ${catalog.training.length} training profiles, ${catalog.evaluation.length} evaluation profiles and ${Object.values(catalog.components).reduce((count, items) => count + items.length, 0)} reusable components.</p><p><strong>Supported:</strong> hierarchical groups, full and PEFT training, evaluation, declared inference quantization choices, task selection, inherited patches, checkpoint handoff, dependencies, YAML/JSON workflow import, YAML export and local undo/redo.</p><p>Model capabilities and checkpoint compatibility come from the registered plugin manifests. PTQ, QAT and training checkpoint inputs require the CLI.</p><p>Browser checks do not replace the full CLI schema validation and cannot inspect your GPU, dataset or model files.</p><div class="command-box">Refresh after repository configuration changes:<br><code>python deploy/scripts/build-workflow-catalog.py${catalog.private ? ' --private NEW_DIRECTORY' : ''}</code></div><p class="muted">Catalog identity: ${esc(catalog.source_sha256.slice(0, 16))}</p>${catalog.excluded.length ? '<p>Excluded unsupported examples:</p><ul>' + catalog.excluded.map(item => '<li>' + esc(item.ref) + '</li>').join('') + '</ul>' : ''}`;
     $('#info-dialog').showModal();
   });
   window.OVLABStudio = {getDocument: () => C.clone(workflow), getAnalysis: () => C.analyze(workflow, catalog), load: document => replaceWorkflow(document, 'Workflow loaded.')};
+  const current = () => workflow;
+  const run = live.mount({esc, current, render, hasDraft, confirmAction});
+  const blocks = B.mount({catalog, current, change, esc, toast, select, replaceWorkflow, run, hasDraft});
   render(); persist(); requestAnimationFrame(() => fitCanvas(false));
 })();

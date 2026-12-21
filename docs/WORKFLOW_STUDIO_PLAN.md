@@ -1,8 +1,10 @@
 # Workflow Studio: build and run experiments from blocks
 
-Studio remains a plan. The initial baseline was `77d3fb8` on 2026-12-08.
-As of 2026-12-15 the CLI implements O3, O5b and the TCP path of O7.
-Studio controls for them are pending. See the [CLI guide](../code/apps/benchctl/CLI_README.md#resume-a-workflow-and-distribute-evaluation).
+The initial baseline was `77d3fb8` on 2026-12-08. The local implementation
+uses the current workflow scheduler, resume support, GPU leases and TCP workers.
+See the [implementation and qualification plan](WORKFLOW_STUDIO_IMPLEMENTATION.md)
+and [CLI guide](../code/apps/benchctl/CLI_README.md#workflow-studio-and-detached-local-jobs).
+Description and vision (in Czech): [WORKFLOW_STUDIO.md](WORKFLOW_STUDIO.md).
 
 ## 1. Goal
 

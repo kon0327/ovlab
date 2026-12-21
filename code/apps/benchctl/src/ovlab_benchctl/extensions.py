@@ -458,7 +458,7 @@ class ExtensionCatalog:
 
     def _validate_manifest(self, project, manifest, root):
         allowed = {"schema_version", "id", "category", "version", "description", "providers", "sources",
-                   "builds", "configs", "config_aliases", "capabilities", "training", "preparation"}
+                   "builds", "configs", "config_aliases", "capabilities", "training", "preparation", "studio"}
         if set(manifest) - allowed:
             raise ConfigSchemaError(f"extension {project} manifest contains unknown fields")
         if manifest.get("schema_version") != MANIFEST_SCHEMA or manifest.get("id") != project:
@@ -517,6 +517,21 @@ class ExtensionCatalog:
                     raise ConfigSchemaError(f"extension {project}/{name} build omits required provider sources")
                 if not isinstance(deployment.get("image_env"), str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", deployment["image_env"]):
                     raise ConfigSchemaError(f"extension {project}/{name} requires an image environment variable")
+        # Authoring hints are deliberately outside the hashed provider descriptor.
+        for name, slots in _mapping(manifest.get("studio", {}), "studio policies").items():
+            provider = manifest["providers"].get(name, {})
+            if provider.get("kind") != "policy":
+                raise ConfigSchemaError(f"unknown studio policy {project}/{name}")
+            allowed = {
+                "quantization": provider.get("deployment", {}).get("quantization", []),
+                "adapters": provider.get("capabilities", {}).get("checkpoint_binding", {}).get("training_methods", []),
+            }
+            for key, choices in _mapping(slots, "studio slots").items():
+                if key == "gpu_counts":
+                    if not isinstance(choices, list) or not choices or any(type(n) is not int or n < 0 for n in choices):
+                        raise ConfigSchemaError("studio gpu_counts requires nonnegative integers")
+                elif key not in allowed or set(_strings(choices, key)) - set(allowed[key]):
+                    raise ConfigSchemaError(f"unsupported studio slot or values for {project}/{name}.{key}")
         configs = _mapping(manifest.get("configs", {}), f"extension {project} configs")
         if set(configs) - {"root", "templates", "checkpoints"}:
             raise ConfigSchemaError(f"extension {project} configs contains unknown fields")

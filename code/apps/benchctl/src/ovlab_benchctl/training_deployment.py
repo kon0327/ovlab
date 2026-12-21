@@ -337,6 +337,9 @@ class TrainingDeployment:
             artifact = artifacts.artifact(training_digest)
             placement['artifact'] = {'kind': artifact.kind, 'reference': artifact.reference, 'sha256': artifact.sha256}
         plan = {**plan, 'execution': {**plan['execution'], 'execution_backend': placement}}
+        if self.environment.get("OVLAB_WORKFLOW_TARGET"):
+            placement["target"] = json.loads(self.environment["OVLAB_WORKFLOW_TARGET"])
+            plan["execution_plan_id"] = identity("training-execution", plan["execution"], 32)
         plan = self._prepare_base_checkpoint(plan)
         store = TrainingRunStore(self.model_data_root, runs_root=self.runs_root, scope=scope)
         recovery_options = periodic_recovery_options(plan)

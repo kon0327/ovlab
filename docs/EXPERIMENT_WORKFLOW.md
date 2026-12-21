@@ -85,7 +85,12 @@ quantization variants, and automatically adds the training dependency. Use `""`
 for training at the root. Missing or unselected sources, incompatible methods and
 dependency cycles fail planning. An unsuccessful or unfinalized training phase
 prevents evaluation; there is no fallback to the profile's reference weights.
-Without `checkpoint_from`, an evaluation uses its explicitly configured model.
+For a finalized local checkpoint from a previous run, set
+`config.evaluate.checkpoint` to the immutable ID from `ovlab checkpoint list`.
+Planning verifies the bundle, the original training run and policy compatibility.
+Launch checks the saved manifest and training profile identities again.
+Choose only one of `checkpoint` and `checkpoint_from`, including inherited fields.
+With neither field, evaluation uses its configured policy.
 
 A trainer that supports checkpoint inputs can use the same field on its
 training phase. For OpenVLA QAT, the producer must be GPTQ with the same base,
@@ -152,6 +157,7 @@ if a later phase or reporting operation fails.
 | `config.train.checkpoint_from` | Root-relative training node that provides a verified initialization checkpoint. The receiving trainer must support the producer. |
 | `config.evaluate.profile` | Evaluation document path or `plugin://MODEL/evaluate/default.yaml`. |
 | `config.evaluate.checkpoint_from` | Root-relative training node whose finalized output this evaluation uses; inherited by descendants. `""` selects the root. |
+| `config.evaluate.checkpoint` | Immutable local checkpoint ID from an earlier training run. Inherited by descendants. |
 | `config.train.patch` | Changes fields in the resolved training profile, such as `dataset`, `model`, `training` or `resources`. |
 | `config.evaluate.patch` | Changes fields in the resolved evaluation YAML, including `components` references and `deployment`. |
 | `config.evaluate.component_patches` | Changes validated benchmark, policy, metrics, protocol or artifacts YAML; for example `benchmark.settings.task_indices`. |

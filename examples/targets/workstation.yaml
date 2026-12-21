@@ -1,0 +1,19 @@
+schema_version: "ovlab.target/v1"
+kind: target
+id: workstation
+scheduler: local
+backend: engines
+roles:
+  policy:
+    engine: docker
+    endpoint:
+      transport: tcp
+      host: "127.0.0.1"
+      port: auto
+  benchmark:
+    engine: docker
+  training:
+    engine: docker
+gpus: ["0"]
+vram:
+  require_free_gib: 18

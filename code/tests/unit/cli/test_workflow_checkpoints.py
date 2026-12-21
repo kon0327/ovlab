@@ -130,10 +130,14 @@ def trained(resources, *, instance='study', node='lora', method='lora', finalize
 
 def evaluation(resources, *, method='lora', source='lora'):
     reference = resources.references['quic' if method == 'quic' else 'openvla']
-    plan = ExperimentWorkflow(resources.repository).plan(reference)
-    configuration = deepcopy(plan['nodes'][0]['configuration']['evaluate'])
-    configuration['checkpoint_from'] = source
-    return configuration
+    # This fixture builds a binding template. Its temporary registry contains
+    # only the base model and cannot execute the original standalone policy.
+    template = {'schema_version': 'ovlab.experiment/v1', 'kind': 'workflow',
+                'id': 'binding', 'name': 'Binding template',
+                'reporting': {'config': 'module://reports-standard/report/workflow.yaml'},
+                'config': {'evaluate': {'profile': reference, 'checkpoint_from': source}}}
+    plan = ExperimentWorkflow(resources.repository).plan(template)
+    return plan['nodes'][0]['configuration']['evaluate']
 
 
 def test_training_consumer_gets_verified_checkpoint_from_another_node(resources, monkeypatch):
@@ -243,6 +247,27 @@ def test_quic_uses_fresh_adapter_hashes_base_and_normalization(resources):
     assert settings['quic']['adaptation_state'] == 'none'
     assert proof['checkpoint_id'] == record['result']['result']['checkpoint_id']
     assert Path(env['OVLAB_WORKFLOW_CHECKPOINT_PATH']) == resources.base
+
+
+def test_existing_quic_checkpoint_verifies_its_original_training_and_bound_proof(resources):
+    _, record = trained(resources, node='quic', method='quic')
+    config = evaluation(resources, method='quic')
+    config.pop('checkpoint_from')
+    config['checkpoint'] = record['result']['result']['checkpoint_id']
+    config['checkpoint_source'] = handoff.existing_source(resources.repository, resources.environment, config)[0]
+    assert config['checkpoint_source']['run_id'] == record['run_id']
+    runs = resources.data / 'runs'
+    bound, proof, _ = handoff.bind_existing_checkpoint(
+        resources.repository, resources.environment, config, ConfigBundleBuilder(resources.repository), runs)
+    assert 'checkpoint_from' not in bound and proof['checkpoint_id'] == config['checkpoint']
+    binding_file = runs / 'new-experiment/.experiment/checkpoint-bindings/root.json'
+    binding_file.parent.mkdir(parents=True)
+    atomic_json(binding_file, {'configuration': bound, 'binding': proof})
+    handoff.verify_saved_binding(resources.repository, resources.environment, config, proof, {},
+                                 runs, 'new-experiment', binding_file, set(), None)
+    config['checkpoint_source']['checkpoint_manifest_sha256'] = 'a' * 64
+    with pytest.raises(handoff.CheckpointResolutionError, match='differs'):
+        handoff.existing_source(resources.repository, resources.environment, config)
 
 
 def test_lora_preparation_honors_compose_policy_image_override(resources):

@@ -1740,3 +1740,87 @@ textarea:read-only { background:#f3f3f8; color:#85899b; }
   .field input,.field select,.field textarea { min-height:40px; }
   .task-option { padding:9px 0; font-size:11px; }
 }
+
+/* Block projection and the connected run inspector */
+.workspace-tabs { overflow-x:auto; }
+#view-blocks { display:flex; flex:1; min-height:0; flex-direction:column; }
+.block-tools,.block-actions,.run-actions {
+  display:flex; align-items:center; flex-wrap:wrap; gap:12px;
+}
+.block-tools {
+  padding:12px 20px; border-bottom:1px solid var(--border);
+  background:var(--surface); color:var(--muted); font-size:11px;
+}
+#block-message { margin-right:auto; }
+#block-scroll {
+  overflow:auto; flex:1; min-height:0;
+  background:radial-gradient(#d7d9e7 1px, transparent 1px) 0 0/18px 18px var(--background);
+}
+#blocks {
+  position:relative; display:grid; min-width:664px; min-height:100%;
+  grid-template-columns:1.08fr 1.06fr .86fr; align-items:start;
+  padding:26px 18px; gap:32px;
+}
+#blocks>.empty-state { grid-column:1/-1; display:grid; justify-content:center; gap:14px; }
+#blocks>svg {
+  position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible;
+  fill:none; stroke:currentColor; stroke-width:2; color:#a59bd7;
+}
+#blocks circle { fill:currentColor; }
+.models { display:grid; gap:22px; min-width:0; }
+.block {
+  position:relative; display:grid; min-width:0; gap:13px;
+  padding:14px; color:var(--ink); background:var(--surface); border-radius:12px;
+  border:1px solid #dcddeb; box-shadow:0 3px 12px #29214e0d; overflow-wrap:anywhere;
+  --accent:var(--purple);
+}
+.benchmark-block { --accent:#395ebc; }
+.target-block { --accent:#177459; }
+.block-handle {
+  display:grid; gap:5px; padding:0 0 12px; cursor:grab; touch-action:none;
+  user-select:none; border-bottom:1px solid var(--border);
+}
+.block-handle:active { cursor:grabbing; }
+.block-handle span { text-transform:uppercase; font-weight:700; color:var(--accent); letter-spacing:.09em; font-size:10px; }
+.block-handle span::after { content:'⠿'; float:right; color:var(--muted); font-size:14px; }
+.block-handle strong { line-height:1.35; }
+.block-field,.run-actions label {
+  display:grid; min-width:0; gap:5px; font-size:11px; font-weight:550; color:#565b70;
+}
+.block select,.block input:not([type=checkbox]),.run-actions select {
+  width:100%; min-width:0; background:#fafaff; border:1px solid #daddea;
+  color:var(--ink); font-size:12px; font-weight:400; border-radius:7px; padding:8px;
+}
+.block .field-row { margin:0; gap:8px; }
+.block-actions { justify-content:space-between; }
+.block p,.wire-label,.sweep { margin:0; color:#676d83; font-size:11px; line-height:1.6; }
+.sweep summary { color:var(--purple); cursor:pointer; }
+.sweep label { display:block; }
+.wire-label { padding:7px 9px; background:var(--background); border-radius:7px; }
+#blocks .good { color:var(--green); }
+#blocks .bad,#run-dialog .run-error { color:var(--red); }
+#run-dialog { width:min(660px,94vw); overflow-wrap:anywhere; }
+.run-actions { align-items:end; margin:15px 0; }
+.run-actions label { flex:1; min-width:145px; }
+#run-plan,#run-progress { font-size:12px; line-height:1.7; }
+#run-plan li,#run-progress li { margin-bottom:6px; }
+#run-plan code,#run-plan small,#run-progress code { display:block; font-size:11px; color:#5f6578; }
+#job-section { margin-top:20px; border-top:1px solid var(--border); }
+#run-progress .section-bar { margin:0; padding:0; }
+#run-progress a { color:var(--purple); }
+#run-log {
+  padding:14px; max-height:220px; overflow:auto; white-space:pre-wrap;
+  border-radius:8px; font-size:11px; color:#efefff; background:#232539;
+}
+.loss { display:block; width:240px; height:52px; max-width:100%; fill:none; stroke:var(--purple); stroke-width:1.5; }
+@media(max-width:850px) {
+  .brand .version,.top-actions .button:not(.icon-button) svg { display:none; }
+  .top-actions { gap:5px; }
+  .top-actions .button { padding:8px; }
+}
+@media(max-width:650px) {
+  .top-actions { flex-wrap:wrap; gap:5px; }
+  .top-actions .button { padding:7px; }
+  .top-actions .button:not(.icon-button) svg,.workspace-tabs>[role=tab] svg,#block-message { display:none; }
+  .block-tools { padding:10px 12px; }
+}

@@ -49,6 +49,7 @@
       for (const phase of PHASES) if (node.config && node.config[phase]) {
         const local = node.config[phase], next = state[phase] || {patch: {}, component_patches: {}};
         if (own(local, 'profile')) { next.profile = local.profile; next.profileSource = path; }
+        if (own(local, 'checkpoint')) { next.checkpoint = local.checkpoint; next.checkpointSource = path; }
         if (own(local, 'checkpoint_from')) { next.checkpoint_from = local.checkpoint_from; next.checkpointSource = path; }
         next.patch = merge(next.patch || {}, local.patch || {});
         next.component_patches = merge(next.component_patches || {}, local.component_patches || {});
@@ -149,7 +150,8 @@
         else for (const [phase, value] of Object.entries(node.config)) {
           if (!PHASES.includes(phase) || !object(value)) { issue('error', path, `Invalid phase configuration: ${phase}`); continue; }
           if (phase === 'train' && own(value, 'checkpoint_from')) issue('error', path, 'Training checkpoint_from (including PTQ and QAT) requires the OVLAB CLI. This editor supports handoff to evaluation only.');
-          for (const key of Object.keys(value)) if (!(phase === 'train' ? ['profile', 'patch', 'checkpoint_from'] : ['profile', 'patch', 'component_patches', 'checkpoint_from']).includes(key)) issue('error', path, `Unknown ${phase} configuration field: ${key}`);
+          for (const key of Object.keys(value)) if (!(phase === 'train' ? ['profile', 'patch', 'checkpoint_from'] : ['profile', 'patch', 'component_patches', 'checkpoint_from', 'checkpoint']).includes(key)) issue('error', path, `Unknown ${phase} configuration field: ${key}`);
+          if (own(value, 'checkpoint') && !/^checkpoint-[0-9a-f]{32}$/.test(value.checkpoint)) issue('error', path, 'Use an immutable checkpoint ID.');
           if (own(value, 'profile') && (typeof value.profile !== 'string' || !value.profile)) issue('error', path, 'Profile references cannot be empty.');
           for (const key of ['patch', 'component_patches']) if (own(value, key) && !object(value[key])) issue('error', path, `${phase}.${key} must be an object.`);
           if (value.component_patches && Object.keys(value.component_patches).some(key => !['benchmark', 'policy', 'protocol', 'metrics', 'artifacts'].includes(key) || !object(value.component_patches[key]))) issue('error', path, 'Component patches must be objects for supported component kinds.');
@@ -190,7 +192,7 @@
         } else {
           for (const [kind, reference] of Object.entries(doc.components || {})) if (!resolved.components[kind]) issue('error', entry.path, `Unknown ${kind} component: ${reference}`);
           const policy = resolved.components.policy, benchmark = resolved.components.benchmark, protocol = resolved.components.protocol;
-          const descriptor = resolved.plugin, quantization = descriptor?.deployment?.quantization;
+          const descriptor = resolved.plugin, quantization = catalog.slots?.[descriptor?.provider_ref]?.quantization || descriptor?.deployment?.quantization;
           if (quantization && !quantization.includes(policy?.settings?.runtime?.quantization)) issue('error', entry.path, `Unsupported inference quantization. This plugin supports: ${quantization.join(', ')}.`);
           const expectedDeployment = descriptor?.deployment?.profile;
           if (expectedDeployment && doc.deployment && doc.deployment.profile !== expectedDeployment) issue('error', entry.path, `This policy requires deployment.profile: ${expectedDeployment}.`);
@@ -200,7 +202,8 @@
           const indices = benchmark?.settings?.task_indices;
           if (indices !== undefined && indices !== 'all' && (!Array.isArray(indices) || !indices.length || new Set(indices).size !== indices.length || indices.some(n => !Number.isInteger(n) || n < 0 || (catalog.tasks[benchmark.settings.suite] && n >= catalog.tasks[benchmark.settings.suite].length)))) issue('error', entry.path, 'Task indices must be unique, nonnegative integers within the selected suite.');
           const identity = descriptor?.capabilities?.checkpoint_binding?.adapter_identity;
-          if (executes && identity && !own(entry.state.evaluate, 'checkpoint_from')) {
+          if (own(entry.state.evaluate, 'checkpoint') && own(entry.state.evaluate, 'checkpoint_from')) issue('error', entry.path, 'Choose either an existing checkpoint or a training phase, including inherited inputs.');
+          if (executes && identity && !own(entry.state.evaluate, 'checkpoint_from') && !own(entry.state.evaluate, 'checkpoint')) {
             const adapter = get(policy.settings, identity.settings_path);
             if (!adapter || !adapter[identity.path] || identity.hashes.some(key => !/^[a-f0-9]{64}$/.test(adapter[key]) || /^0{64}$/.test(adapter[key]))) issue('error', entry.path, 'This policy needs a training checkpoint source or an existing adapter path with real SHA256 hashes.');
             else issue('info', entry.path, 'Existing adapter selected. Its files and hashes are checked at runtime.');
@@ -224,6 +227,8 @@
         const source = byPath.get(sourcePath), trained = source && resolve(source, 'train', catalog);
         if (trained && !trained.unavailable && resolved && !resolved.unavailable) {
           const method = family(trained, 'train'), binding = resolved.plugin?.capabilities?.checkpoint_binding;
+          const counts = catalog.slots?.[resolved.plugin?.provider_ref]?.gpu_counts;
+          if (counts && !counts.includes(trained.document.resources?.gpu_count)) issue('error', entry.path, 'Select a training GPU count supported by this plugin.');
           if (!bindingCompatible(trained, resolved)) issue('error', entry.path, `Checkpoint source method ${method} is incompatible with this evaluation policy.`);
           if (!resolved.document.deployment) issue('error', entry.path, 'Checkpoint handoff requires a deployed evaluation policy.');
           if (binding?.normalization_key && resolved.components.policy?.settings.unnorm_key !== binding.normalization_key) issue('error', entry.path, `This checkpoint binding requires normalization: ${binding.normalization_key}.`);
@@ -235,7 +240,7 @@
         for (const child of entries.filter(other => other.path.startsWith(entry.path ? entry.path + '/' : '') && other.path !== entry.path)) {
           if (!(child.node.execute || []).includes(phase)) continue;
           const childResolved = resolve(child, phase, catalog);
-          const signature = (configuration, state) => ({components: configuration.components, resources: configuration.document.resources, deployment: configuration.document.deployment, checkpoint: state.checkpoint_from});
+          const signature = (configuration, state) => ({components: configuration.components, resources: configuration.document.resources, deployment: configuration.document.deployment, checkpoint: state.checkpoint_from, existing: state.checkpoint});
           if (childResolved && !childResolved.unavailable && sameDocument(signature(resolved, entry.state.evaluate), signature(childResolved, child.state.evaluate))) issue('warning', entry.path, `This node and ${child.path} execute the same evaluation. Remove this node's Evaluate phase if it is only a group.`, {fix: 'remove-evaluate', related: child.path});
         }
       }

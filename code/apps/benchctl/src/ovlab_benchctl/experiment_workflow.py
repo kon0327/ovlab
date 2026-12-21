@@ -27,6 +27,8 @@ from .training_profiles import TrainingProfile
 from .schema import validate
 from .source_checks import planning_sources
 from .registry import with_registry
+from .workflow_events import publish
+from .workflow_targets import apply_target, endpoint_port, target_environment
 from .workflow_plan import (
     PLAN_SCHEMA, RESULT_SCHEMA, SCHEMA, ExperimentExecutionError, ExperimentIntegrityError,
     ExperimentSpecError, _COMPONENTS, _COMPONENT_DIRS, _DEFAULT_WORKERS, _MAX_WORKERS, _PHASES, _SAFE,
@@ -64,10 +66,15 @@ def _publish_experiment_index(plan, result, export_root: Path, *, repository_roo
 
 
 class ExperimentWorkflow:
-    def __init__(self, repository_root: str | Path, *, environment=None, runner=None):
+    def __init__(self, repository_root: str | Path, *, environment=None, runner=None, target=None):
         self.repository_root = Path(repository_root).expanduser().resolve()
         self.config_root = self.repository_root / "configs"
         self.environment = dict(os.environ if environment is None else environment)
+        self.target = None
+        if target is not None:
+            from .workflow_targets import resolve_target
+            self.target = resolve_target(self.repository_root, target)
+            self.environment = target_environment(self.target, self.environment)
         self.runner = runner
         self.on_created = None
         self.pause_signal = None
@@ -167,7 +174,7 @@ class ExperimentWorkflow:
         else:
             validate(document, reference, kind, repository_root=self.repository_root)
 
-    def _resolved_config(self, phase, state):
+    def _resolved_config(self, phase, state, preflight=False):
         path = self._profile_path(state["profile"], phase)
         try:
             reference = self.bundle.references.reference(path)
@@ -187,6 +194,8 @@ class ExperimentWorkflow:
             if "extends" in document:
                 document.pop("extends")
             validate(document, reference, "experiment")
+        if self.target:
+            apply_target(self.target, document, phase, self.environment)
         result = {
             "profile": reference,
             "profile_source": state.get("profile_source", "<root>"),
@@ -197,6 +206,8 @@ class ExperimentWorkflow:
             result["checkpoint_from"] = state["checkpoint_from"]
         if phase == "evaluate":
             component_documents = {}
+            components = {}
+            template = "checkpoint_from" in state or "checkpoint" in state
             for kind, patches in state["component_patches"].items():
                 component_ref = document["components"][kind]
                 component_base = self.bundle.load_component(component_ref, _COMPONENTS[kind], validate_document=False)
@@ -204,8 +215,9 @@ class ExperimentWorkflow:
                 for _, patch in patches:
                     component = _merge(component, patch)
                 component.pop("extends", None)
+                components[kind] = component
                 self._validate_component(component, component_ref, _COMPONENTS[kind],
-                                         checkpoint_template="checkpoint_from" in state)
+                                         checkpoint_template=template)
                 component_documents[kind] = {
                     "profile": component_ref,
                     "document": component,
@@ -218,9 +230,10 @@ class ExperimentWorkflow:
             for kind, component_ref in document["components"].items():
                 if kind not in component_documents:
                     component = self.bundle.load_component(component_ref, _COMPONENTS[kind], validate_document=False)
+                    components[kind] = component
                     self._validate_component(component, component_ref, _COMPONENTS[kind],
-                                             checkpoint_template="checkpoint_from" in state)
-                    if kind == "policy" and "checkpoint_from" in state:
+                                             checkpoint_template=template)
+                    if kind == "policy" and template:
                         component_documents[kind] = {
                             "profile": component_ref, "document": component,
                             "field_sources": _field_sources(component, component_ref, []),
@@ -229,6 +242,13 @@ class ExperimentWorkflow:
                         references[kind] = _spec_hash(component)
             registry = self.bundle.load_component(document["resources"]["registry"], "resource_registry")
             references["registry"] = _spec_hash(registry)
+            if "checkpoint" in state:
+                from .workflow_checkpoints import existing_source
+                result["checkpoint"] = state["checkpoint"]
+                result["checkpoint_source"] = existing_source(self.repository_root, self.environment, result)[0]
+            if preflight:
+                from .workflow_preflight import check_evaluation
+                result["compatibility"] = check_evaluation(self.repository_root, self.environment, result, components)
         return result
 
     @with_registry
@@ -237,8 +257,13 @@ class ExperimentWorkflow:
              sequential=False, max_workers=None):
         if sequential and max_workers is not None:
             raise ExperimentSpecError("--sequential and --max-workers cannot be combined")
-        spec_path = self._spec_path(spec)
-        source = _read_spec(spec_path)
+        if isinstance(spec, dict):
+            spec_path, source = "<studio>", deepcopy(spec)
+            if source.get("kind") != "workflow":
+                raise ExperimentSpecError("in-memory plans require a workflow")
+        else:
+            spec_path = self._spec_path(spec)
+            source = _read_spec(spec_path)
         raw = self._normalized_spec(spec_path, source)
         _validate_node(raw)
         workers = 1 if sequential else (raw.get("execution", {}).get("max_workers", _DEFAULT_WORKERS) if max_workers is None else max_workers)
@@ -265,7 +290,14 @@ class ExperimentWorkflow:
                 for phase in _PHASES:
                     phase_state = state.get(phase)
                     if phase_state and phase_state.get("profile"):
-                        configuration[phase] = self._resolved_config(phase, phase_state)
+                        try:
+                            configuration[phase] = self._resolved_config(phase, phase_state, phase in execute)
+                        except (ValueError, RuntimeError, OSError, KeyError) as exc:
+                            if phase != "evaluate":
+                                raise
+                            error = ExperimentSpecError(f"{path or '<root>'} evaluate: {exc}")
+                            error.node = path
+                            raise error from exc
                     elif phase in execute:
                         raise ExperimentSpecError(f"{path or '<root>'} executes {phase} without an inherited profile")
             nodes.append({
@@ -299,7 +331,10 @@ class ExperimentWorkflow:
                 deployment = evaluation["document"].get("deployment")
                 if deployment is not None:
                     from .execution_bindings import evaluation_placement
-                    bindings, engine = evaluation_placement(deployment, self.environment)
+                    if self.target:
+                        bindings, engine = deployment["execution"], deployment["backend"]
+                    else:
+                        bindings, engine = evaluation_placement(deployment, self.environment)
                     if engine != "engines" or "endpoint" not in bindings.get("policy", {}):
                         raise ExperimentSpecError(
                             "distributed rollouts require the engines backend and a TCP policy endpoint")
@@ -312,8 +347,14 @@ class ExperimentWorkflow:
             policy = evaluation.get("component_documents", {}).get("policy", {}).get("document")
             if policy is None:
                 policy = self.bundle.load_component(evaluation["document"]["components"]["policy"], "policy")
-            validate_checkpoint_binding(training, policy)
+            try:
+                validate_checkpoint_binding(training, policy)
+            except (ValueError, RuntimeError) as exc:
+                error = ExperimentSpecError(f"{item['path'] or '<root>'} evaluate: {exc}")
+                error.node = item["path"]
+                raise error from exc
         return {
+            **({"target": self.target} if self.target else {}),
             "rollouts": rollouts,
             "schema_version": PLAN_SCHEMA, "spec_schema_version": source.get("schema_version"),
             "source_kind": source.get("kind"),
@@ -367,7 +408,13 @@ class ExperimentWorkflow:
                                            pass_fds=(() if self._workflow_lock_fd is None else (self._workflow_lock_fd,)))
                 self._active_processes.add(process)
             try:
-                stdout, _ = process.communicate()
+                try:
+                    stdout, _ = process.communicate()
+                except BaseException:
+                    # Grouped publication runs on the main thread, outside the phase executor.
+                    self._cancel_running()
+                    process.communicate()
+                    raise
                 completed = subprocess.CompletedProcess(invocation, process.returncode, stdout)
             finally:
                 with self._process_lock:
@@ -406,12 +453,17 @@ class ExperimentWorkflow:
             configuration = item["configuration"][phase]
             env = dict(
                 self.environment, OVLAB_RUNS_ROOT=str(runs_root), OVLAB_EXPORTS_ROOT=str(exports_root),
-                OVLAB_EXPERIMENT_ID=instance, OVLAB_EXPERIMENT_NODE=node_path,
+                OVLAB_EXPERIMENT_ID=instance, OVLAB_EXPERIMENT_NODE=node_path, OVLAB_WORKFLOW_PHASE=phase,
             )
             if phase == "evaluate" and env.get("OVLAB_ROLLOUT_WORKERS"):
                 from .workflow_resume import rollout_store
                 env["OVLAB_ROLLOUT_STORE"] = str(rollout_store(runs_root / instance, node_path))
             binding = None
+            if "checkpoint" in configuration:
+                from .workflow_checkpoints import bind_existing_checkpoint
+                configuration, binding, overrides = bind_existing_checkpoint(
+                    self.repository_root, self.environment, configuration, self.bundle, runs_root)
+                env.update(overrides)
             if "checkpoint_from" in configuration:
                 from .workflow_checkpoints import bind_checkpoint_input, bind_training_checkpoint
                 arguments = (self.repository_root, self.environment, configuration, item.get("_checkpoint_record"))
@@ -422,13 +474,14 @@ class ExperimentWorkflow:
                 else:
                     configuration, binding, overrides = bind_training_checkpoint(*arguments, bundle=self.bundle, **options)
                     env.update(overrides)
+            if binding is not None:
                 directory = "training-checkpoint-bindings" if phase == "train" else "checkpoint-bindings"
                 binding_path = runs_root / instance / ".experiment" / directory
                 parts = ["nodes", *node_path.split("/")] if node_path else ["root"]
                 binding_path = binding_path.joinpath(*parts[:-1], parts[-1] + ".json")
                 _write_json(binding_path, {"binding": binding, "configuration": configuration})
-            generated = self._materialize(instance, node_path, phase, configuration)
             if phase == "train":
+                generated = self._materialize(instance, node_path, phase, configuration)
                 if "quantizer_selection" in configuration:
                     from .training_quantization import WORKFLOW_QUANTIZER, selection_digest
                     env[WORKFLOW_QUANTIZER] = selection_digest(configuration["quantizer_selection"])
@@ -436,14 +489,15 @@ class ExperimentWorkflow:
                 command = ["train", "run", str(generated), "--report-config", report_config]
                 if item.get("_resume_run"):
                     command.extend(["--resume-run", item["_resume_run"]])
-            elif "deployment" in configuration["document"]:
-                command = ["eval", "run", str(generated)]
             else:
-                command = ["_native-run", str(generated)]
+                command = ["eval", "run"] if "deployment" in configuration["document"] else ["_native-run"]
             from .workflow_resume import record_receipt, evidence_digest
             record = item.get("_retry_record")
             if record is None:
-                child = self._invoke(command, env)
+                with endpoint_port(configuration, env, runs_root):
+                    if phase == "evaluate":
+                        command.append(str(self._materialize(instance, node_path, phase, configuration)))
+                    child = self._invoke(command, env)
                 run_path = child.get("host_path") or child.get("run_path")
                 if run_path is None and child.get("new_run_paths"):
                     run_path = child["new_run_paths"][0]
@@ -506,6 +560,8 @@ class ExperimentWorkflow:
             try:
                 record = future.result()
             except _StepFailure as exc:
+                publish(manifest, "step_interrupted" if self._cancelled.is_set() else "step_failed",
+                        node=key[0], phase=key[1], message=str(exc.cause))
                 result.setdefault("failures", []).append({
                     "node": key[0], "phase": key[1],
                     "type": type(exc.cause).__name__, "message": str(exc.cause),
@@ -515,6 +571,7 @@ class ExperimentWorkflow:
                     first_error = exc.cause
                     self._cancel_running()
             else:
+                publish(manifest, "step_finished", node=key[0], phase=key[1], run_id=record.get("run_id"))
                 save(key, record)
                 completed.add(key)
 
@@ -545,6 +602,7 @@ class ExperimentWorkflow:
                                     item["_checkpoint_record"] = deepcopy(source_record)
                                     source_profile = nodes[source]["configuration"]["train"]["document"]
                                     item["_checkpoint_training_profile"] = deepcopy(source_record.get("bound_training_profile", source_profile))
+                                publish(manifest, "step_started", node=node_path, phase=phase)
                                 future = executor.submit(self._execute_step, result["experiment_id"],
                                                          node_path, phase, item, runs_root, exports_root)
                                 active[future] = key
@@ -677,7 +735,7 @@ class ExperimentWorkflow:
             except (ValueError, RuntimeError) as exc:
                 raise ExperimentIntegrityError(f"invalid or missing run for {node or '<root>'} {phase}: {exc}") from exc
             configured = planned_nodes.get(node, {}).get('configuration', {}).get(phase, {})
-            if 'checkpoint_from' in configured:
+            if 'checkpoint_from' in configured or 'checkpoint' in configured:
                 from .workflow_checkpoints import bind_checkpoint_input, verify_saved_binding
                 proof = record.get('checkpoint_binding')
                 parts = ['nodes', *node.split('/')] if node else ['root']
@@ -685,8 +743,8 @@ class ExperimentWorkflow:
                 binding_file = experiment / ".experiment" / directory
                 binding_file = binding_file.joinpath(*parts[:-1], parts[-1] + '.json')
                 try:
-                    source = configured["checkpoint_from"]
-                    source_profile = training_profiles[source]
+                    source = configured.get("checkpoint_from")
+                    source_profile = training_profiles[source] if source is not None else None
                     if phase == "train":
                         from .workflow_checkpoints import read_binding_snapshot
                         bound, actual = bind_checkpoint_input(
@@ -740,6 +798,7 @@ class ExperimentWorkflow:
             return plan
         if not plan["steps"]:
             raise ExperimentSpecError("selected experiment contains no executable train/evaluate phases")
+        target_environment(self.target, self.environment, admit=True)
         spec_path = Path(plan["spec"])
         spec_snapshot, source_bytes = _read_spec_source(spec_path)
         if _spec_hash(spec_snapshot) != plan["spec_hash"]:
@@ -798,6 +857,9 @@ class ExperimentWorkflow:
         runs_root, exports_root = manifest.parent.parent, export_root.parent
         _write_json(manifest / "result.json", result)
         try:
+            publish(manifest, "queued" if fresh else "resumed", runs_root=str(manifest.parent),
+                    exports_root=str(export_root))
+            print(f"Experiment {instance}\nRuns {manifest.parent}\nReports {export_root}", file=sys.stderr, flush=True)
             if fresh and self.on_created is not None:
                 self.on_created(instance)
             self._publish_overview(plan, result, export_root)
@@ -809,12 +871,14 @@ class ExperimentWorkflow:
             result["status"] = "completed"
             _write_json(manifest / "result.json", result)
             self._publish_overview(plan, result, export_root)
+            publish(manifest, "finished")
             return result
         except BaseException as exc:
             from ovlab_policy_sdk.training_resume import TrainingPaused
             result["status"] = "interrupted" if isinstance(exc, (KeyboardInterrupt, TrainingPaused)) else "failed"
             result["failure"] = {"type": type(exc).__name__, "message": str(exc)}
             _write_json(manifest / "result.json", result)
+            publish(manifest, result["status"], message=str(exc))
             try:
                 self._publish_overview(plan, result, export_root)
             except Exception as report_exc:

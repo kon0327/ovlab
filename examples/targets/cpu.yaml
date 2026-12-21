@@ -1,0 +1,11 @@
+schema_version: "ovlab.target/v1"
+kind: target
+id: cpu
+scheduler: local
+backend: compose
+roles:
+  policy:
+    engine: docker
+  benchmark:
+    engine: docker
+local_profile: configs/local/cpu-plugin-example.yaml

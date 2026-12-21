@@ -9,6 +9,8 @@
   <script defer src="catalog.js"></script>
   <script defer src="core.js"></script>
   <script defer src="dom.js"></script>
+  <script defer src="studio.js"></script>
+  <script defer src="blocks.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -32,7 +34,8 @@
       <button id="undo" class="button icon-button" title="Undo (Ctrl/⌘ Z)" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
       <button id="redo" class="button icon-button redo" title="Redo (Ctrl/⌘ Shift Z)" aria-label="Redo"><svg><use href="#i-undo"/></svg></button>
       <button id="import" class="button"><svg><use href="#i-upload"/></svg><span>Import</span></button>
-      <button id="export" class="button primary"><svg><use href="#i-download"/></svg><span>Export YAML</span></button>
+      <button id="export" class="button"><svg><use href="#i-download"/></svg><span>Export YAML</span></button>
+      <button id="run" class="button primary" disabled title="Start ovlab editor --serve to enable execution"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></svg>Run</button>
       <input id="import-file" type="file" accept=".yaml,.yml,.json" hidden>
     </div>
   </header>
@@ -47,7 +50,7 @@
       <div class="sidebar-bottom">
         <div class="catalog-label"><span class="status-dot"></span><strong>Real repository catalog</strong></div>
         <p id="catalog-summary"></p>
-        <p class="muted">Local files. No account, backend or network connection.</p>
+        <p id="connection-note" class="muted">Offline editor. Use <code>ovlab editor --serve</code> to run.</p>
         <button id="catalog-info" class="text-button">Catalog &amp; supported features <span aria-hidden="true">↗</span></button>
       </div>
     </aside>
@@ -57,12 +60,23 @@
         <div id="workflow-counts" class="workflow-counts"></div>
       </section>
       <div class="workspace-tabs" role="tablist" aria-label="Workspace view">
-        <button id="tab-builder" role="tab" aria-selected="true" aria-controls="view-builder" data-view="builder"><svg><use href="#i-branch"/></svg>Builder</button>
+        <button id="tab-blocks" role="tab" aria-selected="true" aria-controls="view-blocks" data-view="blocks">Blocks</button>
+        <button id="tab-builder" role="tab" aria-selected="false" aria-controls="view-builder" data-view="builder" title="Advanced tree editor"><svg><use href="#i-branch"/></svg>Builder</button>
         <button id="tab-plan" role="tab" aria-selected="false" aria-controls="view-plan" data-view="plan"><svg><use href="#i-plan"/></svg>Execution plan<span id="plan-count" class="tab-count">0</span></button>
         <button id="tab-yaml" role="tab" aria-selected="false" aria-controls="view-yaml" data-view="yaml"><svg><use href="#i-code"/></svg>YAML</button>
         <button id="validation-status" class="validation-status" title="Show browser validation results"></button>
       </div>
       <section id="draft-notice" class="draft-notice" role="status" hidden></section>
+      <section id="view-blocks" role="tabpanel" aria-labelledby="tab-blocks" hidden>
+        <div class="block-tools">
+          <button class="button small" id="compare">+ Compare model</button>
+          <span id="block-message"></span>
+          <button class="text-button" id="save-layout">Save layout</button>
+          <button class="text-button" id="load-layout">Load layout</button>
+          <input type="file" id="layout-file" accept=".json" hidden>
+        </div>
+        <div id="block-scroll"><div id="blocks"></div></div>
+      </section>
       <section id="view-builder" class="builder-view" role="tabpanel" aria-labelledby="tab-builder">
         <div id="canvas-scroll" class="canvas-scroll" role="region" aria-label="Workflow canvas" aria-describedby="canvas-help" tabindex="0"><div id="canvas" class="canvas"></div></div>
         <div class="canvas-toolbar"><span>Parent → child configuration <span class="legend-line"></span></span><div><button id="edit-selected" class="button small mobile-edit">Edit node ↓</button><button id="zoom-out" class="button icon-button" aria-label="Zoom out">−</button><span id="zoom-label">100%</span><button id="zoom-in" class="button icon-button" aria-label="Zoom in">+</button><button id="zoom-fit" class="button small">Fit</button></div></div>
@@ -90,6 +104,26 @@
     </div>
   </dialog>
   <dialog id="info-dialog" class="modal"><form method="dialog"><div class="modal-title"><h2>Repository catalog</h2><button class="close-button" aria-label="Close">×</button></div></form><div id="catalog-detail"></div></dialog>
+  <dialog id="run-dialog" class="modal">
+    <form method="dialog" class="modal-title"><h2>Run workflow</h2><button class="close-button" aria-label="Close">×</button></form>
+    <p id="run-note" class="muted"></p>
+    <div class="run-actions">
+      <label>Run target <select id="run-target"></select></label>
+      <button class="button" id="check-run">Check plan</button>
+      <button class="button primary" id="start-run" disabled>Start run</button>
+    </div>
+    <div id="run-plan" aria-live="polite"></div>
+    <p id="run-error" role="alert" class="run-error"></p>
+    <section id="job-section" hidden>
+      <div class="run-actions">
+        <label>Runs <select id="jobs"></select></label>
+        <button class="button" id="resume-run" hidden>Resume</button>
+        <button class="button" id="cancel-run" hidden>Cancel run</button>
+      </div>
+      <div id="run-progress" aria-live="polite"></div>
+      <pre id="run-log" hidden></pre>
+    </section>
+  </dialog>
   <dialog id="confirm-dialog" class="modal confirm-modal"><form method="dialog"><h2 id="confirm-title"></h2><p id="confirm-description"></p><div class="modal-actions"><button value="cancel" class="button">Cancel</button><button value="confirm" id="confirm-action" class="button primary">Continue</button></div></form></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <noscript><p class="fatal-error">Enable JavaScript to use the local workflow builder.</p></noscript>

@@ -125,12 +125,17 @@ def _validate_config(config, label):
     for phase, value in config.items():
         allowed = ("profile", "patch", "checkpoint_from")
         if phase == "evaluate":
-            allowed += ("component_patches",)
+            allowed += ("component_patches", "checkpoint")
         _keys(value, allowed, (), f"{label}.{phase}")
         if "profile" in value and (not isinstance(value["profile"], str) or not value["profile"]):
             raise ExperimentSpecError(f"{label}.{phase}.profile must be a nonempty path/name")
         if "patch" in value and not isinstance(value["patch"], dict):
             raise ExperimentSpecError(f"{label}.{phase}.patch must be an object")
+        if "checkpoint" in value:
+            if "checkpoint_from" in value:
+                raise ExperimentSpecError("checkpoint and checkpoint_from are mutually exclusive")
+            if not isinstance(value["checkpoint"], str) or not re.fullmatch("checkpoint-[0-9a-f]{32}", value["checkpoint"]):
+                raise ExperimentSpecError("evaluate.checkpoint requires an immutable checkpoint ID")
         if "checkpoint_from" in value:
             source = value["checkpoint_from"]
             if (not isinstance(source, str) or source.startswith("/") or source.endswith("/") or
@@ -209,8 +214,11 @@ def _apply_phase_config(inherited, node_config, node_path):
         if "profile" in value:
             current["profile"] = value["profile"]
             current["profile_source"] = node_path or "<root>"
-        if "checkpoint_from" in value:
-            current["checkpoint_from"] = value["checkpoint_from"]
+        for key in ("checkpoint", "checkpoint_from"):
+            if key in value:
+                current[key] = value[key]
+        if "checkpoint" in current and "checkpoint_from" in current:
+            raise ExperimentSpecError("checkpoint and checkpoint_from are mutually exclusive, including inherited inputs")
         if value.get("patch"):
             current["patches"].append((node_path, value["patch"]))
         for kind, patch in value.get("component_patches", {}).items():

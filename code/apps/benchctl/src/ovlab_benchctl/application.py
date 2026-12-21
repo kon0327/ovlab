@@ -311,7 +311,7 @@ class OvlabApplication:
             "execution_config_hash": resolved.get("execution_config_hash"),
         }
 
-    def preflight(self, resolved: ResolvedExperimentConfig):
+    def preflight(self, resolved: ResolvedExperimentConfig, *, template_capabilities=None):
         """Negotiate declared model/benchmark/tasks/metrics without runtime startup."""
         from ovlab_core.contracts import RunContext, RunId
         from .metric_runtime import declaration_registry
@@ -322,7 +322,7 @@ class OvlabApplication:
         benchmark = benchmark_for_document(components["benchmark"], self.repository_root)
         policy = plugin_for_type(components["policy"]["type"], self.repository_root,
                                  provider=components["policy"].get("provider"))
-        capabilities = call_plugin(policy, "describe_capabilities", resolved.policy_settings)
+        capabilities = template_capabilities or call_plugin(policy, "describe_capabilities", resolved.policy_settings)
         catalog = call_benchmark(benchmark, "task_catalog", resolved.benchmark_settings)
         selected = resolved.benchmark_context.task_set.task_ids
         context = RunContext(RunId("contract-preflight"), 0, resolved.experiment_id,

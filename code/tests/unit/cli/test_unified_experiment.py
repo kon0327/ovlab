@@ -151,7 +151,10 @@ def test_standalone_execution_has_experiment_metadata_and_scoped_worker(tmp_path
     assert result['status'] == 'completed'
     assert calls == ['_native-run', 'report']
     metadata = tmp_path / 'runs' / result['experiment_id'] / '.experiment'
-    assert {p.name for p in metadata.iterdir()} == {'spec.json', 'spec.yaml', 'plan.json', 'result.json', 'receipts'}
+    assert {p.name for p in metadata.iterdir()} == {'spec.json', 'spec.yaml', 'plan.json', 'result.json', 'receipts', 'events.jsonl'}
+    events = [json.loads(line) for line in (metadata / 'events.jsonl').read_text().splitlines()]
+    assert [row["event"] for row in events] == ["queued", "step_started", "step_finished", "finished"]
+    assert all(row["schema_version"] == "ovlab.run-event/v1" for row in events)
     receipt, = (metadata / 'receipts').glob('evaluate-*.json')
     assert json.loads(receipt.read_text()) == result['nodes']['']['evaluate']
     plan = json.loads((metadata / 'plan.json').read_text())

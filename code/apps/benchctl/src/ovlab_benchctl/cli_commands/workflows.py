@@ -80,8 +80,21 @@ def register_launchers(commands):
     mode.add_argument("--plan", action="store_true", help="resolve and display the complete plan without starting workloads")
     mode.add_argument("--verify", action="store_true", help="validate a configuration, or verify the canonical artifacts of an existing run or experiment")
     unified.add_argument("--resume", action="store_true", help="continue an existing experiment ID using its saved graph")
+    unified.add_argument("--detach", action="store_true", help="start a supervised background run")
+    unified.add_argument("--target", dest="run_target", metavar="NAME|PATH", help="local ovlab.target/v1 placement")
     _placement_options(unified)
     shared.output_options(unified)
+
+    jobs = commands.add_parser("jobs", help="inspect and cancel detached workflows")
+    sub = jobs.add_subparsers(dest="jobs_command", required=True)
+    for action in ("list", "status", "logs", "cancel"):
+        command = sub.add_parser(action)
+        command.set_defaults(handler=_jobs)
+        if action != "list":
+            command.add_argument("job_id")
+        if action == "logs":
+            command.add_argument("--lines", type=int, default=100)
+        shared.output_options(command)
 
     slurm = commands.add_parser("slurm", help="schedule a bounded workflow chain from a shared checkout")
     slurm.set_defaults(handler=_slurm)
@@ -106,17 +119,38 @@ def register_launchers(commands):
     shared.output_options(segment)
 
 
+def _jobs(args):
+    from ..workflow_jobs import WorkflowJobs
+    jobs = WorkflowJobs(shared.repository_root(), os.environ)
+    if args.jobs_command == "list":
+        return jobs.list()
+    if args.jobs_command == "logs":
+        return {"lines": jobs.logs(args.job_id, args.lines)}
+    if args.jobs_command == "status":
+        return jobs.progress(args.job_id)
+    return jobs.cancel(args.job_id)
+
+
 def _run(args):
     from ..experiment_workflow import ExperimentWorkflow
-    workflow = ExperimentWorkflow(shared.repository_root(), environment=workflow_environment(args))
+    root = shared.repository_root()
+    env = workflow_environment(args)
+    if args.detach and (args.plan or args.verify):
+        raise CliUsageError("--detach cannot be combined with --plan or --verify")
+    if args.run_target and (args.resume or args.verify or args.gpu_pool is not None):
+        raise CliUsageError("--target conflicts with --resume, --verify and --gpu-pool")
+    placement = {"target": args.run_target} if args.run_target else {}
+    workflow = ExperimentWorkflow(root, environment=env, **placement)
     if args.verify and args.resume:
         raise CliUsageError("--verify and --resume are mutually exclusive")
     if args.verify:
         return workflow.verify(args.target)
-    if args.plan:
-        if args.resume:
-            return workflow.resume(args.target, dry_run=True)
-        return workflow.plan(args.target)
+    if args.plan or args.detach:
+        plan = workflow.resume(args.target, dry_run=True) if args.resume else workflow.plan(args.target)
+        if args.detach:
+            from ..workflow_jobs import WorkflowJobs
+            return WorkflowJobs(root, env).start(plan, resume=args.resume)
+        return plan
     with shared.interruptible():
         result = workflow.resume(args.target) if args.resume else workflow.run(args.target)
     return result

@@ -147,6 +147,8 @@ class EngineEvaluation(EvaluationPreparation):
                 'OVLAB_OFFLINE_MODE':'artifact-downloads-disabled,host-network',
                 'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','HF_HOME':'/tmp/huggingface',
                 'HF_HUB_CACHE':'/tmp/huggingface/hub','HF_MODULES_CACHE':'/tmp/transformers-modules'}
+            if self.environment.get("OVLAB_WORKFLOW_TARGET"):
+                common["OVLAB_WORKFLOW_TARGET"] = self.environment["OVLAB_WORKFLOW_TARGET"]
             for row in static_mounts:
                 if row.get('environment'): common[row['environment']]=row['target']
             controls=(RuntimeMount(str(frozen),'/opt/ovlab/configs'),)

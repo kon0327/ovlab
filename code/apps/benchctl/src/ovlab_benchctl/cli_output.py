@@ -373,6 +373,29 @@ SUMMARY_FIELDS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
 
 
 def compact(command: str, result) -> str:
+    if command == "jobs list":
+        return table(result, (("JOB", ("job_id",)), ("STATUS", ("status",)), ("EXPERIMENT", ("experiment_id", "id")),
+                              ("EXIT", ("exit_code",))), empty="No detached workflows.")
+    if command == "jobs logs":
+        return "\n".join(result["lines"])
+    if command in {"jobs status", "jobs cancel"}:
+        row = result.get("job", result)
+        lines = [f"job         {row['job_id']}", f"status      {row['status']}",
+                 f"experiment  {row.get('experiment_id', row['id'])}"]
+        if row.get("exit_code") is not None:
+            lines.append(f"exit        {row['exit_code']}")
+        if row.get("error"):
+            lines.append(f"error       {row['error']}")
+        for step in result.get("steps", []):
+            details = step.get("run_id") or "pending"
+            if "episodes" in step:
+                details += f" · {step['episodes']} episodes"
+            if step.get("loss"):
+                details += f" · loss {step['loss'][-1]:.5g}"
+            lines.append(f"{step['phase']:<12}{step['node'] or '<root>'}  {details}")
+        if result.get("report"):
+            lines.append(f"report      {row['exports_root']}/index.html")
+        return "\n".join(lines)
     if command in {"run", "experiment plan", "experiment run"} and isinstance(result, dict):
         experiment_id = result.get("experiment_id")
         if result.get("source_type") == "run" and isinstance(result.get("id"), str) and result["id"]:
@@ -384,6 +407,10 @@ def compact(command: str, result) -> str:
                 match = re.search(r"_([0-9a-fA-F]{8}|[0-9a-fA-F]{10})$", experiment_id)
                 if match:
                     lines.append(f"ID          {match.group(1).lower()}")
+        if "job_id" in result:
+            lines.append(f"job         {result['job_id']}")
+        if "target" in result:
+            lines.append(f"target      {result['target']['id']}")
         if "status" in result:
             lines.append(f"status      {result['status']}")
         if "source_type" in result:

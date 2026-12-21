@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import uuid
@@ -251,8 +252,20 @@ def render_workflow_overview(repository_root, environment, plan, result, export_
 def _invoke_overview_worker(repository_root, environment, plan_path, result_path, output, config, *, runner=None):
     command = [str(Path(repository_root) / "ovlab"), "report", "overview", "--plan", str(plan_path),
                "--result", str(result_path), "--output", str(output), "--config", config, "--json"]
-    completed = (runner or subprocess.run)(command, cwd=repository_root, env=environment,
-        stdout=subprocess.PIPE, text=True, check=False)
+    options = dict(cwd=repository_root, env=environment, stdout=subprocess.PIPE, text=True)
+    if runner is not None:
+        completed = runner(command, **options, check=False)
+    else:
+        # A detached supervisor receives SIGINT alone. Give the worker a chance
+        # to stop its managed report container and release its mounts.
+        with subprocess.Popen(command, **options, start_new_session=True) as process:
+            try:
+                stdout, _ = process.communicate()
+            except KeyboardInterrupt:
+                process.send_signal(signal.SIGINT)
+                process.communicate()
+                raise
+            completed = subprocess.CompletedProcess(command, process.returncode, stdout)
     try:
         payload = json.loads(completed.stdout)
     except (ValueError, TypeError) as exc:

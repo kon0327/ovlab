@@ -47,7 +47,7 @@ def _error_context(exc: BaseException) -> dict[str, object]:
     context = {}
     for name in (
         "variant", "expected_package", "expected_source", "implementation_status",
-        "next_implementation_gate",
+        "next_implementation_gate", "node",
     ):
         if hasattr(exc, name):
             context[name] = getattr(exc, name)

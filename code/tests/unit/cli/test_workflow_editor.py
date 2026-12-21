@@ -21,7 +21,8 @@ def checkout(tmp_path):
     root = tmp_path / "checkout with spaces"
     directory = root / "code/apps/workflow-builder"
     directory.mkdir(parents=True)
-    for name in ("index.html", "styles.css", "catalog.js", "core.js", "dom.js", "app.js"):
+    from ovlab_benchctl.workflow_catalog import ASSETS
+    for name in (*ASSETS, "catalog.js"):
         (directory / name).write_text("fixture")
     return root
 
@@ -77,6 +78,16 @@ def test_wsl_converts_absolute_editor_path_and_opens_windows_browser(checkout, f
     assert args[:4] == ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"]
     script = base64.b64decode(args[4]).decode("utf-16le")
     assert "Start-Process -FilePath '" + r"\\wsl.localhost\Ubuntu\checkout with spaces\index.html" + "'" in script
+
+
+def test_wsl_connected_editor_passes_the_private_url_without_path_conversion(checkout, fake_openers):
+    url = "http://127.0.0.1:12345/#test-session"
+    result = open_workflow_editor(checkout, environment=fake_openers, url=url)
+    assert not Path(fake_openers["OVLAB_TEST_CONVERSION_LOG"]).exists()
+    args = Path(fake_openers["OVLAB_TEST_OPEN_LOG"]).read_text().splitlines()
+    script = base64.b64decode(args[-1]).decode("utf-16le")
+    assert f"Start-Process -FilePath '{url}'" in script
+    assert "test-session" not in str(result)
 
 
 def test_wsl_path_with_powershell_metacharacters_is_a_literal(checkout, fake_openers):

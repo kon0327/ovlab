@@ -137,15 +137,21 @@ class ConfigResolver:
         for name, kind in kinds.items():
             path = self._root_reference(experiment_doc["components"][name], f"components.{name}")
             components[name] = self._load_composed(path, kind)
+        profile_path = (self.references.source(str(local_profile))
+                        if str(local_profile).startswith(("ovlab:", "plugin:", "module:")) else Path(local_profile))
+        if not profile_path.is_absolute(): profile_path = self.repository_root / profile_path
+        profile = load(profile_path.resolve()); validate(profile, str(profile_path), "local_profile")
+        return self.resolve_documents(experiment_doc, components, profile, environment=environment,
+                                      execution_profile=execution_profile)
+
+    def resolve_documents(self, experiment_doc, components, profile, *, environment=None, execution_profile=None,
+                          declaration=False, template=False):
+        """Resolve already validated workflow overrides in memory, without generating files."""
         action_reference = components["policy"]["settings"]["action"]["action_interface"]
         action_path = self._root_reference(action_reference, "policy.settings.action.action_interface")
         action_doc = self._load_composed(action_path, "action_interface")
         registry_path = self._root_reference(experiment_doc["resources"]["registry"], "resources.registry")
         registry = self._load_composed(registry_path, "resource_registry")
-        profile_path = (self.references.source(str(local_profile))
-                        if str(local_profile).startswith(("ovlab:", "plugin:", "module:")) else Path(local_profile))
-        if not profile_path.is_absolute(): profile_path = self.repository_root / profile_path
-        profile = load(profile_path.resolve()); validate(profile, str(profile_path), "local_profile")
 
         paths = {key: self._local_path(value, f"local_profile.paths.{key}") for key, value in profile["paths"].items()}
         devices = dict(profile["devices"])
@@ -169,14 +175,16 @@ class ConfigResolver:
             )
         resolved_checkpoints = {}
         policy_settings = components["policy"]["settings"]
-        selected_checkpoint_ids = {
+        # A bound policy receives its real model from the trainer. The template's
+        # reference weights may be absent from this experiment's registry.
+        selected_checkpoint_ids = set() if template else {
             policy_settings[key] for key in ("checkpoint_id", "processor_id") if key in policy_settings
         }
         for resource_id, entry in registry["checkpoints"].items():
             selector = entry.get("revision", "local/main")
             revision = entry.get("revision")
             aggregate = entry.get("expected_sha256")
-            if resource_id in selected_checkpoint_ids and selector in {"local/main", "remote/main"}:
+            if not declaration and resource_id in selected_checkpoint_ids and selector in {"local/main", "remote/main"}:
                 if resource_id == resolved_id:
                     revision = values.get("OVLAB_CHECKPOINT_REVISION")
                     aggregate = values.get("OVLAB_CHECKPOINT_SHA256")
@@ -256,14 +264,17 @@ class ConfigResolver:
         from .policy_plugins import plugin_for_type, call_plugin
         if components["policy"]["type"] != "mock":
             plugin = plugin_for_type(components["policy"]["type"], self.repository_root, provider=components["policy"].get("provider"))
-            resources.update(call_plugin(plugin, "runtime_resources", components["policy"], self.repository_root, values))
-        policy = self._policy(components["policy"], benchmark_context, action_spec, resolved_checkpoints, devices, environment=values)
+            if not template:
+                resources.update(call_plugin(plugin, "runtime_resources", components["policy"], self.repository_root, values))
+        policy = None if template else self._policy(components["policy"], benchmark_context, action_spec,
+                                                     resolved_checkpoints, devices, environment=values)
         metrics = self._metrics(components["metrics"])
         artifact = self._artifacts(components["artifacts"], paths)
         # Report sources and runtime dependencies belong to a separate host/worker
         # closure; resolving an evaluation never imports a report provider.
         reporting = ReportingSettings(**experiment_doc["reporting"])
-        if protocol.trace_recording_policy.record_raw_policy_output and not policy.record_raw_output:
+        exposes_raw = policy.record_raw_output if policy else policy_settings.get("raw_output", {}).get("enabled", False)
+        if protocol.trace_recording_policy.record_raw_policy_output and not exposes_raw:
             raise ConfigCompatibilityError("protocol requests raw policy output but the policy does not expose it")
         if not components["protocol"]["recording"]["predictions"]:
             raise ConfigCompatibilityError("OVLAB traces always require predictions; recording.predictions must be true")
@@ -302,6 +313,8 @@ class ConfigResolver:
                 for resource_id in moving_selected
             }
         execution = {"scientific_config": scientific, "resolved_resources": resources}
+        if values.get("OVLAB_WORKFLOW_TARGET"):
+            execution["target"] = json.loads(values["OVLAB_WORKFLOW_TARGET"])
         if values.get("OVLAB_EXECUTION_BACKEND"):
             try:
                 backend = json.loads(values["OVLAB_EXECUTION_BACKEND"])

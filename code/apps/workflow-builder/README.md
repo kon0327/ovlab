@@ -1,16 +1,65 @@
 # OVLAB Workflow Studio
 
-A static visual editor for OVLAB experiment trees. Open it with:
+Use the first command for offline editing. The second enables local execution.
 
 ```bash
 ovlab editor
+ovlab editor --serve
 ```
 
 On WSL, the command opens the editor with the default Windows browser. It also
 works from another directory. Alternatively, open [`index.html`](index.html)
 directly in a modern browser. The checked-in HTML,
-CSS, JavaScript and repository catalog work through `file://`; there is no
-server, build step, CDN or network request.
+CSS, JavaScript and repository catalog work through `file://` without a build
+step or network access. **Run** is disabled in this mode.
+
+On WSL, `--serve` uses Windows `curl.exe` to check a public session marker
+before opening the private Studio URL. If another application answers, Studio
+retries automatic ports or rejects a conflicting fixed port. If the check is
+unavailable, Studio prints the link without opening it. Check localhost
+forwarding before using the link. Keep it private.
+
+## Blocks and runs
+
+The default **Blocks** view projects a single evaluation, a train → evaluate
+handoff or a sequential comparison onto one shared benchmark. Choose a policy,
+an adapter source and a supported inference precision. Check the training
+dataset, base checkpoint and optimizer steps before launching a new adapter.
+**Compare model** adds an independent branch. **Compare precision** expands
+the selected modes into sequential branches. Shared benchmark edits apply to
+all branches. Use **Settings** to inspect a branch and **Builder** for arbitrary
+trees. Complex imports open in Builder to preserve dependencies and overrides.
+Drag headings to reposition blocks and use **Save layout** to download a
+separate `<id>.studio.json` file. The layout and target stay outside the YAML.
+
+With `--serve`, the catalog comes from the active registry. The server accepts
+registered profiles, components and report templates. Edit host paths, engine
+bindings and executables on disk. A [run target](../benchctl/CLI_README.md#workflow-studio-and-detached-local-jobs)
+in `configs/targets/` is optional. **Run** checks the current document with the
+OVLAB planner. Review the steps, episode counts and compatibility, then choose
+**Start run**. A template check covers a future or bound checkpoint. OVLAB
+checks the actual weights at launch. Hardware and model availability are
+separate from static planning.
+
+**Run** also lists previous Studio jobs for this checkout and registry. Open a
+job to see phase progress, saved episodes, recent training loss, logs and its
+report. **Cancel run** interrupts the supervisor. **Resume** uses the saved
+experiment and verifies completed phases. Keep the server URL private and
+use `--no-open` to print it without opening a browser.
+
+To try a CPU run, complete the setup and image build in the
+[independent plugin example](../../../examples/benchmark-plugin/README.md).
+From the same checkout, run the following in a shell with the built images available.
+
+```bash
+source configs/local/cpu-plugin-example.sh
+mkdir -p configs/targets
+cp -n examples/targets/cpu.yaml configs/targets/
+./ovlab editor --serve
+```
+
+Select **cpu** and open **Run**. Use **Compare model** first to exercise
+grouped reporting with two copies of the example policy.
 
 ## Build a workflow
 
@@ -101,7 +150,7 @@ on export. Duplicate keys and unsupported YAML features are rejected.
 ## Refresh the repository catalog
 
 The checked-in catalog uses the public examples and components listed in
-`deploy/scripts/build-workflow-catalog.py`, the pinned `plugins/registry.json`
+`ovlab_benchctl.workflow_catalog`, the pinned `plugins/registry.json`
 and declared module templates. Regeneration requires the pinned plugin
 checkouts to be cached locally. After changing those inputs, run the following
 commands from the repository root.

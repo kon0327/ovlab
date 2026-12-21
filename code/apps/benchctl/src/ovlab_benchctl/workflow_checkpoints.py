@@ -50,6 +50,61 @@ def _data_root(repository_root, environment):
         'OVLAB_DATA_ROOT', repository_root.parent / 'ovlab-data'))).expanduser().resolve()
 
 
+def existing_source(repository_root, environment, configuration):
+    """Pin a finalized checkpoint and the producing training receipt without preparing weights."""
+    from .run_references import resolve_run_reference_tree
+    data = _data_root(repository_root, environment)
+    runs = Path(environment.get("OVLAB_RUNS_ROOT", Path(environment.get(
+        "OVLAB_DATA_ROOT", repository_root.parent / "ovlab-data")) / "runs")).expanduser().resolve()
+    checkpoint_id = configuration["checkpoint"]
+    store = CheckpointBundleStore(data)
+    store.verify(checkpoint_id)
+    bundle = store.inspect(checkpoint_id)
+    checkpoint = bundle["checkpoint"]
+    run_id = checkpoint["training_run_id"]
+    if (checkpoint.get("checkpoint_id") != checkpoint_id or not isinstance(run_id, str)
+            or run_id in {".", ".."} or Path(run_id).parts != (run_id,)):
+        raise CheckpointResolutionError("invalid checkpoint or source training identity")
+    run = resolve_run_reference_tree(runs, run_id, category="train")
+    training = TrainingRunStore(data, training_runs_root=run.path.parent)
+    training.verify(run_id)
+    saved = training.inspect(run_id)
+    profile = saved["plan"]["scientific"]["profile"]
+    if (run.run_id != run_id or saved["result"].get("status") != "completed"
+            or saved["result"].get("checkpoint_id") != checkpoint_id
+            or checkpoint.get("planned_peft") != profile["training"].get("peft")):
+        raise CheckpointResolutionError("checkpoint differs from its finalized training run")
+    if "deployment" not in configuration["document"]:
+        raise ConfigCompatibilityError("checkpoint requires a deployed evaluation policy")
+    validate_checkpoint_binding(profile, configuration["component_documents"]["policy"]["document"])
+    scope = ExperimentScope.from_run_path(runs, run.path, "train")
+    source = {"experiment_id": scope.experiment_id if scope else None,
+              "node": scope.node_path if scope else "", "run_id": run_id,
+              "checkpoint_manifest_sha256": sha256_file(Path(bundle["host_path"]) / "manifest.json"),
+              "training_profile_sha256": hashlib.sha256(canonical_json(profile)).hexdigest()}
+    if "checkpoint_source" in configuration and source != configuration["checkpoint_source"]:
+        raise CheckpointResolutionError("checkpoint source differs from the workflow plan")
+    return source, profile, run.path
+
+
+def bind_existing_checkpoint(repository_root, environment, configuration, bundle, runs_root):
+    source, profile, path = existing_source(repository_root, environment, configuration)
+    # The trainer addresses evidence by <root>/<experiment>/train/<node>/<run>.
+    # Older standalone runs use <runs>/train/<run> without an experiment level.
+    experiment = source["experiment_id"]
+    record = {"run_id": source["run_id"], "run_path": str(path)}
+    bound, proof, overrides = bind_training_checkpoint(
+        repository_root, environment, {**configuration, "checkpoint_from": source["node"]}, record,
+        runs_root=runs_root if experiment else runs_root.parent, experiment_id=experiment or runs_root.name,
+        bundle=bundle, expected_profile=profile)
+    if (proof["checkpoint_id"] != configuration["checkpoint"]
+            or proof["checkpoint_manifest_sha256"] != source["checkpoint_manifest_sha256"]):
+        raise CheckpointResolutionError("checkpoint changed during binding")
+    bound.pop("checkpoint_from")
+    proof["configuration_sha256"] = hashlib.sha256(canonical_json(bound)).hexdigest()
+    return bound, proof, overrides
+
+
 def bind_checkpoint_input(repository_root, environment, configuration, record, *, runs_root, experiment_id,
                           expected_profile):
     """Resolve the scheduled source run and give its verified output to the consumer."""
@@ -106,13 +161,25 @@ def read_binding_snapshot(runs_root, binding_file):
 def verify_saved_binding(repository_root, environment, configured, proof, nodes, runs_root,
                          experiment_id, binding_file, verified_checkpoints, planned_training_profile):
     """Check persisted handoff identity against canonical training and checkpoint evidence."""
-    if not isinstance(proof, dict) or proof.get('source_node') != configured['checkpoint_from']:
+    existing = configured.get("checkpoint_source")
+    expected_node = existing["node"] if existing else configured["checkpoint_from"]
+    if not isinstance(proof, dict) or proof.get('source_node') != expected_node:
         raise CheckpointResolutionError('missing or incorrect source checkpoint binding')
     saved = read_binding_snapshot(runs_root, binding_file)
     configuration = saved.get('configuration')
-    if (not isinstance(configuration, dict) or configuration.get('checkpoint_from') != configured['checkpoint_from'] or
+    if (not isinstance(configuration, dict) or configuration.get('checkpoint_from') != configured.get('checkpoint_from') or
             saved.get('binding') != proof or hashlib.sha256(canonical_json(configuration)).hexdigest() != proof.get('configuration_sha256')):
         raise CheckpointResolutionError('bound configuration snapshot differs from its recorded identity')
+    if existing:
+        existing_source(repository_root, environment, configured)
+        if (configuration.get("checkpoint_source") != existing or configuration.get("checkpoint") != configured["checkpoint"]
+                or proof.get("checkpoint_id") != configured["checkpoint"] or proof.get("source_run_id") != existing["run_id"]
+                or any(proof.get(key) != existing[key] for key in ("checkpoint_manifest_sha256", "training_profile_sha256"))):
+            raise CheckpointResolutionError("bound checkpoint differs from the planned source")
+        store = CheckpointBundleStore(_data_root(repository_root, environment))
+        verified_checkpoints.add(configured["checkpoint"])
+        _verify_artifacts(store.inspect(configured["checkpoint"]), proof)
+        return
     source = nodes[proof['source_node']]['train']
     if source['run_id'] != proof.get('source_run_id'):
         raise CheckpointResolutionError('evaluation refers to another training run')
@@ -133,6 +200,10 @@ def verify_saved_binding(repository_root, environment, configured, proof, nodes,
     inspection = store.inspect(proof['checkpoint_id'])
     if sha256_file(Path(inspection['host_path']) / 'manifest.json') != proof.get('checkpoint_manifest_sha256'):
         raise CheckpointResolutionError('source checkpoint manifest identity changed')
+    _verify_artifacts(inspection, proof)
+
+
+def _verify_artifacts(inspection, proof):
     artifact_files = proof.get('artifact_files')
     if artifact_files is not None:
         published = {entry['path']: entry['sha256'] for entry in inspection['manifest']['files']}

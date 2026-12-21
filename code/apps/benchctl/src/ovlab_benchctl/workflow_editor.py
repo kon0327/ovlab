@@ -16,12 +16,14 @@ class WorkflowEditorError(RuntimeError):
     """The editor files or the host's browser opener are unavailable."""
 
 
-def open_workflow_editor(repository_root: str | Path, *, environment: Mapping[str, str] | None = None) -> dict[str, str]:
+def open_workflow_editor(repository_root: str | Path, *, environment: Mapping[str, str] | None = None,
+                         url: str | None = None) -> dict[str, str]:
     """Request a browser open without starting a server or requiring Docker."""
     environment = dict(os.environ if environment is None else environment)
     root = Path(repository_root).expanduser().resolve()
     editor = root / "code/apps/workflow-builder/index.html"
-    required = ("index.html", "styles.css", "catalog.js", "core.js", "dom.js", "app.js")
+    from .workflow_catalog import ASSETS
+    required = (*ASSETS, "catalog.js")
     missing = [name for name in required if not (editor.parent / name).is_file()]
     if missing:
         raise WorkflowEditorError(
@@ -33,11 +35,11 @@ def open_workflow_editor(repository_root: str | Path, *, environment: Mapping[st
         return shutil.which(name, path=environment.get("PATH"))
 
     is_wsl = bool(environment.get("WSL_DISTRO_NAME")) or "microsoft" in platform.release().lower()
-    target = str(editor)
+    target = url or str(editor)
     converter = find("wslpath") if is_wsl else None
     powershell = find("powershell.exe") if is_wsl else None
     explorer = find("explorer.exe") if is_wsl else None
-    if converter and (powershell or explorer):
+    if converter and not url and (powershell or explorer):
         try:
             converted = subprocess.run(
                 [converter, "-w", target], env=environment, capture_output=True,
@@ -48,6 +50,7 @@ def open_workflow_editor(repository_root: str | Path, *, environment: Mapping[st
         target = converted.stdout.strip()
         if converted.returncode or not target or "\n" in target or "\r" in target:
             raise WorkflowEditorError("wslpath could not convert the editor path for Windows")
+    if (converter or url) and (powershell or explorer):
         if powershell:
             # Encode a single-quoted PowerShell literal: paths can contain shell
             # metacharacters or apostrophes, and WSL does not forward arbitrary

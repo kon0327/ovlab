@@ -132,6 +132,9 @@ def _check_evaluation_reentry(experiment, node, parent, rollouts):
 
 
 def _check_references(workflow, configuration):
+    if "checkpoint" in configuration:
+        from .workflow_checkpoints import existing_source
+        existing_source(workflow.repository_root, workflow.environment, configuration)
     document = configuration["document"]
     for key, digest in configuration["reference_hashes"].items():
         if key == "registry":
@@ -306,13 +309,17 @@ def resume_workflow(workflow, reference, *, dry_run, sequential, max_workers, ex
                     "pending_steps": pending, "resume_training": training, "source_plan_sha256": source_digest}
         if result["status"] == "completed":
             return result
+        from .workflow_targets import resolve_target, target_environment
+        target = resolve_target(workflow.repository_root, plan["target"]) if "target" in plan else None
+        placement = target_environment(target, env, admit=bool(pending))
         previous = {key: result.pop(key) for key in ("status", "failure", "failures", "overview_failure",
                                                      "execution", "rollouts", "resume_training") if key in result}
         result.setdefault("previous_attempts", []).append(previous)
         result.update(status="running", execution=plan["execution"], resume_training=training, grouped={})
         result["rollouts"] = rollouts
+        workflow.environment = placement
         if rollouts:
-            workflow.environment = dict(env, OVLAB_ROLLOUT_WORKERS=str(rollouts["workers"]),
+            workflow.environment = dict(placement, OVLAB_ROLLOUT_WORKERS=str(rollouts["workers"]),
                                         OVLAB_ROLLOUT_BLOCK_SIZE=str(rollouts["block_size"]))
         try:
             return workflow._run_instance(plan, result, manifest, export)

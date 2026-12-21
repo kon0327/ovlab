@@ -110,6 +110,8 @@ class ComposeDeployment(EvaluationPreparation):
         # Metric execution belongs only to the evaluation role. Policy workers
         # receive their existing model/benchmark contract without metric deps.
         benchmark["environment"]["OVLAB_METRIC_EXECUTION"] = "${OVLAB_METRIC_EXECUTION:?metric execution identity required}"
+        if self.environment.get("OVLAB_WORKFLOW_TARGET"):
+            benchmark["environment"]["OVLAB_WORKFLOW_TARGET"] = self.environment["OVLAB_WORKFLOW_TARGET"].replace("$", "$$")
         for mount in mounts:
             # Both workers resolve the selected policy's static contract. Its
             # external adapter metadata must have the same container location.
