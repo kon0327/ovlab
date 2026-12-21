@@ -26,10 +26,10 @@ the background or use **Add** in the toolbar to work with the current
 selection. The menu shows the destination before you commit the change.
 Text inputs keep their normal editing menu.
 
-- In **Blocks**, **Add model** starts a blank workflow with a catalog model
-  and benchmark. On a model card it copies that branch for comparison,
-  preserving its training handoff and the shared benchmark. Choose the new
-  policy in the focused field.
+- In **Blocks**, **Add model** opens an empty slot. Pick a model to add a
+  branch or cancel to keep the current experiment. To copy an existing
+  branch with its training settings and checkpoint handoff, right-click
+  that model and choose **Duplicate model**.
 - **Group**, **Training**, **Evaluation** and **Train → evaluate** add a
   child to the indicated node. Studio opens **Builder** and brings the new
   node into view. Undo restores the previous document and selection.
@@ -43,13 +43,21 @@ and preserve desktop positions for the next wide view.
 
 ## Blocks and runs
 
-The default **Blocks** view projects a single evaluation, a train → evaluate
-handoff or a sequential comparison onto one shared benchmark. Choose a policy,
-an adapter source and a supported inference precision. Check the training
-dataset, base checkpoint and optimizer steps before launching a new adapter.
-**Compare model** adds an independent branch. **Compare precision** expands
-the selected modes into sequential branches. Shared benchmark edits apply to
-all branches.
+A fresh Studio session starts with an empty model slot. Returning sessions
+restore the saved workflow. Choose **New** to start over, then click the dashed
+**Choose model** field or a card in **Available models**. You can also load a
+complete example from the workspace sidebar.
+
+Studio reads adapter methods and inference precision from the selected
+provider. The OpenVLA LoRA policy can use merged weights or train an adapter.
+QuIC requires an adapter and defaults to training one. The local server also
+lists saved checkpoints with matching methods. Check the training dataset,
+base checkpoint and optimizer steps before starting a run. A fixed precision
+appears as a note.
+
+**Compare model** opens another empty slot. Its selection creates a branch
+with the same benchmark. **Compare precision** expands the selected modes into
+sequential branches. Shared benchmark edits apply to all branches.
 
 Click a block or press Enter on its heading to edit its properties in the
 right panel. **Settings** also reveals the panel in focus mode. In **Builder**,
@@ -88,8 +96,9 @@ cp -n examples/targets/cpu.yaml configs/targets/
 ./ovlab editor --serve
 ```
 
-Select **cpu** and open **Run**. Use **Compare model** first to exercise
-grouped reporting with two copies of the example policy.
+Choose the example policy, select **cpu** and open **Run**. To exercise
+grouped reporting with two copies, right-click the model and choose
+**Duplicate model** before opening **Run**.
 
 ## Build a workflow
 

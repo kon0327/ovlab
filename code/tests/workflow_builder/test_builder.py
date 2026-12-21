@@ -83,7 +83,7 @@ def browser():
 
 
 @pytest.fixture
-def page(browser):
+def empty_page(browser):
     context = browser.new_context(viewport={'width': 1440, 'height': 1000}, accept_downloads=True)
     current = context.new_page()
     errors, remote = [], []
@@ -95,6 +95,17 @@ def page(browser):
     context.close()
     assert errors == []
     assert remote == [], 'The editor must work without a CDN, backend or network requests'
+
+
+QUIC = 'plugin://openvla-quic/policy/default.yaml'
+LORA = 'plugin://openvla/policy/lora.yaml'
+DEMO = 'examples/experiments/plugin-pipeline-smoke.yaml'
+
+
+@pytest.fixture
+def page(empty_page):
+    empty_page.select_option('#preset', DEMO)
+    return empty_page
 
 
 def document(page):
@@ -119,7 +130,7 @@ def export_plan(page, tmp_path):
     return _planner().plan(target)
 
 
-def test_offline_default_export_uses_its_own_training_checkpoint(page, tmp_path):
+def test_offline_demo_export_uses_its_own_training_checkpoint(page, tmp_path):
     assert page.locator('#plan-count').inner_text() == '2'
     assert page.locator('#validation-status').inner_text() == 'Browser checks passed'
     page.get_by_role('tab', name='Execution plan').click()
@@ -129,6 +140,56 @@ def test_offline_default_export_uses_its_own_training_checkpoint(page, tmp_path)
     evaluation = plan['nodes'][1]['configuration']['evaluate']
     assert evaluation['checkpoint_from'] == ''
     assert plan['steps'] == [{'node': '', 'phase': 'train'}, {'node': 'evaluate-checkpoint', 'phase': 'evaluate'}]
+
+
+def test_new_model_unlocks_only_registered_capabilities(empty_page, tmp_path):
+    page = empty_page
+    assert page.locator('#blocks [data-new-model]').input_value() == ''
+    assert page.locator('[data-quant], [data-adapter], .benchmark-block').count() == 0
+    assert page.locator('#export').is_disabled()
+    assert 'config' not in document(page)
+    page.click('[data-choose-model="plugin://openvla/policy/default.yaml"]')
+    assert page.locator('[data-adapter]').count() == 0
+    assert len(export_plan(page, tmp_path)['steps']) == 1
+    assert page.locator('#blocks [data-quant] option').all_text_contents() == ['Unquantized', '8-bit', '4-bit']
+    page.select_option('#blocks [data-model]', LORA)
+    page.select_option('#inspector [data-quant]', '8bit')
+    page.select_option('#blocks [data-adapter]', 'train')
+    assert page.locator('#inspector [data-number=train]').is_visible()
+    assert page.locator('#blocks [data-quant]').input_value() == '8bit'
+    assert [row['phase'] for row in export_plan(page, tmp_path)['steps']] == ['train', 'evaluate']
+    page.select_option('#inspector [data-model]', 'plugin://openvla-oft/policy/default.yaml')
+    assert page.locator('[data-adapter], [data-number=train]').count() == 0
+    assert 'train' not in document(page)['config']
+    assert page.locator('#blocks [data-quant]').input_value() == 'none'
+    assert len(export_plan(page, tmp_path)['steps']) == 1
+    page.select_option('#blocks [data-model]', QUIC)
+    assert page.locator('[data-quant], .sweep').count() == 0
+    assert page.locator('#blocks [data-adapter] option').all_text_contents() == ['Train new · QuIC']
+    assert page.locator('#blocks .fixed-precision').is_visible()
+    assert [row['phase'] for row in export_plan(page, tmp_path)['steps']] == ['train', 'evaluate']
+
+
+def test_comparison_picker_is_transient_and_preserves_the_benchmark(page, tmp_path):
+    edit(page, '#blocks [data-tasks]', '0,1')
+    original = document(page)
+    page.locator('.model-block .block-handle').click(button='right')
+    page.get_by_role('menuitem', name='Add model').click()
+    assert document(page) == original
+    assert page.locator('#blocks [data-new-model]').input_value() == ''
+    assert page.locator('.model-block.selected [data-adapter], .model-block.selected [data-quant]').count() == 0
+    assert page.locator('#export').is_disabled()
+    page.get_by_role('button', name='Cancel', exact=True).click()
+    assert page.locator('.model-block').count() == 1
+    assert document(page) == original
+    page.click('#compare')
+    page.click(f'#inspector [data-choose-model="{LORA}"]')
+    assert page.locator('.model-block.selected [data-adapter]').input_value() == 'profile'
+    assert page.locator('#blocks [data-tasks]').input_value() == '0,1'
+    assert [step['phase'] for step in export_plan(page, tmp_path)['steps']] == ['train', 'evaluate', 'evaluate']
+    page.click('#undo')
+    assert document(page) == original
+    assert page.locator('[data-new-model]').count() == 0
 
 
 def test_inspector_distinguishes_blocks_and_root_from_no_selection(page):
@@ -168,6 +229,7 @@ def test_inspector_distinguishes_blocks_and_root_from_no_selection(page):
 
 def test_block_properties_follow_edited_model_and_shared_benchmark(page, tmp_path):
     page.click('#compare')
+    page.select_option('#blocks [data-new-model]', QUIC)
     first = document(page)['children'][0]
     edit(page, '#inspector [data-number=train]', 17)
     assert document(page)['children'][0] == first
@@ -192,6 +254,7 @@ def test_block_comparison_preserves_handoffs_and_shared_benchmark(page, tmp_path
     assert page.locator('#run').is_disabled()
     before = document(page)
     page.click('#compare')
+    page.select_option('#blocks [data-new-model]', QUIC)
     assert page.locator('.model-block').count() == 2
     edit(page, '#blocks [data-number="rollouts_per_task"]', 3)
     plan = export_plan(page, tmp_path)
@@ -207,7 +270,8 @@ def test_block_comparison_preserves_handoffs_and_shared_benchmark(page, tmp_path
     assert document(page) == before
 
 
-def test_precision_sweep_and_layout_stay_separate(page, tmp_path):
+def test_precision_sweep_and_layout_stay_separate(empty_page, tmp_path):
+    page = empty_page
     page.select_option('#preset', 'examples/experiments/openvla-eval.yaml')
     before = document(page)
     with page.expect_download() as save:
@@ -281,7 +345,28 @@ def connected(browser, tmp_path):
 def connect(page, server):
     page.goto(server.origin + '/#' + server.token)
     page.locator('#run:enabled').wait_for()
+    page.select_option('#preset', DEMO)
     assert '#' not in page.url
+
+
+def test_model_adapters_follow_registered_checkpoint_methods(connected, monkeypatch):
+    page, server = connected
+    lora, quic, unknown = ('checkpoint-' + digit * 32 for digit in 'abc')
+    monkeypatch.setattr(server, 'checkpoints', lambda: [
+        {'checkpoint_id': lora, 'method': 'lora'},
+        {'checkpoint_id': quic, 'method': 'quic'},
+        {'checkpoint_id': unknown, 'method': None},
+    ])
+    connect(page, server)
+    adapter = page.locator('#blocks [data-adapter]')
+    values = 'e => Array.from(e.options, o => o.value)'
+    assert adapter.evaluate(values) == ['train', quic]
+    adapter.select_option(quic)
+    assert document(page)['config']['evaluate']['checkpoint'] == quic
+    assert page.locator('#blocks [data-number=train]').count() == 0
+    page.select_option('#blocks [data-model]', LORA)
+    assert adapter.evaluate(values) == ['profile', 'train', lora]
+    assert 'checkpoint' not in document(page)['config']['evaluate']
 
 
 def test_connected_planning_requires_confirmation_and_preserves_yaml(connected, monkeypatch):
@@ -349,7 +434,7 @@ def test_unsupported_pair_stays_editable_in_blocks(connected):
     server.catalog['slots']['plugin:policy:openvla/lora']['quantization'] = ['none', '8bit']
     connect(page, server)
     page.select_option('#blocks [data-model]', 'plugin://openvla/policy/lora.yaml')
-    assert page.locator('#blocks [data-quant] option').all_text_contents() == ['none', '8bit']
+    assert page.locator('#blocks [data-quant] option').all_text_contents() == ['Unquantized', '8-bit']
     page.select_option('#blocks [data-component-ref="benchmark"]', 'ovlab://benchmarks/mock.yaml')
     assert page.locator('#tab-blocks').get_attribute('aria-selected') == 'true'
     page.click('#run')
@@ -364,7 +449,8 @@ def test_unsupported_pair_stays_editable_in_blocks(connected):
     assert 'compatible' in page.locator('#run-plan').inner_text()
 
 
-def test_graphical_build_rename_move_undo_and_export_keep_handoff(page, tmp_path):
+def test_graphical_build_rename_move_undo_and_export_keep_handoff(empty_page, tmp_path):
+    page = empty_page
     page.get_by_role('button', name='New', exact=True).click()
     page.get_by_role('button', name='Add child node', exact=True).first.click()
     page.locator('[data-template="handoff"]').click()
@@ -443,7 +529,8 @@ def test_responsive_views_fit_and_support_keyboard_tabs(page, width):
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
 
-def test_import_file_and_local_draft_restore_without_a_server(page, tmp_path):
+def test_import_file_and_local_draft_restore_without_a_server(empty_page, tmp_path):
+    page = empty_page
     source = ROOT / 'examples/experiments/openvla-eval.yaml'
     page.locator('#import-file').set_input_files(source)
     page.wait_for_function("OVLABStudio.getDocument().id === 'openvla-eval-smoke'")
@@ -535,7 +622,8 @@ def test_new_evaluation_uses_the_nearest_quic_training_context(page, tmp_path):
     assert export_plan(page, tmp_path)['steps'][-1]['phase'] == 'evaluate'
 
 
-def test_escape_does_not_repeat_a_previous_delete_confirmation(page):
+def test_escape_does_not_repeat_a_previous_delete_confirmation(empty_page):
+    page = empty_page
     page.get_by_role('button', name='New', exact=True).click()
     page.get_by_role('button', name='Add child node', exact=True).first.click()
     page.locator('[data-template="group"]').click()
@@ -565,7 +653,8 @@ def test_task_shortcuts_and_invalid_component_types_are_recoverable(page, tmp_pa
     assert plan['nodes'][1]['configuration']['evaluate']['component_documents']['benchmark']['document']['settings']['task_indices'] == [0, 1]
 
 
-def test_mobile_new_and_edit_node_controls_are_reachable(page):
+def test_mobile_new_and_edit_node_controls_are_reachable(empty_page):
+    page = empty_page
     page.set_viewport_size({'width': 390, 'height': 850})
     assert page.get_by_role('button', name='New', exact=True).is_visible()
     page.get_by_role('button', name='New', exact=True).click()
@@ -672,6 +761,7 @@ def test_private_editor_stays_offline_and_drafts_do_not_cross_catalogs(page, stu
     generator.main(['--private', str(output)], root=root)
     initial = document(page)
     page.goto((output / 'index.html').as_uri())
+    assert document(page)['reporting']['config']
     assert 'Private' in page.locator('#catalog-summary').inner_text()
     page.locator('#preset').select_option('experiments/workflows/personal.yaml')
     page.wait_for_function('OVLABStudio.getDocument().name === "Private marker"')
@@ -683,8 +773,9 @@ def test_private_editor_stays_offline_and_drafts_do_not_cross_catalogs(page, stu
 
 
 @pytest.mark.parametrize('mode', ['ptq', 'qat'])
-def test_quantized_training_cannot_be_exported_as_full_training(page, mode):
-    source = document(page)
+def test_quantized_training_cannot_be_exported_as_full_training(empty_page, mode):
+    page = empty_page
+    source = page.evaluate('ref => OVLAB_BUILDER_CATALOG.workflows.find(row => row.ref === ref).document', DEMO)
     source['config']['train']['patch']['training']['mode'] = mode
     page.evaluate('source => OVLABStudio.load(source)', source)
     assert page.locator('#export').is_disabled()
@@ -719,6 +810,8 @@ def test_pages_preview_exports_yaml_without_a_local_backend(browser, tmp_path):
             page.get_by_role('link', name='Open Workflow Studio').click()
             page.locator('#blocks [data-model]').first.wait_for()
             assert page.locator('#run').is_disabled()
+            assert page.locator('#export').is_disabled()
+            page.select_option('#blocks [data-new-model]', QUIC)
             plan = export_plan(page, tmp_path)
             assert [step['phase'] for step in plan['steps']] == ['train', 'evaluate']
             assert not errors
@@ -730,12 +823,13 @@ def test_pages_preview_exports_yaml_without_a_local_backend(browser, tmp_path):
 
 def test_blocks_menu_copies_the_clicked_model_and_preserves_its_binding(page, tmp_path):
     page.click('#compare')
+    page.select_option('#blocks [data-new-model]', QUIC)
     second = page.locator('.model-block').nth(1)
     edit(page, '.model-block:nth-child(2) [data-number=train]', 17)
     assert second.locator('[data-number=train]').input_value() == '17'
     first = page.locator('.model-block').first
     first.locator('.block-handle').click(button='right')
-    page.get_by_role('menuitem', name='Add model').click()
+    page.get_by_role('menuitem', name='Duplicate model 1').click()
     children = document(page)['children']
     assert [item['id'] for item in children] == ['model-1', 'model-2', 'model-3']
     assert children[2]['config']['train'] == children[0]['config']['train'] != children[1]['config']['train']
@@ -770,12 +864,15 @@ def test_builder_menu_targets_card_without_changing_selection_on_cancel(page):
     assert document(page)['children'][0]['children'][0]['id'] == 'group'
 
 
-def test_add_from_blank_blocks_and_builder_background(page, tmp_path):
+def test_add_from_blank_blocks_and_builder_background(empty_page, tmp_path):
+    page = empty_page
     page.click('#new-workflow')
     page.click('#insert')
     page.get_by_role('menuitem', name='Add model').click()
     assert document(page)['id'] == 'new-experiment'
     assert page.locator('.model-block').count() == 1
+    assert page.locator('#blocks [data-new-model]').input_value() == ''
+    page.select_option('#blocks [data-new-model]', LORA)
     page.click('#undo')
     page.locator('#blocks').click(position={'x': 6, 'y': 6}, button='right')
     page.get_by_role('menuitem', name='Group', exact=True).click()
