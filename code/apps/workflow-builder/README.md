@@ -49,8 +49,16 @@ an adapter source and a supported inference precision. Check the training
 dataset, base checkpoint and optimizer steps before launching a new adapter.
 **Compare model** adds an independent branch. **Compare precision** expands
 the selected modes into sequential branches. Shared benchmark edits apply to
-all branches. Use **Settings** to inspect a branch and **Builder** for arbitrary
-trees. Complex imports open in Builder to preserve dependencies and overrides.
+all branches.
+
+Click a block or press Enter on its heading to edit its properties in the
+right panel. **Settings** also reveals the panel in focus mode. In **Builder**,
+select a node to edit its phases and dependencies. Selecting the root edits
+that node. Click empty canvas space, use **×** or press Escape outside a field
+to clear the selection and return to **Experiment settings** for worker and
+report settings.
+
+Complex imports open in **Builder** to preserve dependencies and overrides.
 Drag headings to reposition blocks and use **Save layout** to download a
 separate `<id>.studio.json` file. The layout and target stay outside the YAML.
 

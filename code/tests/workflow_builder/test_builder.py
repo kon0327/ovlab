@@ -131,6 +131,62 @@ def test_offline_default_export_uses_its_own_training_checkpoint(page, tmp_path)
     assert plan['steps'] == [{'node': '', 'phase': 'train'}, {'node': 'evaluate-checkpoint', 'phase': 'evaluate'}]
 
 
+def test_inspector_distinguishes_blocks_and_root_from_no_selection(page):
+    title = page.locator('#inspector h2')
+    workers = page.locator('#inspector [data-field="execution.max_workers"]')
+    original = document(page)
+    assert title.inner_text() == 'Experiment settings'
+    assert workers.is_visible()
+    page.click('.model-block .block-handle')
+    assert title.inner_text() == 'Model settings'
+    assert page.locator('#inspector [data-model]').is_visible()
+    assert page.locator('#inspector [data-tasks]').count() == 0
+    assert workers.count() == 0
+    page.locator('.benchmark-block .block-handle').press('Enter')
+    assert title.inner_text() == 'Benchmark settings'
+    assert page.locator('#inspector [data-model]').count() == 0
+    assert page.locator('#inspector [data-tasks]').is_visible()
+    page.click('.target-block [data-select]')
+    assert title.inner_text() == 'Run target settings'
+    page.locator('#blocks').click(position={'x': 6, 'y': 6})
+    assert title.inner_text() == 'Experiment settings'
+    assert page.locator('.block.selected').count() == 0
+    page.click('#tab-builder')
+    page.click('.node-card[data-select=""]')
+    assert title.inner_text() == 'Node settings'
+    assert workers.count() == 0
+    assert page.locator('#node-id').input_value() == original['id']
+    page.click('[data-clear-selection]')
+    assert workers.is_visible()
+    page.click('.node-card[data-select="evaluate-checkpoint"]')
+    assert page.locator('#node-id').input_value() == 'evaluate-checkpoint'
+    page.locator('#canvas-scroll').click(position={'x': 6, 'y': 6})
+    assert title.inner_text() == 'Experiment settings'
+    assert page.locator('[aria-selected=true].outline-row, .node-card.selected').count() == 0
+    assert document(page) == original
+
+
+def test_block_properties_follow_edited_model_and_shared_benchmark(page, tmp_path):
+    page.click('#compare')
+    first = document(page)['children'][0]
+    edit(page, '#inspector [data-number=train]', 17)
+    assert document(page)['children'][0] == first
+    assert page.locator('.model-block.selected [data-number=train]').input_value() == '17'
+    page.reload()
+    assert page.locator('#inspector [data-number=train]').input_value() == '17'
+    edit(page, '#blocks [data-tasks]', '0,1')
+    assert page.locator('#inspector [data-tasks]').input_value() == '0,1'
+    edit(page, '#inspector [data-number=rollouts_per_task]', 3)
+    assert page.locator('#blocks [data-number=rollouts_per_task]').input_value() == '3'
+    plan = export_plan(page, tmp_path)
+    assert [row['configuration']['evaluate']['compatibility']['episodes']
+            for row in plan['nodes'] if 'evaluate' in row['execute']] == [6, 6]
+    page.click('#undo')
+    assert page.locator('.benchmark-block.selected').is_visible()
+    page.keyboard.press('Escape')
+    assert page.locator('#inspector h2').inner_text() == 'Experiment settings'
+
+
 def test_block_comparison_preserves_handoffs_and_shared_benchmark(page, tmp_path):
     assert page.locator('#tab-blocks').get_attribute('aria-selected') == 'true'
     assert page.locator('#run').is_disabled()
@@ -270,7 +326,9 @@ def test_blocks_reject_incompatible_observation_and_insufficient_vram(connected,
     assert 'proprioception' in page.locator('.wire-label.bad').inner_text()
     page.select_option('#blocks [data-model]', 'plugin://openvla/policy/lora.yaml')
     original = document(page)
-    page.select_option('#blocks [data-target]', 'workstation')
+    page.click('.target-block .block-handle')
+    page.select_option('#inspector [data-target]', 'workstation')
+    assert page.locator('#blocks [data-target]').input_value() == 'workstation'
     assert document(page) == original
     page.click('#run')
     page.locator('#start-run:enabled').wait_for()
@@ -598,6 +656,7 @@ def test_large_tree_can_be_panned_and_navigated_without_changing_the_workflow(pa
     page.mouse.move(bounds['x'] + 10, bounds['y'] + 60, steps=4)
     page.mouse.up()
     assert area.evaluate('element => element.scrollTop') > before
+    assert page.locator('#inspector .inspector-header p').inner_text() == 'adaptation'
     page.get_by_role('button', name='Fit', exact=True).click()
     assert int(page.locator('#zoom-label').inner_text().strip('%')) <= 100
     assert document(page) == original
@@ -697,7 +756,8 @@ def test_builder_menu_targets_card_without_changing_selection_on_cancel(page):
     page.keyboard.press('Escape')
     assert page.locator('#insert-menu').is_hidden()
     assert card.evaluate('e => e === document.activeElement')
-    assert page.locator('.node-card.selected').get_attribute('data-select') == ''
+    assert page.locator('.node-card.selected').count() == 0
+    assert page.locator('#inspector h2').inner_text() == 'Experiment settings'
     assert document(page) == original
     card.press('Shift+F10')
     page.keyboard.press('Home')
@@ -738,9 +798,13 @@ def test_canvas_controls_keep_native_editing_and_drafts_safe(page):
     assert page.locator('.inspector').is_visible()
     assert page.locator('[data-tasks]').evaluate(
         "e => e.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))")
+    page.click('#tab-plan')
+    assert page.locator('#inspector h2').inner_text() == 'Model settings'
     page.click('#tab-yaml')
     page.fill('#yaml-source', 'pending: true')
+    assert page.locator('#inspector [data-model]').is_disabled()
     page.click('#tab-blocks')
+    assert page.locator('.model-block.selected [data-model]').is_disabled()
     assert page.locator('#insert').is_disabled()
     page.locator('.block-handle').first.click(button='right')
     assert page.locator('#insert-menu').is_hidden()

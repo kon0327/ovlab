@@ -12,7 +12,7 @@
     catalog.private ? `ovlab.workflow-studio.private.${catalog.source_sha256}` : 'ovlab.workflow-studio.v1';
   const own = C.own;
   const methodLabel = method => String(method || '').replace(/_/g, ' ');
-  let workflow, selected = '', view = 'blocks', zoom = 1, analysis, sourceDirty = false, toastTimer;
+  let workflow, selected = '', inspected = null, view = 'blocks', zoom = 1, analysis, sourceDirty = false, toastTimer;
   let advancedDraft = null, advancedError = '', restored = false, storageAvailable = true;
   const history = [], future = [];
   const blank = () => ({schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'new-experiment', name: 'New experiment', reporting: {config: catalog.reports?.[0]?.ref || ''}, execution: {max_workers: 1}, children: []});
@@ -35,6 +35,7 @@
     const saved = JSON.parse(localStorage.getItem(storageKey));
     if (saved?.version === 1 && C.analyze(C.guard(saved.document), catalog).entries.length) {
       workflow = saved.document; selected = saved.selected || ''; restored = true;
+      inspected = ['node', 'model', 'benchmark', 'target'].includes(saved.inspected) ? saved.inspected : selected ? 'node' : null;
       if (typeof saved.source === 'string' && saved.source.length <= 2000000) { $('#yaml-source').value = saved.source; sourceDirty = true; }
       else if (typeof saved.advanced?.text === 'string' && saved.advanced.text.length <= 2000000 && C.flatten(workflow).some(item => item.path === saved.advanced.path)) advancedDraft = saved.advanced;
     }
@@ -42,9 +43,9 @@
 
   function toast(message) { clearTimeout(toastTimer); $('#toast').textContent = message; $('#toast').hidden = false; toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 4200); }
   const hasDraft = () => sourceDirty || advancedDraft !== null;
-  function snapshot() { return {document: C.clone(workflow), selected, source: sourceDirty ? $('#yaml-source').value : null, advanced: advancedDraft ? C.clone(advancedDraft) : null}; }
+  function snapshot() { return {document: C.clone(workflow), selected, inspected, source: sourceDirty ? $('#yaml-source').value : null, advanced: advancedDraft ? C.clone(advancedDraft) : null}; }
   function restore(state) {
-    workflow = state.document; selected = state.selected; sourceDirty = typeof state.source === 'string';
+    workflow = state.document; selected = state.selected; inspected = state.inspected; sourceDirty = typeof state.source === 'string';
     if (sourceDirty) $('#yaml-source').value = state.source;
     advancedDraft = state.advanced || null; advancedError = '';
   }
@@ -99,13 +100,17 @@
     const result = C.analyze(document, catalog);
     if (!result.entries.length) throw new Error(result.issues.find(item => item.severity === 'error')?.message || 'Import an OVLAB workflow YAML or JSON document.');
     if ((history.length || hasDraft() || restored) && !await confirmAction('Replace this workflow?', 'Your current workflow and any unapplied draft can be restored with Undo. Export first to keep a separate file.', 'Replace workflow')) return;
-    change(() => { workflow = C.clone(document); selected = ''; }, 'replace'); restored = false;
+    change(() => { workflow = C.clone(document); selected = ''; inspected = null; }, 'replace'); restored = false;
     view = 'blocks'; render(); requestAnimationFrame(() => fitCanvas(false)); toast(message);
   }
   const phasePills = node => (node.execute || []).map(phase => `<span class="pill ${phase}">${phase === 'train' ? 'Train' : 'Evaluate'}</span>`).join('') || '<span class="pill group">Group only</span>';
 
+  // The root path is also the default parent when nothing is selected.
+  function nodeSelected(path) {
+    return (inspected === 'node' || inspected === 'model') && path === selected;
+  }
   function renderOutline() {
-    window.OVLABStudioDOM.render($('#outline'), analysis.entries.map(item => `<button class="outline-row${item.path === selected ? ' selected' : ''}" role="treeitem" tabindex="${item.path === selected ? 0 : -1}" aria-level="${item.depth + 1}" aria-selected="${item.path === selected}" ${item.node.children?.length ? 'aria-expanded="true"' : ''} title="${esc(item.path || item.node.id)}" data-select="${esc(item.path)}" data-drop="${esc(item.path)}" ${item.path ? 'draggable="true"' : ''} style="padding-left:${8 + item.depth * 13}px"><span class="mini-icon" aria-hidden="true">${item.node.children?.length ? '▦' : '◇'}</span><span class="outline-label">${esc(item.node.id)}</span><span class="outline-phase">${(item.node.execute || []).map(phase => `<span class="${phase === 'train' ? 'train-icon' : 'eval-icon'}">${phase === 'train' ? 'T' : 'E'}</span>`).join('')}</span></button>`).join(''));
+    window.OVLABStudioDOM.render($('#outline'), analysis.entries.map(item => `<button class="outline-row${nodeSelected(item.path) ? ' selected' : ''}" role="treeitem" tabindex="${item.path === selected ? 0 : -1}" aria-level="${item.depth + 1}" aria-selected="${nodeSelected(item.path)}" ${item.node.children?.length ? 'aria-expanded="true"' : ''} title="${esc(item.path || item.node.id)}" data-select="${esc(item.path)}" data-drop="${esc(item.path)}" ${item.path ? 'draggable="true"' : ''} style="padding-left:${8 + item.depth * 13}px"><span class="mini-icon" aria-hidden="true">${item.node.children?.length ? '▦' : '◇'}</span><span class="outline-label">${esc(item.node.id)}</span><span class="outline-phase">${(item.node.execute || []).map(phase => `<span class="${phase === 'train' ? 'train-icon' : 'eval-icon'}">${phase === 'train' ? 'T' : 'E'}</span>`).join('')}</span></button>`).join(''));
     $('#node-count').textContent = analysis.entries.length;
   }
   function renderCanvas() {
@@ -135,7 +140,7 @@
       const bound = phases.includes('evaluate') && (evaluation?.checkpoint ||
         (own(evaluation, 'checkpoint_from') && (evaluation.checkpoint_from || '<root>') + ':train'));
       const count = item.node.children?.length;
-      return `<button class="node-card${item.path === selected ? ' selected' : ''}${analysis.issues.some(issue => issue.path === item.path && issue.severity === 'error') ? ' error' : ''}" data-select="${esc(item.path)}" style="left:${point.x}px;top:${point.y}px" aria-label="Select ${esc(item.node.name || item.node.id)}" title="${esc((item.path || '<root>') + '\n' + (item.node.name || item.node.id))}"><span class="node-top"><span class="node-icon ${phase === 'train' ? 'train-icon' : phase === 'evaluate' ? 'eval-icon' : ''}">${phase === 'train' ? 'T' : phase === 'evaluate' ? 'E' : '▦'}</span><span class="node-title">${esc(item.node.name || item.node.id)}</span></span><span class="node-subtitle">${esc(subtitle)}</span><span class="node-bottom">${phasePills(item.node)}<span class="node-count-label">${count ? count + (count === 1 ? ' child' : ' children') : 'leaf'}</span></span>${bound ? `<span class="node-binding" title="Uses the finalized training checkpoint">↳ ${esc(bound)}</span>` : ''}</button>`;
+      return `<button class="node-card${nodeSelected(item.path) ? ' selected' : ''}${analysis.issues.some(issue => issue.path === item.path && issue.severity === 'error') ? ' error' : ''}" data-select="${esc(item.path)}" aria-pressed="${nodeSelected(item.path)}" style="left:${point.x}px;top:${point.y}px" aria-label="Select ${esc(item.node.name || item.node.id)}" title="${esc((item.path || '<root>') + '\n' + (item.node.name || item.node.id))}"><span class="node-top"><span class="node-icon ${phase === 'train' ? 'train-icon' : phase === 'evaluate' ? 'eval-icon' : ''}">${phase === 'train' ? 'T' : phase === 'evaluate' ? 'E' : '▦'}</span><span class="node-title">${esc(item.node.name || item.node.id)}</span></span><span class="node-subtitle">${esc(subtitle)}</span><span class="node-bottom">${phasePills(item.node)}<span class="node-count-label">${count ? count + (count === 1 ? ' child' : ' children') : 'leaf'}</span></span>${bound ? `<span class="node-binding" title="Uses the finalized training checkpoint">↳ ${esc(bound)}</span>` : ''}</button>`;
     }).join('');
     $('#canvas').style.width = Math.max(width * zoom, $('#canvas-scroll').clientWidth - 40) + 'px';
     $('#canvas').style.height = Math.max(height * zoom, $('#canvas-scroll').clientHeight - 40) + 'px';
@@ -230,12 +235,22 @@
   function renderInspector() {
     const open = new Map([...document.querySelectorAll('[data-section]')].map(element => [element.dataset.section, element.open]));
     const item = entry(), node = item.node;
-    let html = `<div class="inspector-header" data-inspector-key="header"><div><h2>${item.path ? 'Node settings' : 'Experiment settings'}</h2><p>${esc(item.path || '<root>')}</p></div><div class="node-actions"><button class="button icon-button" data-action="duplicate" aria-label="Duplicate node" title="Duplicate subtree" ${!item.path ? 'disabled' : ''}>${icon('copy')}</button><button class="button icon-button" data-action="delete" aria-label="Delete node" title="Delete subtree" ${!item.path ? 'disabled' : ''}>${icon('trash')}</button></div></div>`;
+    const block = inspected && inspected !== 'node' ? blocks.properties(inspected, selected) : null;
+    const title = block?.title || (inspected ? 'Node settings' : 'Experiment settings');
+    const subtitle = block?.subtitle || (inspected ? item.path || node.id : workflow.name || workflow.id);
+    const actions = inspected === 'node' && item.path ? `<button class="button icon-button" data-action="duplicate" aria-label="Duplicate node" title="Duplicate subtree" >${icon('copy')}</button><button class="button icon-button" data-action="delete" aria-label="Delete node" title="Delete subtree" >${icon('trash')}</button>` : '';
+    const clear = inspected ? '<button class="button icon-button" data-clear-selection title="Show experiment settings (Esc)" aria-label="Show experiment settings">×</button>' : '';
+    let html = `<div class="inspector-header" data-inspector-key="header"><div aria-live="polite"><h2>${title}</h2><p>${esc(subtitle)}</p></div><div class="node-actions">${actions}${clear}</div></div>`;
+    if (block) {
+      html += `<section class="inspector-section block-properties" data-inspector-key="${inspected}-${esc(selected)}" data-index="${block.index ?? 0}">${block.fields}</section>`;
+      window.OVLABStudioDOM.render($('#inspector'), html);
+      return;
+    }
     const checks = analysis.issues.filter(issue => issue.path === item.path && issue.severity !== 'info');
     if (checks.length) html += `<section class="node-checks" data-inspector-key="checks" aria-label="Selected node checks">${checks.map(issue => `<p class="${issue.severity}">${esc(issue.message)}${issue.fix ? `<button class="text-button" data-fix="${esc(issue.fix)}" data-fix-path="${esc(issue.path)}">Evaluate only children</button>` : ''}</p>`).join('')}</section>`;
     html += '<section class="inspector-section" data-inspector-key="identity">' + field('Display name', 'name', node.id, {reset: !!item.path}) + `<div class="field"><label for="node-id">Node ID</label><input id="node-id" data-rename value="${esc(node.id)}" maxlength="120"><small>Stable path segment. References update when you rename a node.</small></div>`;
     if (item.parent !== null) html += `<div class="field"><label for="node-parent">Parent node</label><select id="node-parent" data-parent>${options(analysis.entries.filter(other => other.path !== item.path && !other.path.startsWith(item.path + '/')).map(other => ({ref: other.path, label: other.path || '<root>'})), item.parent)}</select></div><div class="button-row"><button class="button small" data-action="up">↑ Move up</button><button class="button small" data-action="down">↓ Move down</button></div>`;
-    else {
+    else if (!inspected) {
       html += field('Concurrent workers', 'execution.max_workers', catalog.execution.default_workers, {type: 'number', integer: true, min: 1, step: 1, hint: `1 = sequential. Maximum ${catalog.execution.max_workers}. This controls concurrent phases. GPU requests are separate.`});
       html += field('Report module configuration', 'reporting.config', '', {hint: live.state.online ? 'Use a registered module:// report from the catalog.' : 'Explicit module:// reference or a local report configuration. Presentation does not change scientific identity.'});
     }
@@ -287,6 +302,7 @@
   }
   function renderDraftState() {
     const pending = hasDraft(), owned = advancedDraft?.path === selected;
+    blocks.syncDraft();
     $('#draft-notice').hidden = !pending;
     window.OVLABStudioDOM.render($('#draft-notice'), pending ? `<div><strong>${sourceDirty ? 'Unapplied YAML changes' : 'Unapplied local configuration'}</strong><span>${sourceDirty ? 'Your source draft is saved. Apply or discard it before editing nodes or exporting.' : 'Draft saved for ' + esc(advancedDraft.path || '<root>') + '. Apply or discard it to continue editing.'}</span></div><div class="button-row"><button class="button small" data-draft-action="open">Open draft</button><button class="button small" data-draft-action="discard">Discard edits</button></div>` : '');
     for (const control of document.querySelectorAll('#inspector [data-field], #inspector [data-rename], #inspector [data-parent], #inspector [data-execute], #inspector [data-profile], #inspector [data-component], #inspector [data-checkpoint], #inspector [data-select-field], #inspector [data-train-task], #inspector [data-reset], #inspector [data-task-action], #inspector [data-eval-tasks], #inspector [data-remove-dependency], #dependency-target')) control.disabled = pending;
@@ -309,8 +325,12 @@
     $('#source-status').textContent = sourceDirty ? 'Draft saved locally. Apply to update the workflow.' : advancedDraft ? 'Apply or discard the local configuration draft before editing source.' : 'Applied workflow. Edit and apply to update the builder.';
     const advanced = $('#advanced-config');
     if (advanced) advanced.readOnly = sourceDirty || (!!advancedDraft && !owned);
+  }
+  function draftChanged() {
     renderIssues();
     run.sync();
+    renderDraftState();
+    persist();
   }
   function discardDraft() {
     sourceDirty = false; advancedDraft = null; advancedError = '';
@@ -328,7 +348,6 @@
     closeMenu();
     analysis = C.analyze(workflow, catalog);
     if (!analysis.entries.length) throw new Error('Invalid workflow structure. Import a valid workflow to continue.');
-    if (!analysis.entries.some(item => item.path === selected)) selected = '';
     $('#workflow-title').textContent = workflow.name;
     $('#workflow-title').title = workflow.name;
     $('#workflow-subtitle').textContent = workflow.id + ' · ' + ((workflow.execution?.max_workers ?? catalog.execution.default_workers) === 1 ? 'Sequential execution' : 'Parallel execution');
@@ -341,9 +360,16 @@
     $('#copy-command').textContent = `ovlab run experiments/workflows/${workflow.id}.yaml${target} --plan`;
     const list = B.project(workflow, catalog);
     if (!list && view === 'blocks') view = 'builder';
+    if ((view === 'builder' || !list) && inspected) inspected = inspected === 'target' ? null : 'node';
+    if (inspected === 'benchmark' && list?.length) selected = list[0].wire;
+    if (!analysis.entries.some(item => item.path === selected) ||
+        (inspected === 'model' && !list.some(model => model.path === selected)) ||
+        (['benchmark', 'target'].includes(inspected) && !list.length)) {
+      selected = ''; inspected = null;
+    }
     $('#tab-blocks').disabled = !list;
     $('#tab-blocks').title = list ? 'Edit shared benchmark and model settings' : 'Use Builder to preserve this workflow’s structure';
-    renderOutline(); renderCanvas(); renderInspector(); renderPlan(); renderDraftState();
+    renderOutline(); renderCanvas(); renderPlan(); renderIssues(); run.sync();
     if (!sourceDirty) $('#yaml-source').value = C.dumpYaml(workflow);
     for (const button of document.querySelectorAll('[data-view]')) { button.setAttribute('aria-selected', String(button.dataset.view === view)); button.tabIndex = button.dataset.view === view ? 0 : -1; }
     for (const name of ['blocks', 'builder', 'plan', 'yaml']) $('#view-' + name).hidden = name !== view;
@@ -351,10 +377,13 @@
     $('#block-tools').hidden = view !== 'blocks';
     $('#builder-tools').hidden = view !== 'builder';
     if ($('#canvas-tools').hidden && $('.workspace').classList.contains('canvas-only')) focusMode(false);
-    if (view === 'blocks') blocks.render(list);
+    blocks.render(list, view === 'blocks');
+    if (view === 'blocks') blocks.highlight(inspected, selected);
+    renderInspector();
+    renderDraftState();
   }
   function revealSelected() {
-    if (view !== 'builder') return;
+    if (!inspected || view !== 'builder') return;
     const area = $('#canvas-scroll');
     const card = [...document.querySelectorAll('.node-card')].find(element => element.dataset.select === selected);
     if (!card) return;
@@ -363,7 +392,41 @@
     const dy = item.top < viewport.top + margin ? item.top - viewport.top - margin : item.bottom > viewport.bottom - margin ? item.bottom - viewport.bottom + margin : 0;
     area.scrollBy(dx, dy);
   }
-  function select(path) { const previous = selected; selected = path; render(); persist(); if (previous !== selected) $('.inspector').scrollTop = 0; revealSelected(); }
+  function select(path, kind = 'node') {
+    if (path === selected && kind === inspected) { revealSelected(); return; }
+    selected = path;
+    inspected = kind;
+    // Keep active inputs and pointer capture on the canvas intact while selecting.
+    renderOutline();
+    if (view === 'blocks') blocks.highlight(kind, path);
+    if (view === 'builder') {
+      for (const card of document.querySelectorAll('#canvas .node-card')) {
+        const active = nodeSelected(card.dataset.select);
+        card.classList.toggle('selected', active);
+        card.setAttribute('aria-pressed', String(active));
+      }
+    }
+    renderInspector();
+    renderDraftState();
+    persist();
+    $('.inspector').scrollTop = 0;
+    revealSelected();
+  }
+  function selectBlock(card) {
+    select(card.querySelector('[data-select]').dataset.select, card.hasAttribute('data-index') ? 'model' : card.dataset.block);
+  }
+  function clearSelection() { select('', null); }
+  $('#blocks').addEventListener('focusin', event => {
+    if (event.target.matches('.block-field input, .block-field select')) selectBlock(event.target.closest('.block'));
+  });
+  $('#blocks').addEventListener('keydown', event => {
+    if (!event.target.matches('.block-handle') || !['Enter', ' '].includes(event.key)) return;
+    event.preventDefault();
+    selectBlock(event.target.closest('.block'));
+  });
+  for (const area of [$('#block-scroll'), $('#outline')]) area.addEventListener('click', event => {
+    if (!event.target.closest('.block, button')) clearSelection();
+  });
   const menu = $('#insert-menu'), insert = $('#insert');
   let menuAnchor;
   function closeMenu(restoreFocus = false) {
@@ -525,7 +588,7 @@
         if (choice && C.bindingCompatible(training, choice.resolved)) evaluate.checkpoint_from = path;
         node.children = [{id: 'evaluate-checkpoint', name: 'Evaluate finalized checkpoint', execute: ['evaluate'], config: {evaluate}}];
       }
-      (parent.children ||= []).push(node); selected = path;
+      (parent.children ||= []).push(node); selected = path; inspected = 'node';
     });
     $('#add-dialog').close();
     if (!added) return;
@@ -585,13 +648,18 @@
         }
       }); return;
     }
-    const selectedButton = event.target.closest('[data-select]'); if (selectedButton) {
-      const fromBlocks = selectedButton.closest('#blocks');
-      if (fromBlocks && $('.workspace').classList.contains('canvas-only')) focusMode(false);
-      select(selectedButton.dataset.select);
-      if (fromBlocks && matchMedia('(max-width:1000px)').matches) $('.inspector').scrollIntoView();
+    if (event.target.closest('[data-clear-selection]')) { clearSelection(); return; }
+    const card = event.target.closest('#blocks .block');
+    if (card && !event.target.closest('button:not([data-select])')) {
+      selectBlock(card);
+      if (event.target.closest('[data-select]')) {
+        if ($('.workspace').classList.contains('canvas-only')) focusMode(false);
+        if (matchMedia('(max-width:1000px)').matches) $('.inspector').scrollIntoView();
+      }
       return;
     }
+    const selectedButton = event.target.closest('[data-select]');
+    if (selectedButton) { select(selectedButton.dataset.select); return; }
     const action = event.target.closest('[data-action]'); if (action) { nodeAction(action.dataset.action); return; }
     const reset = event.target.closest('[data-reset]'); if (reset) { event.preventDefault(); change(() => C.set(entry().node, reset.dataset.reset, undefined)); return; }
     const remove = event.target.closest('[data-remove-dependency]'); if (remove) change(() => entry().node.depends_on.splice(Number(remove.dataset.removeDependency), 1));
@@ -635,12 +703,12 @@
     const text = event.target.value;
     advancedDraft = text === JSON.stringify(entry().node.config || {}, null, 2) ? null : {path: selected, text};
     advancedError = ''; $('#advanced-error').hidden = true;
-    renderDraftState(); persist();
+    draftChanged();
   });
   $('#outline').addEventListener('dragstart', event => { const row = event.target.closest('[draggable]'); if (!row) return; event.dataTransfer.setData('text/plain', row.dataset.select); event.dataTransfer.effectAllowed = 'move'; });
   $('#outline').addEventListener('dragover', event => { const row = event.target.closest('[data-drop]'); if (row) { event.preventDefault(); row.classList.add('drag-over'); } });
   $('#outline').addEventListener('dragleave', event => event.target.closest('[data-drop]')?.classList.remove('drag-over'));
-  $('#outline').addEventListener('drop', event => { event.preventDefault(); const row = event.target.closest('[data-drop]'), path = event.dataTransfer.getData('text/plain'); if (row && path) change(() => { selected = C.moveNode(workflow, path, row.dataset.drop); }); });
+  $('#outline').addEventListener('drop', event => { event.preventDefault(); const row = event.target.closest('[data-drop]'), path = event.dataTransfer.getData('text/plain'); if (row && path) change(() => { selected = C.moveNode(workflow, path, row.dataset.drop); inspected = 'node'; }); });
   $('#outline').addEventListener('keydown', event => {
     const row = event.target.closest('[data-select]');
     if (!row || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -664,7 +732,7 @@
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     tabs[next].click(); tabs[next].focus();
   });
-  $('#yaml-source').addEventListener('input', () => { sourceDirty = $('#yaml-source').value !== C.dumpYaml(workflow); $('#source-error').hidden = true; renderDraftState(); persist(); });
+  $('#yaml-source').addEventListener('input', () => { sourceDirty = $('#yaml-source').value !== C.dumpYaml(workflow); $('#source-error').hidden = true; draftChanged(); });
   $('#discard-yaml').addEventListener('click', discardDraft);
   $('#apply-yaml').addEventListener('click', () => {
     try {
@@ -708,9 +776,10 @@
   $('#zoom-fit').addEventListener('click', () => fitCanvas());
   let resizeFrame = 0;
   window.addEventListener('resize', () => { cancelAnimationFrame(resizeFrame); resizeFrame = requestAnimationFrame(() => { if (view === 'builder') renderCanvas(); }); });
-  let pan = null;
+  let pan = null, panned = false;
   const canvasArea = $('#canvas-scroll');
   canvasArea.addEventListener('pointerdown', event => {
+    panned = false;
     if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('button')) return;
     const bounds = canvasArea.getBoundingClientRect();
     if (event.clientX > bounds.right - 16 || event.clientY > bounds.bottom - 16) return;
@@ -718,10 +787,19 @@
     pan = {x: event.clientX, y: event.clientY, left: canvasArea.scrollLeft, top: canvasArea.scrollTop};
     canvasArea.setPointerCapture(event.pointerId); canvasArea.classList.add('is-panning'); event.preventDefault();
   });
-  canvasArea.addEventListener('pointermove', event => { if (pan) canvasArea.scrollTo(pan.left - event.clientX + pan.x, pan.top - event.clientY + pan.y); });
+  canvasArea.addEventListener('pointermove', event => {
+    if (!pan) return;
+    const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
+    if (Math.hypot(dx, dy) > 4) panned = true;
+    canvasArea.scrollTo(pan.left - dx, pan.top - dy);
+  });
+  canvasArea.addEventListener('click', event => {
+    if (!panned && !event.target.closest('button')) clearSelection();
+  });
   const endPan = () => { pan = null; canvasArea.classList.remove('is-panning'); };
   canvasArea.addEventListener('pointerup', endPan); canvasArea.addEventListener('pointercancel', endPan); canvasArea.addEventListener('lostpointercapture', endPan);
   document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.target.closest('input, textarea, select, dialog')) clearSelection();
     if (!(event.ctrlKey || event.metaKey)) return;
     if (event.key.toLowerCase() === 's') { event.preventDefault(); if (hasDraft()) { toast('Apply or discard the editor draft before exporting.'); openDraft(); } else if ($('#export').disabled) toast('Resolve configuration errors before exporting.'); else $('#export').click(); }
     if (event.key.toLowerCase() === 'z' && !event.target.matches('input,textarea,select')) { event.preventDefault(); undo(event.shiftKey); }

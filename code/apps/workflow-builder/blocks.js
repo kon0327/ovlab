@@ -86,10 +86,10 @@
     let models, positions = {}, layoutId;
     const option = (value, label, active) => `<option value="${esc(value)}" ${active === value ? 'selected' : ''}>${esc(label)}</option>`;
     const field = (label, content) => `<label class="block-field">${esc(label)}${content}</label>`;
-    const heading = (name, title) => `<div class="block-handle" tabindex="0" aria-haspopup="menu"><span>${esc(name)}</span><strong>${esc(title)}</strong></div>`;
+    const heading = (name, title) => `<div class="block-handle" role="button" tabindex="0" aria-controls="inspector" aria-haspopup="menu"><span>${esc(name)}</span><strong>${esc(title)}</strong></div>`;
     const number = (label, path, value, min = 1) => field(label, `<input type="number" step="1" min="${min}" value="${esc(value)}" data-number="${path}">`);
-    function modelCard(model, index) {
-      const {resolved, slots, training, config, wire} = model;
+    function modelFields(model) {
+      const {resolved, slots, training, config} = model;
       const policy = resolved.components.policy, settings = policy.settings;
       const selected = resolved.document.components.policy;
       const choices = modelOptions.map(row => {
@@ -114,6 +114,11 @@
         }
       }
       if (modes.length) content += field('Inference quantization', `<select data-quant>${modes.map(mode => option(mode, mode, settings.runtime?.quantization)).join('')}</select>`);
+      return content;
+    }
+    function modelCard(model, index) {
+      const {wire, training, slots} = model, modes = slots.quantization || [];
+      let content = modelFields(model);
       if (modes.length > 1 && !training && models.length === 1) {
         content += `<details class="sweep"><summary>Compare precision</summary>${modes.map(mode => `<label><input type="checkbox" checked value="${esc(mode)}"> ${esc(mode)}</label>`).join('')}<button class="text-button" data-sweep>Create variants</button></details>`;
       }
@@ -126,7 +131,7 @@
         <div class="block-actions"><button class="text-button" data-select="${esc(model.path)}">Settings</button>
         ${models.length > 1 ? '<button class="text-button" data-remove-model>Remove</button>' : ''}</div></article>`;
     }
-    function benchmarkCard(model) {
+    function benchmarkFields(model) {
       const {components, document: doc, benchmarkPlugin} = model.resolved;
       const benchmark = components.benchmark, protocol = components.protocol.execution;
       const choices = (kind, label) => field(label, `<select data-component-ref="${kind}">${catalog.components[kind].map(row => option(row.ref, row.document.type || row.label, doc.components[kind])).join('')}</select>`);
@@ -144,18 +149,46 @@
       content += number('Step limit', 'maximum_episode_steps', protocol.maximum_episode_steps);
       content += choices('metrics', 'Metrics');
       content += field('Evaluation report', `<select data-report>${catalog.reports.map(r => option(r.ref, r.label, doc.reporting?.config)).join('')}</select>`);
-      return `<article class="block benchmark-block" data-block="benchmark">${heading('Benchmark', benchmark.settings.suite || benchmark.type)}${content}
+      return content;
+    }
+    function benchmarkCard(model) {
+      const benchmark = model.resolved.components.benchmark;
+      return `<article class="block benchmark-block" data-block="benchmark">${heading('Benchmark', benchmark.settings.suite || benchmark.type)}${benchmarkFields(model)}
         <button class="text-button" data-select="${esc(model.wire)}">Settings</button></article>`;
+    }
+    function targetFields(row) {
+      const content = session.online ? field('Placement', `<select data-target>${run.options()}</select>`) :
+        '<p>Open <code>ovlab editor --serve</code> to select a local target.</p>';
+      return `${content}${row ? `<p>${Object.entries(row.roles).map(([role, engine]) => esc(role) + ' · ' + esc(engine)).join('<br>')}</p>
+        ${row.gpus.length ? `<p>GPU ${esc(row.gpus.join(', '))}</p>` : ''}
+        ${row.vram ? `<p>≥ ${esc(row.vram.require_free_gib)} GiB free before launch. This check does not cap memory use.</p>` : ''}` : ''}`;
     }
     function targetCard() {
       const row = session.targets.find(row => row.id === session.target);
-      const content = session.online ? field('Placement', `<select data-target>${run.options()}</select>`) :
-        '<p>Open <code>ovlab editor --serve</code> to select a local target.</p>';
       return `<article class="block target-block" data-block="target">${heading('Run target', row?.id || (session.online ? 'Local' : 'Offline'))}
-        ${content}${row ? `<p>${Object.entries(row.roles).map(([role, engine]) => esc(role) + ' · ' + esc(engine)).join('<br>')}</p>
-        ${row.gpus.length ? `<p>GPU ${esc(row.gpus.join(', '))}</p>` : ''}
-        ${row.vram ? `<p>≥ ${esc(row.vram.require_free_gib)} GiB free before launch. This check does not cap memory use.</p>` : ''}` : ''}
-        ${session.online ? '<button class="button small primary" data-review>Review run</button>' : ''}</article>`;
+        ${targetFields(row)}
+        <div class="block-actions"><button class="text-button" data-select="">Settings</button>
+        ${session.online ? '<button class="button small primary" data-review>Review run</button>' : ''}</div></article>`;
+    }
+    function properties(kind, path) {
+      if (kind === 'model') {
+        const index = models.findIndex(item => item.path === path), model = models[index];
+        return {title: 'Model settings', subtitle: model.node.name || model.node.id, index, fields: modelFields(model)};
+      }
+      if (kind === 'benchmark') {
+        const benchmark = models[0].resolved.components.benchmark;
+        const scope = models.length > 1 ? ' · Shared by ' + models.length + ' models' : '';
+        return {title: 'Benchmark settings', subtitle: (benchmark.settings.suite || benchmark.type) + scope, fields: benchmarkFields(models[0])};
+      }
+      const row = session.targets.find(row => row.id === session.target);
+      return {title: 'Run target settings', subtitle: row?.id || (session.online ? 'Local' : 'Offline'), fields: targetFields(row)};
+    }
+    function highlight(kind, path) {
+      for (const card of host.querySelectorAll('[data-block]')) {
+        const active = kind === 'model' ? models[card.dataset.index]?.path === path : card.dataset.block === kind;
+        card.classList.toggle('selected', active);
+        card.querySelector('.block-handle').setAttribute('aria-pressed', String(active));
+      }
     }
     function failure(model) {
       return [model.path, model.wire].includes(session.failure?.node) ? session.failure.message : null;
@@ -175,22 +208,30 @@
         failure(models[i]) ? 'bad' : session.compatibility[models[i].wire] ? 'good' : '')).join('') +
         link(bench, host.querySelector('.target-block'), '');
     }
-    function render(list) {
+    function syncDraft() {
+      $('#compare').disabled = hasDraft() || !models?.length;
+      for (const element of document.querySelectorAll('.block-field input, .block-field select, .sweep input, [data-sweep], [data-remove-model]')) element.disabled = hasDraft();
+    }
+    function render(list, visible) {
+      // The inspector remains editable alongside the plan and YAML.
       models = list;
+      if (!visible) return;
       if (layoutId !== current().id) { positions = {}; layoutId = current().id; }
-      $('#compare').disabled = hasDraft() || !list.length;
       $('#block-message').textContent = list.length > 1 ? 'Sequential · grouped report' : 'Right-click to add';
-      $('#reset-layout').disabled = !Object.keys(positions).length || !list.length;
       if (!list.length) {
+        $('#reset-layout').disabled = true;
         host.innerHTML = `<div class="empty-state"><h2>Start with a model and benchmark</h2>${catalog.workflows.map((w, index) => `<button class="button" data-starter="${index}">${esc(w.document.name)}</button>`).join('')}</div>`;
         return;
       }
       global.OVLABStudioDOM.render(host, `<div class="models">${list.map(modelCard).join('')}</div>${benchmarkCard(list[0])}${targetCard()}<svg aria-hidden="true"></svg>`);
+      positionCards();
+    }
+    function positionCards() {
+      $('#reset-layout').disabled = !Object.keys(positions).length || !models.length;
       for (const card of host.querySelectorAll('[data-block]')) {
         const [x, y] = positions[card.dataset.block] || [0, 0];
         card.style.left = x + 'px'; card.style.top = y + 'px';
       }
-      for (const element of host.querySelectorAll('input,select,[data-sweep],[data-remove-model]')) element.disabled = hasDraft();
       requestAnimationFrame(wires);
     }
     function adapter(model, value) {
@@ -220,7 +261,8 @@
         if (value !== 'profile') config.checkpoint = value;
       }
     }
-    host.addEventListener('change', event => {
+    $('.workspace').addEventListener('change', event => {
+      if (!event.target.closest('#blocks, .block-properties')) return;
       const input = event.target, value = input.value.trim(), data = input.dataset;
       if (input.type === 'checkbox') return;
       if (input.matches('[data-target]')) { run.selectTarget(value); return; }
@@ -299,13 +341,13 @@
     function addModel(index = -1) {
       if (models.length) {
         if (!change(() => compare(current(), catalog, undefined, index))) return;
-        select(current().children.at(-1).id);
+        select(current().children.at(-1).id, 'model');
       } else {
         if (!starter || !change(() => {
           const {config, execute, children = []} = C.clone(starter);
           Object.assign(current(), {config, execute, children});
         })) return;
-        select('');
+        select('', 'model');
       }
       const card = host.querySelector('.model-block:last-child');
       card.scrollIntoView({block: 'nearest', inline: 'nearest'});
@@ -314,7 +356,7 @@
     $('#compare').onclick = () => addModel();
     $('#reset-layout').onclick = () => {
       positions = {};
-      render(models);
+      positionCards();
       $('#block-scroll').scrollTo(0, 0);
     };
     let drag;
@@ -347,11 +389,11 @@
         const layout = C.guard(JSON.parse(await file.text()));
         if (layout.id !== layoutId || !C.object(layout.positions) || Object.entries(layout.positions).some(([key, p]) =>
           !/^(model-\d+|benchmark|target)$/.test(key) || !Array.isArray(p) || p.length !== 2 || p.some(n => !Number.isInteger(n) || Math.abs(n) > 5000))) throw new Error('Invalid layout for this workflow.');
-        positions = layout.positions; render(models);
+        positions = layout.positions; positionCards();
       } catch (exc) { toast(exc.message); }
       event.target.value = '';
     };
-    return {render, addModel, starter};
+    return {render, addModel, starter, properties, highlight, syncDraft};
   }
   global.OVLABBlocks = {project, compare, mount};
 })(typeof window === 'undefined' ? globalThis : window);
