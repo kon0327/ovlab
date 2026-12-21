@@ -1,0 +1,123 @@
+"""Opt-in acceptance test against a fresh local Playground with --video."""
+
+import argparse
+from pathlib import Path
+import time
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def exercise(port, screenshot, physics=False):
+    base = f"http://127.0.0.1:{port}"
+    errors, rendered = [], []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1440, "height": 940})
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("websocket", lambda socket: socket.on(
+            "framereceived", lambda data: rendered.append(time.monotonic())
+            if isinstance(data, bytes) and data[0] == 0 else None))
+        page.goto(base)
+        expect(page.locator("#busy")).to_be_hidden(timeout=30000)
+        expect(page.locator("#snapshot option")).to_have_count(1)
+        expect(page.locator("#phase")).to_have_text("EDIT")
+        page.wait_for_function("document.querySelector('#frame0').naturalWidth === 800")
+        assert page.request.get(base + "/session", headers={"Origin": "https://example.org"}).status == 403
+        assert page.request.get(base + "/reports/unknown.html").status == 404
+        duplicate = browser.new_page()
+        duplicate.goto(base)
+        expect(duplicate.locator("#error")).to_contain_text("Another tab")
+        duplicate.close()
+        if physics:
+            expect(page.locator("#model")).to_have_value("physics")
+            expect(page.locator("#instruction")).to_be_editable()
+            page.fill("#filter", "bowl")
+            expect(page.locator("#assets button")).to_have_count(2)
+            page.fill("#filter", "")
+            page.select_option("#speed", "max")
+            page.fill("#limit", "140")
+            if screenshot:
+                page.screenshot(path=screenshot, full_page=True)
+            page.click("#start")
+            expect(page.locator("#phase")).to_have_text("RUNNING")
+            expect(page.locator("#phase")).to_have_text("EDIT", timeout=60000)
+            expect(page.locator("#steps")).to_have_text("140 / 140")
+            expect(page.locator("#p50")).to_have_text("—")
+            print("140 steps at Max speed in", page.locator("#elapsed").inner_text())
+            page.click('#jog button[data-axis="2"][data-direction="1"]')
+            expect(page.locator("#snapshotInfo")).to_contain_text("s002", timeout=10000)
+            page.select_option("#robot", "Sawyer")
+            expect(page.locator("#snapshotInfo")).to_contain_text("s003", timeout=30000)
+            expect(page.locator("#attach")).to_be_disabled()
+            page.select_option("#snapshot", "s000")
+            page.click("#restore")
+            expect(page.locator("#robot")).to_have_value("Mounted Panda", timeout=30000)
+            page.select_option("#model", "preview")
+            expect(page.locator("#start")).to_have_text("Run preview")
+            expect(page.locator("#error")).to_be_hidden()
+            assert not errors, errors
+            browser.close()
+            return
+        for index, asset in enumerate(("akita_black_bowl", "plate"), 5):
+            started = time.monotonic()
+            page.click(f'#assets [data-asset="{asset}"]')
+            expect(page.locator("#count")).to_have_text(str(index), timeout=30000)
+            expect(page.locator("#busy")).to_be_hidden()
+            print(f"{asset} applied in {time.monotonic() - started:.2f} s")
+        page.fill("#posX", "0.26")
+        page.fill("#posY", "0.01")
+        page.click("#move")
+        expect(page.locator("#snapshotInfo")).to_contain_text("s003")
+        page.select_option("#after", "keep_state")
+        page.fill("#limit", "80")
+        page.click("#start")
+        expect(page.locator("#phase")).to_have_text("RUNNING")
+        expect(page.locator("#criterion")).to_contain_text("Operator verdict")
+        expect(page.locator("#path polyline")).to_have_count(1, timeout=30000)
+        page.click("#pause")
+        expect(page.locator("#phase")).to_have_text("PAUSED")
+        page.fill("#instruction", "Open the top drawer of the cabinet")
+        page.click("#revise")
+        expect(page.locator("#pending")).to_contain_text("Queued")
+        previous = page.locator("#steps").inner_text()
+        page.click("#step")
+        expect(page.locator("#steps")).not_to_have_text(previous)
+        expect(page.locator('#assets [data-asset="plate"]')).to_be_disabled()
+        if screenshot:
+            page.screenshot(path=screenshot, full_page=True)
+        page.click("#pause")
+        expect(page.locator("#phase")).to_have_text("RUNNING")
+        rendered.clear()
+        for _ in range(300):
+            if len(rendered) >= 24:
+                break
+            page.wait_for_timeout(100)
+        assert len(rendered) >= 24, "Missing viewport frames"
+        print(f"WebSocket viewport {(len(rendered) - 1) / (rendered[-1] - rendered[0]):.2f} fps")
+        page.click("#stop")
+        expect(page.locator("#report")).to_be_visible(timeout=30000)
+        with page.expect_popup() as popup:
+            page.click("#report")
+        report = popup.value
+        expect(report.locator("body")).to_contain_text("Open the top drawer of the cabinet")
+        expect(report.locator("body")).to_contain_text("action.variance")
+        expect(report.locator("video")).to_have_count(1)
+        assert page.request.get(base + "/reports/m001.mp4").body()[4:8] == b"ftyp"
+        report.close()
+        page.select_option("#snapshot", "s000")
+        page.click("#restore")
+        expect(page.locator("#count")).to_have_text("4", timeout=30000)
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
+        expect(page.locator("#error")).to_be_hidden()
+        assert not errors, errors
+        browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--physics", action="store_true", help="use a fresh no-model session without video")
+    options = parser.parse_args()
+    exercise(options.port, options.screenshot, options.physics)

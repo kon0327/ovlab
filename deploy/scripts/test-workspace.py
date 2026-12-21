@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CPU_TESTS = (
     "code/tests/unit/test_architecture.py",
     "code/tests/unit/test_loopback.py",
+    "code/tests/unit/playground/test_session.py",
     "code/tests/unit/config/test_document_validation.py",
     "code/tests/unit/test_registry_scope.py",
     "code/tests/unit/test_dataset_launch.py",

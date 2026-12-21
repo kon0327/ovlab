@@ -136,6 +136,18 @@ def runtime_registry(selection, repository_root, *, environment, purpose="evalua
     return registry, configurations
 
 
+def episode_evaluator(reference, repository_root, *, catalog, environment):
+    """Bind the selected local metric runtimes once for repeated exploratory episodes."""
+    from ovlab_metrics import MetricEvaluator
+    from .metric_selection import resolve_metric_selection
+    from .strict_yaml import load
+
+    selection = resolve_metric_selection(load(catalog.config_path(reference)), repository_root, catalog=catalog)
+    registry, settings = runtime_registry(selection, repository_root, environment=environment)
+    evaluator = MetricEvaluator(registry)
+    return lambda trace: evaluator.evaluate(trace, settings)
+
+
 def recorded_selection(plan, repository_root, *, environment):
     """Recreate exact locked controls from a recompute worker, never host discovery."""
     from .metric_settings import MetricSetSettings

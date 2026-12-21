@@ -1,0 +1,405 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const svg = "http://www.w3.org/2000/svg";
+const socket = new WebSocket("ws://" + location.host + "/session");
+socket.binaryType = "arraybuffer";
+let state, selected, drag, errorTimer, lastChunk, lastSnapshot, orbitOnly = false;
+const initialCamera = {azimuth:231, elevation:-35, distance:1.65};
+let camera = {...initialCamera};
+const slots = [[.18,.18],[.30,0],[.32,-.25],[.25,.36],[.30,-.42],[.37,.22],
+               [.08,.40],[-.10,.4],[-.28,.4],[-.16,-.44],[.04,-.45],[-.35,-.43]];
+
+function send(type, fields = {}) {
+  if (socket.readyState !== WebSocket.OPEN) return;
+  if (type === "mission.start") {
+    for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
+  }
+  if (["scene.add", "scene.update", "scene.remove", "snapshot.restore", "robot.select", "robot.jog"].includes(type)) {
+    $("busy").textContent = type === "robot.select" ? "Loading " + fields.name + "…" : "Applying scene…";
+    $("busy").hidden = false;
+    for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
+  }
+  socket.send(JSON.stringify({type, ...fields}));
+}
+
+function error(text, sticky = false) {
+  $("error").textContent = text;
+  $("error").hidden = false;
+  clearTimeout(errorTimer);
+  if (!sticky) errorTimer = setTimeout(() => $("error").hidden = true, 6000);
+}
+
+const label = value => value[0].toUpperCase() + value.slice(1).replaceAll("_", " ");
+const ms = value => value == null ? "—" : value.toFixed(1) + " ms";
+
+function objectIcon(asset) {
+  const icon = document.createElementNS(svg, "svg");
+  const use = document.createElementNS(svg, "use");
+  const kind = ["bowl", "plate", "mug", "bottle", "book", "cylinder", "sphere"].find(s => asset.includes(s));
+  use.setAttribute("href", "#" + (kind || "cube"));
+  icon.append(use);
+  return icon;
+}
+
+function library() {
+  const term = $("filter").value.trim().toLowerCase();
+  const visible = state.assets.filter(name => label(name).toLowerCase().includes(term));
+  $("assetCount").textContent = visible.length;
+  const shapes = ["box", "sphere", "cylinder"];
+  $("assets").replaceChildren();
+  for (const heading of ["Shapes", "LIBERO objects"]) {
+    const group = visible.filter(a => shapes.includes(a) === (heading === "Shapes"));
+    if (!group.length) continue;
+    const title = document.createElement("h3");
+    title.textContent = heading;
+    $("assets").append(title);
+    for (const asset of group) {
+      const button = document.createElement("button");
+      button.dataset.asset = asset;
+      button.draggable = true;
+      button.title = "Add " + label(asset);
+      button.append(objectIcon(asset), label(asset));
+      button.onclick = () => addAsset(asset);
+      button.ondragstart = event => {
+        event.dataTransfer.setData("application/x-ovlab-asset", asset);
+        event.dataTransfer.effectAllowed = "copy";
+      };
+      $("assets").append(button);
+    }
+  }
+  if (!visible.length) $("assets").textContent = "No matching assets";
+}
+
+function configure() {
+  const physics = state.policy.id === "physics";
+  const panda = state.scene.robot === "Mounted Panda";
+  $("robot").value = state.scene.robot;
+  $("model").replaceChildren(...state.models.map(item => {
+    const text = item.name + (item.id.startsWith("tcp-") ? " · " + item.id.slice(4) : "");
+    const option = new Option(text, item.id);
+    option.disabled = item.remote && !panda;
+    if (option.disabled) option.textContent += " (requires Panda)";
+    return option;
+  }));
+  if (state.can_connect && state.registered.length) {
+    const group = document.createElement("optgroup");
+    group.label = "Registered plugins · connect service";
+    group.disabled = !panda;
+    for (const id of state.registered) group.append(new Option(id + "…", "connect:" + id));
+    $("model").append(group);
+  }
+  $("model").value = state.policy.id;
+  $("attach").disabled = !panda || !state.can_connect;
+  $("attach").title = panda ? "Connect a running OVLAB policy service" : "Choose Mounted Panda to connect a policy";
+  $("start").textContent = physics ? "Run physics" : state.policy.remote ? "Run task" : "Run preview";
+  $("checkpoint").textContent = physics
+    ? "Physics only. Task text is recorded. Connect a model to follow instructions."
+    : state.policy.remote ? state.policy.checkpoint || "Connected policy service"
+    : "Scripted motion. This preview does not interpret task text.";
+  if (state.policy.adaptation_suite && state.policy.adaptation_suite !== "LIBERO-Goal") {
+    $("checkpoint").textContent += " · Cross-suite probe";
+  }
+  if (!panda) $("checkpoint").textContent += " Model connections require Mounted Panda.";
+}
+
+function selectObject(id) {
+  const item = state.scene.objects.find(object => object.id === id);
+  selected = item?.id;
+  for (const button of $("objects").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.id === selected));
+  }
+  $("move").disabled = $("posX").disabled = $("posY").disabled = !item;
+  $("remove").disabled = !item?.removable;
+  $("remove").title = item?.removable ? "Remove object" : "Original task objects can be moved";
+  $("posX").value = item ? item.pose[0].toFixed(3) : "";
+  $("posY").value = item ? item.pose[1].toFixed(3) : "";
+}
+
+function sceneControls() {
+  const objects = state.scene.objects;
+  $("count").textContent = objects.length;
+  $("objects").replaceChildren(...objects.map(item => {
+    const button = document.createElement("button");
+    button.dataset.id = item.id;
+    button.append(objectIcon(item.asset), label(item.id));
+    button.onclick = () => selectObject(item.id);
+    return button;
+  }));
+  selectObject(state.selected || objects.find(o => o.id === selected)?.id || objects[0]?.id);
+  $("snapshot").replaceChildren(...state.snapshots.map(snap => {
+    const branch = snap.parent ? snap.id + " ← " + snap.parent : snap.id;
+    return new Option(branch + " · " + snap.label, snap.id);
+  }));
+  $("snapshot").value = state.snapshot;
+  $("snapshotInfo").textContent = "Current branch · " + state.snapshot;
+}
+
+function chunk(state) {
+  const prediction = state.prediction;
+  const actions = prediction?.actions || [];
+  const count = actions.length || state.policy.horizon;
+  const position = state.scene.eef_position;
+  $("actionTitle").textContent = count ? "Action sequence" : "End-effector position";
+  $("position").hidden = !!count || !position;
+  if (!count && position) {
+    for (const [i, axis] of ["X", "Y", "Z"].entries()) $("eef" + axis).textContent = position[i].toFixed(4);
+  }
+  $("heat").hidden = !count;
+  $("explain").textContent = state.policy.remote
+    ? "The camera views show the last policy input. The line estimates the remaining translation commands."
+    : state.speed === "max" ? "Camera previews refresh on pause at maximum speed."
+    : "Camera previews refresh once a second during local playback.";
+  $("chunkInfo").textContent = prediction
+    ? state.remaining + " of " + count + " actions queued"
+    : count ? "Horizon · " + count + " steps" : "No model selected. The arm holds its pose.";
+  const key = prediction?.prediction_id || "empty-" + count;
+  if (lastChunk !== key) {
+    const cells = [];
+    for (let i = 0; i < Math.min(count, 16); i++) {
+      for (const [j, name] of ["X", "Y", "Z", "Roll", "Pitch", "Yaw", "Gripper"].entries()) {
+        const cell = document.createElement("span");
+        const value = actions[i]?.[j];
+        if (value != null) {
+          const color = value < 0 ? "191,107,48" : "20,93,145";
+          cell.style.backgroundColor = "rgba(" + color + "," + (.09 + .91 * Math.min(1, Math.abs(value))) + ")";
+          cell.title = "Action " + (i + 1) + " · " + name + " " + value.toFixed(3);
+        }
+        cells.push(cell);
+      }
+    }
+    $("heat").replaceChildren(...cells);
+    lastChunk = key;
+  }
+  Array.from($("heat").children).forEach((cell, i) => {
+    cell.classList.toggle("spent", !!prediction && i < (count - state.remaining) * 7);
+  });
+  const points = state.trajectory.map(([x, y]) => [x * 800, y * 500]);
+  $("path").replaceChildren();
+  if (points.length) {
+    const line = document.createElementNS(svg, "polyline");
+    line.setAttribute("points", points.map(point => point.join(",")).join(" "));
+    $("path").append(line);
+    for (const [x, y] of points) {
+      const dot = document.createElementNS(svg, "circle");
+      dot.setAttribute("cx", x);
+      dot.setAttribute("cy", y);
+      dot.setAttribute("r", 2.6);
+      $("path").append(dot);
+    }
+  }
+}
+
+function update(message) {
+  const first = !state;
+  const previous = state;
+  state = message;
+  const edit = state.phase === "EDIT";
+  const paused = state.phase === "PAUSED";
+  if (first) {
+    $("connection").textContent = "Local session";
+    $("connection").className = "on";
+    $("robot").replaceChildren(...state.robots.map(name => new Option(name, name)));
+    $("registered").textContent = state.registered.length ? "Registered plugins · " + state.registered.join(", ") : "";
+    library();
+    for (const goal of state.goals) $("goal").add(new Option(goal, goal));
+    if (state.live) {
+      $("instruction").value = state.instruction;
+      $("goal").value = state.goal || "";
+      $("limit").value = state.live.max_steps;
+    }
+  }
+  if (first || previous.models.length !== state.models.length || previous.policy.id !== state.policy.id ||
+      previous.scene.robot !== state.scene.robot) configure();
+  if ($("endpoint").open && !$("connectError").textContent && $("connect").disabled && state.policy.remote) {
+    $("endpoint").close();
+  }
+  $("connect").disabled = false;
+  const snapshotsKey = [state.snapshots.length, state.snapshot, state.phase].join("-");
+  if (snapshotsKey !== lastSnapshot) {
+    sceneControls();
+    lastSnapshot = snapshotsKey;
+  } else if (state.selected !== previous?.selected) {
+    selectObject(state.selected);
+  }
+  $("controls").disabled = $("speed").disabled = $("after").disabled = false;
+  for (const field of ["configuration","assets","editor","jog","snapshots","setup"]) $(field).disabled = !edit;
+  $("speed").value = state.speed;
+  $("rate").textContent = state.phase === "RUNNING" ? state.step_hz.toFixed(1) + " steps/s" : "";
+  $("moveTool").disabled = !edit;
+  updateTools();
+  $("phase").textContent = $("phase").dataset.phase = state.phase;
+  $("after").value = state.after_mission;
+  $("start").hidden = !edit;
+  $("active").hidden = $("verdict").hidden = edit;
+  $("criterion").textContent = "Success criterion · " + (state.goal || "Operator verdict");
+  $("pause").textContent = paused ? "Resume" : "Pause";
+  $("step").disabled = !paused || state.stepping;
+  $("instruction").disabled = !edit && !state.policy.dynamic;
+  $("revise").hidden = $("flush").parentElement.hidden = !state.policy.dynamic;
+  $("pending").textContent = state.pending ? "Queued for the next prediction" : state.waiting ? "Waiting for model…" : "";
+  const metrics = state.live || state.last?.metrics;
+  $("metricTitle").textContent = state.live ? "Live metrics" : metrics ? "Last run" : "Run metrics";
+  $("steps").textContent = metrics ? metrics.steps + " / " + metrics.max_steps : "0";
+  $("elapsed").textContent = (metrics?.duration_s || 0).toFixed(1) + " s";
+  $("p50").textContent = ms(metrics?.latency_p50_ms);
+  $("p95").textContent = ms(metrics?.latency_p95_ms);
+  $("summary").hidden = !state.last || !edit;
+  if (state.last) {
+    $("result").textContent = state.last.id + " · " + label(state.last.metrics.outcome);
+    $("report").href = state.last.report;
+  }
+  chunk(state);
+  if (drag?.waiting) {
+    drag.waiting = false;
+    drag.object = state.selected;
+    if (drag.released) finishDrag();
+  }
+}
+
+socket.onmessage = event => {
+  if (typeof event.data === "string") {
+    const message = JSON.parse(event.data);
+    if (message.type === "error" && $("endpoint").open) $("connectError").textContent = message.message;
+    else if (message.type === "error") {
+      error(message.message);
+      if (state) configure();
+    }
+    else update(message);
+    return;
+  }
+  const index = new Uint8Array(event.data, 0, 1)[0];
+  const img = $("frame" + index);
+  const old = img.src;
+  img.src = URL.createObjectURL(new Blob([event.data.slice(1)], {type:"image/jpeg"}));
+  if (old) URL.revokeObjectURL(old);
+  if (index === 0) $("busy").hidden = true;
+};
+socket.onclose = event => {
+  $("connection").textContent = "Offline";
+  $("connection").className = "";
+  for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
+  $("after").disabled = $("speed").disabled = true;
+  $("busy").hidden = true;
+  error(event.reason || "Local session disconnected. Reload to reconnect.", true);
+};
+
+function addAsset(asset) {
+  const point = slots.find(([x,y]) => state.scene.objects.every(o => Math.hypot(x-o.pose[0], y-o.pose[1]) > .15));
+  if (!point) return error("Move or remove an object to free a placement slot.");
+  send("scene.add", {asset, x:point[0], y:point[1]});
+}
+$("filter").oninput = () => { if (state) library(); };
+$("robot").onchange = () => send("robot.select", {name:$("robot").value});
+$("model").onchange = () => {
+  const id = $("model").value;
+  if (id.startsWith("connect:")) {
+    $("model").value = state.policy.id;
+    showEndpoint(id.slice(8));
+  } else send("model.select", {id});
+};
+$("speed").onchange = () => send("engine.speed", {speed:$("speed").value});
+function showEndpoint(project) {
+  $("endpoint").dataset.project = project;
+  $("connectTitle").textContent = project ? "Connect " + project : "Connect a model";
+  $("connectError").textContent = "";
+  $("endpoint").showModal();
+}
+$("attach").onclick = () => showEndpoint("");
+$("cancelConnect").onclick = () => $("endpoint").close();
+$("connect").onclick = () => {
+  $("connectError").textContent = "";
+  $("connect").disabled = true;
+  send("model.connect", {port:$("policyPort").valueAsNumber, project:$("endpoint").dataset.project || null});
+};
+for (const button of $("jog").children) {
+  button.onclick = () => send("robot.jog", {axis:Number(button.dataset.axis), direction:Number(button.dataset.direction)});
+}
+function updateTools() {
+  const orbit = orbitOnly || state?.phase !== "EDIT";
+  $("moveTool").setAttribute("aria-pressed", String(!orbit));
+  $("orbitTool").setAttribute("aria-pressed", String(orbit));
+  $("stage").classList.toggle("orbit", orbit);
+  $("hint").textContent = orbit ? "Drag to orbit · Scroll to zoom" : "Drag objects to move · Drag background to orbit · Scroll to zoom";
+}
+$("moveTool").onclick = () => { orbitOnly = false; updateTools(); };
+$("orbitTool").onclick = () => { orbitOnly = true; updateTools(); };
+$("instruction").onkeydown = event => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    $(state.phase === "EDIT" ? "start" : "revise").click();
+  }
+};
+$("move").onclick = () => send("scene.update", {id:selected, x:$("posX").valueAsNumber, y:$("posY").valueAsNumber});
+$("remove").onclick = () => send("scene.remove", {id:selected});
+$("save").onclick = () => send("snapshot.save");
+$("restore").onclick = () => send("snapshot.restore", {id:$("snapshot").value});
+$("after").onchange = () => send("session.set", {after_mission:$("after").value});
+$("start").onclick = () => send("mission.start", {text:$("instruction").value, max_steps:$("limit").valueAsNumber,
+                                                   goal:$("goal").value || null});
+$("revise").onclick = () => send("mission.update_instruction", {text:$("instruction").value, flush:$("flush").checked});
+$("pause").onclick = () => send(state.phase === "PAUSED" ? "mission.resume" : "mission.pause");
+$("step").onclick = () => send("mission.step");
+$("stop").onclick = () => send("mission.stop");
+$("success").onclick = () => send("mission.verdict", {success:true});
+$("failure").onclick = () => send("mission.verdict", {success:false});
+
+const stage = $("stage");
+stage.ondragover = event => {
+  if (state?.phase !== "EDIT" || !event.dataTransfer.types.includes("application/x-ovlab-asset")) return;
+  event.preventDefault();
+  stage.classList.add("over");
+};
+stage.ondragleave = () => stage.classList.remove("over");
+stage.ondrop = event => {
+  event.preventDefault();
+  stage.classList.remove("over");
+  const asset = event.dataTransfer.getData("application/x-ovlab-asset");
+  if (state?.phase !== "EDIT" || !state.assets.includes(asset)) return;
+  const {x,y} = point(event);
+  send("scene.add", {asset, u:x, v:y});
+};
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+function point(event) {
+  const rect = stage.getBoundingClientRect();
+  return {x:clamp((event.clientX - rect.x) / rect.width, 0, 1), y:clamp((event.clientY - rect.y) / rect.height, 0, 1)};
+}
+function orbit() {
+  camera.azimuth %= 360;
+  camera.elevation = clamp(camera.elevation, -88, -8);
+  camera.distance = clamp(camera.distance, .6, 3.2);
+  send("camera.orbit", camera);
+}
+function zoom(delta) { camera.distance += delta; orbit(); }
+$("zoomIn").onclick = () => zoom(-.16);
+$("zoomOut").onclick = () => zoom(.16);
+$("resetView").onclick = () => { camera = {...initialCamera}; orbit(); };
+stage.onwheel = e => { e.preventDefault(); zoom(Math.sign(e.deltaY) * .09); };
+stage.onpointerdown = e => {
+  if (!state || e.target !== stage || e.button !== 0 || drag) return;
+  stage.setPointerCapture(e.pointerId);
+  const start = point(e);
+  drag = {start, end:start, camera:{...camera}, waiting:state.phase === "EDIT" && !orbitOnly, last:0};
+  if (drag.waiting) send("pick", start);
+};
+function applyDrag(final) {
+  const dx = drag.end.x - drag.start.x, dy = drag.end.y - drag.start.y;
+  if (drag.waiting || Math.hypot(dx, dy) < .008) return;
+  if (drag.object) {
+    if (final) send("scene.update", {id:drag.object, u:drag.end.x, v:drag.end.y});
+  } else if (final || performance.now() - drag.last > 100) {
+    camera.azimuth = drag.camera.azimuth - dx * 200;
+    camera.elevation = drag.camera.elevation + dy * 95;
+    drag.last = performance.now();
+    orbit();
+  }
+}
+function finishDrag() { applyDrag(true); drag = null; }
+stage.onpointermove = e => { if (drag) { drag.end = point(e); applyDrag(false); } };
+stage.onpointerup = e => {
+  if (!drag) return;
+  drag.end = point(e);
+  drag.released = true;
+  if (!drag.waiting) finishDrag();
+};
+stage.onpointercancel = () => { drag = null; };

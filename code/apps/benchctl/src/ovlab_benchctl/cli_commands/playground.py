@@ -1,0 +1,110 @@
+"""Compose an optional local Playground without importing simulator code for other commands."""
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import os
+from pathlib import Path
+
+from . import shared
+from ..command_protocol import CliUsageError
+
+
+def register(commands):
+    parser = commands.add_parser("playground", help="explore LIBERO-Goal in a local browser session",
+                                 description="Start a local physics editor. Models are optional.")
+    parser.set_defaults(handler=_playground)
+    parser.add_argument("--port", type=int, default=0, help="loopback UI port (default: choose a free port)")
+    parser.add_argument("--seed", type=int, default=0, help="LIBERO and policy seed")
+    parser.add_argument("--initial-state", type=int, default=0, help="LIBERO-Goal initial state index")
+    parser.add_argument("--video", action="store_true", help="include a 5 fps viewport replay in each report")
+    endpoint = parser.add_mutually_exclusive_group()
+    endpoint.add_argument("--demo", action="store_true", help="scripted motion preview without a model")
+    endpoint.add_argument("--policy-port", type=int, help="existing OVLAB policy RPC port on 127.0.0.1")
+    endpoint.add_argument("--policy-socket", type=Path, help="existing local OVLAB policy RPC socket")
+
+
+def _episode_metrics(root, catalog):
+    from ..metric_runtime import episode_evaluator
+
+    reference = "module://metrics-standard/metric-set/default.yaml"
+    return reference, episode_evaluator(reference, root, catalog=catalog, environment=os.environ)
+
+
+def _playground(args):
+    if not 0 <= args.port <= 65535 or (args.policy_port is not None and not 1 <= args.policy_port <= 65535):
+        raise CliUsageError("Choose ports in 1..65535 or --port 0 for automatic assignment")
+    if not 0 <= args.seed < 2**32 or args.initial_state < 0:
+        raise CliUsageError("Choose an unsigned 32-bit seed and a non-negative initial state")
+    from ovlab_benchmarks import BenchmarkPlugin
+    from ..extensions import ExtensionCatalog
+    from ..loopback import in_wsl, windows_reaches_session
+
+    root = shared.repository_root()
+    catalog = ExtensionCatalog(root, offline=True)
+    benchmark = "plugin:benchmark:libero/libero"
+    plugin = catalog.load_provider(benchmark, expected_kind="benchmark", contract=BenchmarkPlugin)
+    reference, evaluate = _episode_metrics(root, catalog)
+    policies = {}
+    for row in catalog.list_projects("plugin"):
+        project = row["id"]
+        for descriptor in catalog.project_manifest(project)["providers"].values():
+            if descriptor["kind"] == "policy":
+                families = policies.setdefault(project, [])
+                for field in ("family", "config_type"):
+                    if descriptor.get(field):
+                        families.append(descriptor[field].replace("-", "_"))
+    data = Path(os.environ.get("OVLAB_DATA_ROOT", root.parent / "ovlab-data")).expanduser()
+    runs = Path(os.environ.get("OVLAB_RUNS_ROOT", data / "runs")).expanduser().resolve()
+    exports = Path(os.environ.get("OVLAB_EXPORTS_ROOT", runs.parent / "exports")).expanduser().resolve()
+    if runs.is_relative_to(exports) or exports.is_relative_to(runs):
+        raise CliUsageError("Playground requires disjoint runs and exports directories")
+
+    os.environ.setdefault("MUJOCO_GL", "egl")
+    try:
+        from ovlab_playground.libero_goal import LiberoGoal
+        from ovlab_playground.mission import MotionPreview
+        from ovlab_playground.server import PlaygroundServer
+        from ovlab_playground.session import Session
+        from ovlab_remote_policy import RemotePolicyAdapter, TcpPolicyClient, UnixPolicyClient
+    except ImportError as exc:
+        raise RuntimeError(f"Playground requires a LIBERO runtime and websockets. "
+                           f"See code/apps/playground/README.md ({exc})") from exc
+
+    with shared.interruptible(), ExitStack() as stack:
+        print("Loading LIBERO-Goal…", flush=True)
+        simulator = LiberoGoal(plugin, args.seed, args.initial_state)
+        stack.callback(simulator.close)
+
+        def connect_port(port):
+            return RemotePolicyAdapter(TcpPolicyClient("127.0.0.1", port, request_timeout_s=10))
+
+        policy = None
+        if args.demo:
+            policy = MotionPreview(simulator.capabilities)
+        elif args.policy_port or args.policy_socket:
+            client = (TcpPolicyClient("127.0.0.1", args.policy_port, request_timeout_s=300)
+                      if args.policy_port else UnixPolicyClient(args.policy_socket, request_timeout_s=300))
+            policy = RemotePolicyAdapter(client)
+        if policy is not None:
+            stack.callback(policy.close)
+        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="playground-policy")
+        session = Session(simulator, policy, runs, exports, seed=args.seed, evaluate=evaluate,
+                          worker=worker, connect_port=connect_port,
+                          providers={"benchmark": benchmark, "metrics": reference, "policies": policies})
+        if args.video:
+            from imageio_ffmpeg import get_ffmpeg_exe, write_frames
+            get_ffmpeg_exe()
+            session.records.video_encoder = write_frames
+        server = PlaygroundServer(session, root / "code/apps/playground-ui")
+        try:
+            asyncio.run(server.run(args.port, check_loopback=windows_reaches_session if in_wsl() else None))
+        finally:
+            try:
+                if session.mission:
+                    session.command({"type": "mission.stop"})
+            finally:
+                worker.shutdown()
+                for adapter, _, _ in session.models.values():
+                    if adapter is not None and adapter is not policy:
+                        adapter.close()

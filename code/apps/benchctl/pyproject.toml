@@ -24,6 +24,9 @@ dependencies = [
   "wandb>=0.16.6,<1",
 ]
 
+[project.optional-dependencies]
+playground = ["ovlab-playground>=0.2.0,<0.3"]
+
 [project.scripts]
 ovlab = "ovlab_benchctl.cli:main"
 

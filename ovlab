@@ -12,6 +12,9 @@ joined_paths="$(IFS=:; echo "${source_paths[*]}")"
 export PYTHONPATH="$joined_paths${PYTHONPATH:+:$PYTHONPATH}"
 if [[ -n "${OVLAB_PYTHON:-}" ]]; then
     python_executable="$OVLAB_PYTHON"
+elif [[ ( "${1:-}" == "playground" || ( "${1:-}" == "--debug" && "${2:-}" == "playground" ) ) &&
+        -x "$repository_root/.ovlab-env/playground/bin/python" ]]; then
+    python_executable="$repository_root/.ovlab-env/playground/bin/python"
 elif [[ -n "${VIRTUAL_ENV:-}" && -x "$VIRTUAL_ENV/bin/python" ]]; then
     python_executable="$VIRTUAL_ENV/bin/python"
 elif [[ "${CONDA_DEFAULT_ENV:-}" == "ovlab-env" && -x "${CONDA_PREFIX:-}/bin/python" ]]; then

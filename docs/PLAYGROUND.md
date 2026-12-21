@@ -1,13 +1,23 @@
-# OVLAB Playground: interactive sandbox plan
+# OVLAB Playground
 
-Status: **design accepted in principle; nothing implemented.** The architecture
-is deliberately not locked. Baseline: `6fcc59107902631404d2b5069528c6434a03d168`,
-2026-11-26.
+**Working local prototype on OVLAB 0.2.0** · 2026-12-18 · baseline `eb7a14f`.
+The editor uses native LIBERO-Goal with optional policy connections. It
+supports Mounted Panda, Sawyer and KUKA iiwa for model-free exploration.
+Mounted Panda covers the interactive policy loop in section 10. OFT has been
+exercised with the registered LIBERO-10 checkpoint. Dedicated Goal weights,
+variant B parity and general provider composition remain open.
 
-Core and SDK changes are deferred until the metric/report module separation in
-[MODULE_ARCHITECTURE.md](MODULE_ARCHITECTURE.md) is complete. Section 9 lists
-the required changes precisely. Until then, Playground work must not modify
-`code/packages/*`.
+Start with the [runtime and controls guide](../code/apps/playground/README.md).
+With the native environment ready, run `./ovlab playground` for physics alone,
+`./ovlab playground --demo` for scripted
+motion or `./ovlab playground --policy-port 8000 --video` for an existing RPC
+service. To choose the next implementation task, see [the delivery plan](#11-phases).
+
+The [metric and report module separation](MODULE_ARCHITECTURE.md) has shipped.
+The prototype uses those interfaces and keeps its drafts inside the app.
+The separate confirmation requirement for each change in section 9 still applies.
+No change to `code/packages/*`, a policy container or the plugin pins is required
+for this prototype.
 
 ## 1. Goal
 
@@ -29,18 +39,18 @@ A promising exploratory mission can be **promoted** to a reproducible OVLAB
 experiment. This is the scientific bridge:
 *interactive exploration → hypothesis → reproducible benchmark*.
 
-## 2. Accepted decisions
+## 2. Accepted direction
 
 | Topic | Decision |
 | --- | --- |
 | Relation to evidence | Playground output is not canonical evaluation evidence. It is kept separate from classic reports. |
-| Output location | Dedicated `playground` folders (section 7). Only lite reports are produced, by a new lite report module. |
-| Metrics | A new lite metrics module, separate from `metrics-standard`. |
-| Promotion | Supported: an exploratory mission can be exported to a regular experiment. |
+| Output location | Dedicated `playground` folders (section 7). The in-app HTML renderer moves to a lite report module in P3. |
+| Metrics | Use the registered standard methods now. Introduce a separate lite module for streaming in P3. |
+| Promotion | A future export to a regular experiment, followed by a fresh run (P5). |
 | Simulator direction | Long term: an OVLAB-owned MuJoCo 3 runtime (variant B, section 4). It must be able to reproduce LIBERO environments and to compose arbitrary new ones. |
 | Architecture | Not locked. Composition is driven by what OVLAB actually has registered, through interfaces and contracts. The core stays independent of any simulator, asset library, robot or model. |
 | POC | OpenVLA-OFT fine-tuned on LIBERO, in the LIBERO-Goal scene. |
-| Core changes | Only after the current modularization is finished, and only from the list in section 9. |
+| Core changes | Only the individually reconfirmed items in section 9. |
 
 ## 3. Starting point: what OVLAB already provides
 
@@ -48,12 +58,12 @@ experiment. This is the scientific bridge:
 | --- | --- |
 | Change the instruction mid-episode | `Instruction(source=USER, supersedes=...)` and trace `instruction_events` (`ovlab_core/contracts/instruction.py`, `trace.py`) |
 | A model declares that it accepts instruction changes | `PolicyCapabilities.supports_dynamic_instructions`. Vanilla OpenVLA and OFT declare `True`; QuIC reads it from configuration. |
-| Introspection | `PolicyCapabilities.exposes_raw_policy_output` and `ActionPrediction.raw_output`. Vanilla and OFT already populate `raw_output` when it is enabled. |
-| Policy isolation | Policy containers over `ovlab-policy-rpc/2.0.0` (AF_UNIX). Each `predict` request carries the current instruction. |
+| Introspection | The in-process contracts have `ActionPrediction.raw_output`. RPC 2.0 carries the decoded action array and timing. It omits raw output. |
+| Policy isolation | `RemotePolicyAdapter` over `ovlab-policy-rpc/2.0.0` with a local Unix socket or loopback TCP. Each `predict` request carries the current task instruction. |
 | Robot ↔ model matching | `ActionSpec` and `ObservationRequirements` against `BenchmarkCapabilities` (`ovlab_core/compatibility.py`) |
-| Episode metrics | `metrics-standard`: 13 metrics, including success, latency, gripper flicker, collision and no-op rate |
+| Episode metrics | The registered `metrics-standard` default selection yields ten episode results. Missing signals have explicit statuses. |
 | Extension discovery | The common `ovlab.extensions/v1` catalog with typed providers |
-| UI precedent | `code/apps/workflow-builder` (static, offline, no build step). `code/apps/playground-ui/` is an empty placeholder. |
+| UI | `code/apps/playground-ui/` uses the static, offline approach of Workflow Studio. A local session serves the files and WebSocket on one port. |
 
 As a result, the POC needs **no changes to policy containers, `ovlab-core` or
 the SDKs**.
@@ -62,14 +72,15 @@ the SDKs**.
 
 | Variant | Description | Strengths | Weaknesses |
 | --- | --- | --- | --- |
-| A | LIBERO/robosuite. The scene is compiled to BDDL. | Exact LIBERO distribution and assets, BDDL goal predicates | Pinned old MuJoCo without `MjSpec`: every edit rebuilds the environment (~2–5 s). Composition is limited to what LIBERO can express. |
+| **A, current** | Registered LIBERO backend, robosuite 1.4.1 and MuJoCo 3.9.0. Start with the BDDL task, append vetted MJCF bodies and apply pose overrides. | Native controller, sensors and original BDDL predicates | Adding or removing bodies recompiles the scene. The draft bridge needs native implementation details. |
 | **B** | **OVLAB-owned MuJoCo 3 runtime with `MjSpec` scene composition** | Live editing, arbitrary scenes, embodiments and assets, no dependency on the LIBERO stack | LIBERO parity must be built and proven |
 
-**Direction: B.** LIBERO assets are MJCF and meshes on top of robosuite, which
-MuJoCo 3 can load. Parity still has to be engineered for:
+**Decision for P1** — keep A as the reference and the interactive runtime.
+The registered LIBERO revision already runs on MuJoCo 3. The distinction
+between A and B is who owns scene composition, sensors and control. Before
+switching to B, verify the following.
 
-- MuJoCo 2.3 → 3.x changes in physics and the solver (contact parameters,
-  integrator defaults);
+- physics and solver settings including contact parameters and integrator defaults;
 - the `OSC_POSE` controller: reuse a MuJoCo 3 compatible robosuite version, or
   reimplement it against a reference;
 - the 20 Hz control rate and the substep count;
@@ -85,18 +96,28 @@ MuJoCo 3 can load. Parity still has to be engineered for:
 3. Compare policy camera images (pixel and feature statistics) at matched
    states.
 
-Variant A remains a reference backend, and it is a possible POC backend if B is
-not ready. Both sit behind the same simulator-provider contract, so the UI →
-mission → policy → metrics loop does not depend on the choice.
+The first `MjSpec` probe recompiles the native XML, reapplies fixed fixture
+poses and transfers one settled state. It checks positions and a short physics
+rollout with held controls. Independent control, camera images, demonstration
+replay and paired success rates remain prerequisites for B.
 
-## 5. Architecture (provisional)
+## 5. Architecture and migration
 
-The hard part is not one simulator. It is **assembling the environment
-dynamically from what OVLAB actually has available**: registered simulator
-backends, asset libraries, robots, policies, metric modules and report modules.
-Every one of these is a provider discovered through the common catalog and
-matched through contracts. The Playground application composes them; it never
-imports a concrete implementation.
+### Current implementation
+
+| Boundary | Code | Responsibility |
+| --- | --- | --- |
+| Composition | [benchctl command](../code/apps/benchctl/src/ovlab_benchctl/cli_commands/playground.py) | Resolve `plugin:benchmark:libero/libero` offline, verify the benchmark contract, select `module://metrics-standard/metric-set/default.yaml`, open the policy connection and own shutdown. Heavy imports stay local to the command. |
+| Simulator | [draft protocol](../code/apps/playground/src/ovlab_playground/simulator.py) and [LIBERO adapter](../code/apps/playground/src/ovlab_playground/libero_goal.py) | Use the selected plugin's native OFT observation mapper, action validation and runtime. Isolate access to robosuite internals and the local asset list here until K4 and K5. |
+| Session | [session](../code/apps/playground/src/ovlab_playground/session.py) and [mission](../code/apps/playground/src/ovlab_playground/mission.py) | Negotiate capabilities before recording, own one state machine and queue per episode, and keep snapshots and instruction history. |
+| Output | [records](../code/apps/playground/src/ovlab_playground/records.py) | Write exploratory JSON, NPZ, optional video and escaped HTML directly under Playground roots. |
+| Interaction | [server](../code/apps/playground/src/ovlab_playground/server.py) and [UI](../code/apps/playground-ui/) | Keep all simulator calls on the EGL owner thread and serve a single local operator. |
+
+### Target composition
+
+After K1–K7, the common catalog will expose simulator backends, asset libraries,
+robots, policies, metric modules and report modules. A resolver will match
+providers through contracts and remove the app's dependency on LIBERO details.
 
 ```text
 ┌──────────── playground-ui (browser, static, offline) ──────────────────────┐
@@ -130,8 +151,11 @@ The UI shows incompatible options greyed out with the reason, for example
 
 ### 5.2 Scene description (draft)
 
-The scene is a portable, simulator-neutral document. Each provider compiles it
-into its native form (`MjSpec` in B, BDDL plus a pose override in A).
+The following is a design sketch for a portable scene. Today's `scene.json`
+describes the selected native workspace, fixtures and object poses using
+XYZ and an XYZW quaternion. Restoration uses a session-owned NPZ. The browser
+accepts catalog object names and numeric coordinates only. Portable YAML import
+and compilation by multiple providers are future work.
 
 ```yaml
 schema_version: ovlab.scene/v0-draft
@@ -157,14 +181,18 @@ EDIT ──start──▶ RUNNING ⇄ PAUSED ──▶ FINISHED(success | failur
   └──── after_mission: reset_to_snapshot | keep_state | reset_robot_only ─────┘
 ```
 
-- **Instruction change.** The new `Instruction(source=USER, supersedes=<previous>)`
-  is sent with the next `predict`. For action-chunk policies the declared mode
-  applies: finish the current chunk, or flush the queued actions. Every change
-  is recorded in `instruction_events`.
+- **Instruction change.** Each edit creates a local `Instruction(source=USER,
+  supersedes=<previous>)`. RPC 2.0 requires benchmark authority for both
+  `reset_episode` and `predict`. Playground defines a separate, namespaced
+  benchmark task instruction with that text and records both IDs. Only the
+  latest pending text reaches the next prediction. An unused edit keeps a
+  null effective step. Flushing discards pending local actions only. Policies
+  with dynamic instructions disabled reject edits at the session boundary.
 - **Snapshots.** Simulator state is saved cheaply, which builds a tree of
   states (S0 → M1 → S1 → M2 …). Any snapshot can become a branch point. This
-  allows A/B comparison: the same state with a different model or a different
-  instruction wording.
+  allows a second wording or another connected model from the same state.
+  The POC supports `reset_to_snapshot` and `keep_state`. Robot-only reset is
+  a future option.
 - **Success detection** for free-form missions comes from one of: goal
   predicates (the UI suggests them from scene objects), an operator verdict
   (✓/✗), or later a VLM judge. Every success result records its source.
@@ -173,21 +201,27 @@ EDIT ──start──▶ RUNNING ⇄ PAUSED ──▶ FINISHED(success | failur
 
 ### 5.4 Introspection
 
-- **OpenVLA / OFT today:** action tokens, per-dimension probabilities and
-  entropy, decoded bins and the predicted chunk. The chunk can be drawn as a
-  future end-effector trajectory in the viewport.
+- **Available now** — a heatmap of the decoded action chunk, latency and an
+  estimate projected from the remaining OSC translations. The estimate omits
+  contacts and controller dynamics. Extra channels such as token probabilities
+  require a policy that exposes them and a bounded transport under K2–K3.
 - **True textual reasoning:** models with explicit reasoning. Embodied
   Chain-of-Thought (ECoT) is the natural candidate: it is built on OpenVLA and
   emits a plan, subtask, movement and bounding boxes. It would be added as a
   separate policy plugin.
 - **Attention maps** are optional, opt-in and costly.
 
-Models declare introspection channels as `{id, kind: text | token_dist | scalar
+The proposed contract declares channels as `{id, kind: text | token_dist | scalar
 | image | trajectory}`. The UI renders channels generically by kind.
 
 ### 5.5 Lite metrics module
 
-A new module (working name `modules/metrics-lite`). Where possible it reuses
+The POC shows steps, elapsed wall time and inference p50/p95. At mission end
+`MetricEvaluator` runs the registered episode methods on an in-memory trace.
+Only a native predicate supplies `benchmark.task_success`. Operator verdicts
+remain separate. No score is inferred from stopping an unjudged mission.
+
+A future module (working name `modules/metrics-lite`) would reuse
 the method definitions of `metrics-standard` on the in-memory trace, so no
 second methodology is introduced for the same quantity.
 
@@ -199,8 +233,9 @@ second methodology is introduced for the same quantity.
 
 ### 5.6 Lite reports module
 
-A new report module (working name `modules/reports-lite`). It renders
-per-mission and per-session summaries:
+The app renders a single HTML report per mission. The target report module
+(working name `modules/reports-lite`) will add session summaries and comparisons.
+The intended contents include
 
 - metrics cards;
 - the instruction timeline;
@@ -211,7 +246,7 @@ per-mission and per-session summaries:
 It reads only Playground records and writes only to the Playground export
 folder (section 7).
 
-## 6. Promotion to an experiment
+## 6. Promotion to an experiment (planned)
 
 The user selects a mission and a snapshot and chooses *Promote*. OVLAB then
 exports:
@@ -223,11 +258,11 @@ exports:
    and metric selection;
 3. a back-reference to the originating Playground session.
 
-The experiment then runs through the regular `ovlab evaluate` pipeline with full
+The experiment then runs through the regular `ovlab run` pipeline with full
 canonical evidence and standard reports. Promotion never converts a Playground
 record into canonical evidence.
 
-## 7. Storage layout (provisional)
+## 7. Storage layout in the prototype
 
 ```text
 <ovlab-data>/
@@ -235,38 +270,54 @@ record into canonical evidence.
 │   ├── session.json                  # composition: providers, versions, checkpoint identity
 │   ├── snapshots/<snapshot-id>.npz
 │   └── missions/<mission-id>/
+│       ├── mission.json              # snapshot IDs, instruction_events and metrics
 │       ├── scene.json
 │       ├── instructions.jsonl
 │       ├── trace_lite.npz
 │       ├── introspection.jsonl
 │       ├── metrics.json
-│       ├── video.mp4                 # reduced fps
+│       ├── video.mp4                 # optional 5 fps viewport
 │       └── checksums.json
-└── exports/playground/<session-id>/  # lite reports only
+└── exports/playground/<session-id>/
+    ├── <mission-id>.html
+    └── <mission-id>.mp4              # optional, adjacent to HTML
 ```
 
 Records are checksummed but not sealed as canonical evidence. They carry no
 scientific identity hash and are never read by the classic report and export
 pipeline.
 
-## 8. Session protocol (draft)
+## 8. Local session protocol
 
-Client → server: `scene.add | update | remove | apply`, `camera.orbit`,
-`pick{x, y}`, `mission.start{text, max_steps, goals?}`,
-`mission.update_instruction{text}`, `mission.pause | resume | step | stop`,
-`mission.verdict{success}`, `session.set{after_mission}`,
-`snapshot.save | restore`.
+The service chooses a free loopback port by default. On WSL it checks the
+`X-OVLAB-Playground` session header from Windows when `curl.exe` is available,
+since a Windows service can occupy the same port independently.
+The service binds to `127.0.0.1`, checks the literal Host and same Origin at
+`/session` and admits one controlling tab. Disconnecting pauses a running
+mission. Each JSON command has a `type` and a maximum size of 8 KiB.
 
-Server → client: `frame` (binary JPEG per camera), `state`,
-`prediction{actions, introspection}`, `metrics.live`,
-`mission.finished{metrics}`, `error`.
+| Command | Fields |
+| --- | --- |
+| `robot.select`, `robot.jog` | Choose an available arm by `name`, or jog an `axis` (0, 1, 2, 6) with `direction` −1 or 1. Both require EDIT. |
+| `model.select`, `model.connect` | Select a local mode or connected model by `id`, or attach a running loopback service by `port` and optional catalog `project` in EDIT. |
+| `engine.speed` | `speed` is one of the strings `1`, `2`, `max`. The control timestep remains fixed. |
+| `scene.add`, `scene.update`, `scene.remove` | Add with `asset`, update or remove by `id`. Add and update take `x,y` in metres or normalized viewport `u,v`. Changes apply immediately in EDIT. |
+| `camera.orbit`, `pick` | `azimuth,elevation,distance` or normalized `x,y` |
+| `mission.start`, `mission.update_instruction` | Start with `text`, optional `max_steps` and `goal`. Update with `text` and optional boolean `flush`. |
+| `mission.pause`, `mission.resume`, `mission.step`, `mission.stop` | No fields. Single stepping requires PAUSED. |
+| `mission.verdict`, `session.set` | Boolean `success` or the `after_mission` reset mode |
+| `snapshot.save`, `snapshot.restore` | Save the current scene or restore a known session `id` |
 
-The service binds to localhost only.
+Each refresh sends a JSON `state` including the scene, policy, last prediction,
+projected trajectory, counters and last report link. A redraw includes a
+binary JPEG for the viewport (first byte 0). The agent view (1) and wrist
+view (2) follow on first connection and when new sensor samples arrive.
+Policy views refresh at prediction time. Invalid commands return `error`.
 
 ## 9. Deferred core and SDK changes (exact scope)
 
-**None of these are made before the module separation is complete.** Each item
-is to be confirmed again before implementation. The guiding rule is to keep
+**The module separation prerequisite is met. Each item still requires separate
+confirmation before implementation.** The guiding rule is to keep
 `ovlab-core` changes minimal and to put new contracts in SDKs, or in a new peer
 SDK, wherever possible.
 
@@ -290,77 +341,91 @@ Explicitly **unchanged**: `Instruction`, `InstructionSource`,
 `instruction_events`, the `PolicyAdapter` lifecycle, and the existing policy
 containers.
 
-## 10. POC
+## 10. Prototype and acceptance
 
-**Goal:** demonstrate the full loop: edit the scene → write a mission → run the
-policy with a live view → change the mission while it runs → collect lite
-metrics → reset or keep the state.
+The native scene starts at `put_the_bowl_on_the_plate` with ten settling
+steps. The mounted Panda uses seven-dimensional `OSC_POSE` at 20 Hz of
+simulation time. The `native_oft` profile supplies two 256 × 256 RGB views
+and eight proprioceptive values. The ten LIBERO assets and three primitives
+(box, cylinder, sphere) share the table with the original objects. Adding or
+removing a body transfers joint positions and velocities by name. Moving an
+object only updates its pose. The two optional predicates track the original
+bowl/plate pair and the cabinet's top drawer.
 
-**Scope:**
+### Acceptance scenario
 
-- Policy: OpenVLA-OFT fine-tuned on LIBERO, using the existing OFT container.
-  OFT declares 8-step chunks, `supports_dynamic_instructions=True`, two images
-  (agentview + eye-in-hand) and proprioception. The default profile points at
-  the libero-10 checkpoint, so a **LIBERO-Goal (or combined) checkpoint entry
-  must be added to the OFT plugin registry**. This is plugin configuration, not
-  a core change.
-- Scene: LIBERO-Goal workspace with its fixtures, about 10 LIBERO objects and 3
-  primitives (box, cylinder, sphere).
-- Robot: mounted Panda, `OSC_POSE`.
-- Viewport: rendered on the server. A free MuJoCo camera is streamed as JPEG,
-  the mouse orbits the camera, and clicking picks an object through MuJoCo
-  selection. Objects are dragged in the table plane. The policy camera views
-  are always shown next to the viewport.
-- Instruction change: applied at the chunk boundary. Flushing the queue is an
-  option in the UI.
-- Introspection: the OFT `raw_output` (predicted chunk; chunk trajectory
-  overlay).
-- Lite metrics: existing episode metrics are computed at mission end, plus
-  three live counters.
-- Lite report: a minimal per-mission HTML summary in `exports/playground/`.
-
-**Freeze compliance:** the POC is a self-contained app, for example
-`code/apps/playground/` plus `code/apps/playground-ui/`. Its provisional
-simulator, scene and metric interfaces live inside the app and are marked as
-drafts. After the module separation is complete, they become the input to
-K1–K9. The POC changes no `code/packages/*` package and no policy container.
-
-**Backend:** decided at POC start. B is preferred if the parity spike
-(section 4) is promising; otherwise A, behind the same draft provider
-interface.
-
-**Acceptance scenario:**
-
-1. Open the UI; the LIBERO-Goal scene loads.
+1. Open the printed local URL and wait for the LIBERO-Goal scene.
 2. Add a bowl and a plate, then move the plate.
 3. Mission "put the bowl on the plate": the robot moves, and the live view and
    the chunk overlay update.
-4. Mid-mission, change the instruction to "open the top drawer of the
-   cabinet": the robot switches task at the next chunk boundary.
+4. Change the instruction to "open the top drawer of the cabinet". Check
+   which prediction receives the new text. Physical success on the new goal
+   needs an independent verdict. Changing the instruction preserves the
+   selected scoring predicate.
 5. After the mission, a metrics card is shown and the record is written under
    `runs/playground/`, with a lite report under `exports/playground/`.
 6. With `keep_state`, the next mission continues from the final state; with
    `reset_to_snapshot`, the scene returns to the snapshot.
 
-**Measurable criteria:**
+### Local checks on 2026-12-18
 
-- viewport at 10 fps or more;
-- scene apply/rebuild under 5 s;
-- an instruction change takes effect within one chunk (8 steps), or
-  immediately with flush;
-- the record contains lite metrics, `instruction_events` and checksums.
+The model-free editor ran 140 native control steps in 2.69 s with Speed set
+to Max and video disabled, about 52 steps/s. A repeat took 2.7 s. Scripted
+playback with video delivered 18.97 viewport frames/s in a separate run.
+In Max mode the display can skip intermediate frames. Physics and the
+controller still integrate every step. A separate serial worker handles policy
+predictions. A pause during OFT inference was acknowledged in 70 ms in one
+browser test. Replacing the instruction before the first prediction completed
+applied the revised task at step zero. No superseded action was applied.
+
+One Chromium session used WSL2, an RTX 4090, EGL on the host, a local
+OpenVLA-OFT container over AF_UNIX and video enabled. It used the default
+seed and state 0. The operator stopped the mission after 41 steps and six
+predictions. These are local observations of responsiveness. They establish
+neither a minimum speed across machines nor a policy success rate.
+
+| Criterion | Observation |
+| --- | --- |
+| At least 10 viewport frames/s | 13.75 JPEG frames/s received over WebSocket during a resumed interval of at least 24 frames. |
+| Under 5 s per scene addition | Bowl 2.84 s and plate 3.35 s from clicking Add to scene refresh. |
+| Change within an eight-action chunk or immediately on flush | A separate OFT mission requested a change at step 3 and applied it at 8. Flush applied at 11 when requested at 11. The browser reconnect test also flushed at step 6. |
+| Recorded mission and separate lite report | Checked the instruction timeline, ten episode results, per-file SHA-256 digests, snapshot digests, HTML and MP4. |
+| Initial B feasibility | Recompiled the same scene with `MjSpec`. Maximum absolute differences were zero for initial body and camera positions and for joint positions after 25 physics substeps with held controls. |
+
+Use the [CPU tests](../code/tests/unit/playground/test_session.py),
+[native probe](../code/tests/manual/playground_native.py) and
+[browser scenario](../code/tests/manual/playground_browser.py) as described in
+the [verification guide](../code/apps/playground/README.md#verification).
+
+### OFT checkpoint dependency
+
+The [registry](../plugins/registry.json) selects the independent LIBERO plugin
+at `23c0665` and OFT at `279cba1`. The latter verifies a specific LIBERO-10
+repository and method. The runtime also selects the step-150000 action head
+and proprioception projector and the service expects `libero_10_no_noops`
+normalization. A Goal profile alone cannot switch these. The UI displays the
+negotiated checkpoint and marks this combination as a cross-suite probe.
+
+For dedicated Goal support, update the standalone OFT project to bind a
+verified checkpoint revision and hashes, auxiliary files, normalization key,
+adaptation suite and service identity as one selection. Test both profiles
+against the RPC handshake and a native prediction. Then update the OVLAB pin
+and run paired Goal trials on unedited scenes. Keep the existing LIBERO-10
+default available and separately identified.
 
 ## 11. Phases
 
-| Phase | Content | Depends on |
+| Order | Work and current state | Completion check |
 | --- | --- | --- |
-| P0: spikes | B parity spike (LIBERO-Goal workspace in MuJoCo 3, replay initial states, OFT success A vs B on a small sample); EGL rendering under WSL2/Docker; latency budget for OFT plus rendering on one GPU | Nothing; kept outside `code/packages` |
-| P1: POC | Section 10 | P0 |
-| P2: scene editor | Asset library browser, placement gizmo, collision check with a short settle, save/load, goal predicate editor, snapshot tree | P1 |
-| P3: contracts | Implement K1–K9 after re-confirmation; move the POC draft interfaces onto them; `metrics-lite` and `reports-lite` as proper modules | Module separation complete |
-| P4: robots and models | Embodiment library (additional robosuite arms as zero-shot cross-embodiment cases), compatibility matrix in the UI, introspection channels for OpenVLA, ECoT plugin | P3 |
-| P5: promotion | Promote → experiment (K9); same-snapshot A/B comparisons in lite reports | P3 |
-| P6: extensions | Client-side three.js viewport, perturbation while paused, teleoperation takeover (keyboard/SpaceMouse) recording demonstrations in a LIBERO-compatible dataset format for training | P2–P5 |
+| P0 · feasibility | EGL and shared-GPU test complete. Initial `MjSpec` transfer checked. Keep A while developing B independently. | Require all three comparisons in section 4 before replacing A. |
+| P1 · interactive loop | Local prototype delivered on A. The OFT-Goal dependency in section 10 is the next model task. | Repeat the browser scenario with verified Goal weights and keep instruction delivery and task success as separate observations. |
+| P2 · scene editor | In-session branches, asset palette, table drag, overlap rejection and two predicates are available. Next add a placement preview, settling check, cross-session import, editable predicates and a tree view. | Round-trip a scene, reject unknown assets, restore failed placements and branch twice without changing the parent. |
+| P3a · providers | Reconfirm K1, K4 and K5, extract the provider protocol, publish a versioned scene schema and move A behind a catalog entry. | Discover a second test provider without editing the UI. Reject incompatible robot, controller and sensor combinations with explicit reasons. |
+| P3b · RPC | Reconfirm K2 and K3. Negotiate update modes and bounded introspection channels. | Exercise 2.0 fallback and the new handshake, reject oversized payloads and keep undeclared channels disabled. |
+| P3c · modules | Reconfirm K6–K8 and extract `metrics-lite` and `reports-lite` using the existing module catalog and managed layout. | Compare streamed and batch results for shared methods. Verify classic reports cannot consume exploratory records. |
+| P4 · robots and models | The local editor already switches three arms and connected models. After P3, replace the Panda restriction with a negotiated embodiment matrix, add OpenVLA channels and an optional ECoT plugin. | Offer only compatible selections and explain excluded ones before a mission starts. |
+| P5 · promotion | After P2 and P3, reconfirm K9. Export a frozen sandbox task, a workflow and an origin reference. Compare branches in lite reports. | Plan and execute the exported workflow through `ovlab run`. Only the fresh run creates canonical evidence. |
+| P6 · extensions | After P2–P5, evaluate a client-side three.js viewport, paused perturbations, keyboard/SpaceMouse takeover and LIBERO-compatible demonstration export. | Validate playback and dataset ingestion with explicit takeover provenance. |
 
 ## 12. Risks
 
@@ -369,19 +434,19 @@ interface.
 | R1 | **Domain shift.** LIBERO-fine-tuned policies, OFT included, often fail in new layouts and with primitives. | The POC uses the LIBERO-Goal scene. Out-of-distribution scenes are framed as generalization probes, not failures. |
 | R2 | **LIBERO parity in B.** Differences in physics/solver, controller, control rate, cameras and rendering cause visual and dynamic shift. | Parity gate (section 4) before B is used for LIBERO-profile work; A is kept as the reference. |
 | R3 | **Dynamic composition.** Discovering and matching what OVLAB really has (simulators, assets, robots, models, metrics) through contracts is the hardest part. | Architecture not locked; the composition resolver is driven by the catalog; draft interfaces are validated in the POC before K1–K9. |
-| R4 | **Rebuild cost in A.** Every edit rebuilds the environment. | Edits only in EDIT mode; state carried over by body-name mapping; B removes this limit. |
+| R4 | **Rebuild cost in A.** Body additions and removals rebuild the environment. | Restrict edits to EDIT, transfer state by joint name, reuse sensor callbacks and allocate the viewport at compilation. |
 | R5 | **Rendering.** EGL under WSL2/Docker; render contexts tied to the simulation thread; viewport and policy cameras competing for GPU time. | P0 spike; server-side rendering at bounded resolution and fps; three.js client viewport later. |
 | R6 | **Stateful and chunked policies.** The meaning of a mid-mission instruction change (finish the chunk or flush it; does internal history need a reset?). | Declared per model (K2); the UI exposes only what the model declares. |
 | R7 | **Reproducibility principles.** Exploratory runs could blur the line with evidence. | Separate `playground` storage, lite reports only, no scientific identity, explicit promotion. |
 | R8 | **Success detection** for free-form missions. | Goal predicates, operator verdict, later a VLM judge; every result records its success source. |
-| R9 | **Core coupling** during the ongoing modularization. | Freeze until it is complete; exact change list (section 9); the POC is self-contained. |
+| R9 | **Core coupling.** The app depends on native simulator details. | Keep these in the draft adapter until the provider contract is approved and tested. |
 | R10 | **Latency.** A 7B policy and simulator rendering share one GPU, and responsiveness suffers. | OFT chunking; real-time pacing optional ("as fast as the policy"); latency shown live. |
 | R11 | **Security.** The interactive service accepts commands. | Binds to localhost only; no remote access without an explicit, separate design. |
-| R12 | **Checkpoint availability.** The OFT default profile targets libero-10, not LIBERO-Goal. | Add a LIBERO-Goal or combined checkpoint entry to the OFT plugin registry before the POC. |
+| R12 | **Checkpoint availability.** The OFT plugin is specialized for LIBERO-10. | Display the actual checkpoint, label cross-suite use and follow the standalone plugin work in section 10. |
 
 ## 13. Open questions
 
-- The POC backend (A or B) depends on the P0 parity spike.
+- Which trajectory, camera and paired success tolerances qualify variant B?
 - Where the scene contract lives: a new peer SDK (preferred) or an existing one.
 - Whether the lite metrics module reuses `metrics-standard` implementations
   directly, or only their method definitions.

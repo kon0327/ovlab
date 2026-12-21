@@ -1,0 +1,287 @@
+"""Single-owner mission and snapshot state machine. All simulator calls stay on one thread."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Mapping
+from uuid import uuid4
+
+import numpy as np
+
+from ovlab_core.compatibility import negotiate_capabilities
+from ovlab_core.contracts import EpisodeContext, EpisodeId, RunContext, RunId, TaskId
+from ovlab_policy_sdk import PolicyAdapter
+
+from .mission import Mission, MotionPreview, task_instruction, user_instruction
+from .records import Recorder, plain
+from .simulator import Simulator, coordinate
+
+
+class Session:
+    def __init__(self, simulator: Simulator, policy: PolicyAdapter | None, runs, exports, *,
+                 seed, evaluate, providers, worker=None, connect_port=None):
+        self.simulator = simulator
+        self.evaluate = evaluate
+        self.worker = worker
+        self.connect_port = connect_port
+        self.closing = {}
+        self.step_once = False
+        self.speed = "1"
+        self.run = RunContext(RunId("pg-" + uuid4().hex), time.time_ns(), "Playground", seed)
+        self.models = {"physics": (None, {"id": "physics", "name": "No model · Physics only",
+                                         "remote": False, "dynamic": False, "horizon": 0}, {})}
+        if simulator.capabilities.action_spec.dimension == 7:
+            preview = policy if isinstance(policy, MotionPreview) else MotionPreview(simulator.capabilities)
+            self._register("preview", preview)
+        if policy is None:
+            initial = "physics"
+        elif isinstance(policy, MotionPreview):
+            initial = "preview"
+        else:
+            initial = "endpoint"
+            self._register(initial, policy)
+        self.policy, self.identity, rpc = self.models[initial]
+        self.records = Recorder(runs, exports, {
+            "id": str(self.run.run_id), "seed": seed, "created_ns": self.run.created_wall_time_utc_ns,
+            "providers": providers, "simulator": simulator.identity, "policy": self.identity, "rpc": rpc,
+        })
+        self.phase = "EDIT"
+        self.mission = None
+        self.last = None
+        self.after = "reset_to_snapshot"
+        self.selected = None
+        self.snapshot = self.records.snapshot(simulator.capture(), None, "Initial scene")
+
+    def _register(self, key, policy):
+        caps = policy.initialize(self.run)
+        negotiate_capabilities(self.simulator.capabilities, caps).require_compatible()
+        handshake = getattr(policy, "handshake", None) or {}
+        model = handshake.get("model_identity", {})
+        method = handshake.get("method_descriptor") or {}
+        identity = {
+            "id": key, "name": caps.component_name, "version": caps.component_version,
+            "family": caps.metadata.get("policy_family"),
+            "remote": bool(handshake),
+            "dynamic": caps.supports_dynamic_instructions, "horizon": caps.maximum_action_horizon,
+            "checkpoint": (model.get("logical_resource_id") or model.get("repository")
+                           if isinstance(model, Mapping) else str(model)),
+            "adaptation_suite": method.get("adaptation_suite") if isinstance(method, Mapping) else None,
+        }
+        rpc = {field: handshake[field] for field in ("model_identity", "normalization_identity", "protocol_version")
+               if field in handshake}
+        self.models[key] = (policy, identity, rpc)
+
+    def _select(self, key):
+        if not isinstance(key, str) or key not in self.models:
+            raise ValueError("Choose a connected model")
+        policy, identity, rpc = self.models[key]
+        if identity["remote"] and self.simulator.identity["robot"] != "Mounted Panda":
+            raise ValueError("Select Mounted Panda for LIBERO policy endpoints")
+        self.policy, self.identity = policy, identity
+        self.records.select(self.simulator.identity, identity, rpc)
+
+    def _connect(self, port, project):
+        if self.connect_port is None or type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("Choose a local OVLAB policy port in 1–65535")
+        projects = self.records.document["providers"].get("policies", {})
+        if project is not None and (not isinstance(project, str) or project not in projects):
+            raise ValueError("Unknown policy project")
+        if self.simulator.identity["robot"] != "Mounted Panda":
+            raise ValueError("Select Mounted Panda for LIBERO policy endpoints")
+        key = f"tcp-{port}"
+        if key not in self.models:
+            policy = self.connect_port(port)
+            try:
+                self._register(key, policy)
+            except Exception:
+                policy.close()
+                raise
+        if project is not None:
+            identity = self.models[key][1]
+            family = identity["family"] or identity["name"].removeprefix("ovlab-")
+            if family.replace("-", "_") not in projects[project]:
+                raise ValueError(f"Port {port} serves {identity['name']}. Choose its entry in Model to use it.")
+        self._select(key)
+
+    def _robot_changed(self):
+        # A snapshot can restore a robot outside the attached model's profile.
+        self._select("physics" if self.identity["remote"] and self.simulator.identity["robot"] != "Mounted Panda"
+                     else self.identity["id"])
+
+    def state(self):
+        mission = self.mission
+        return {"type": "state", "phase": self.phase, "session": str(self.run.run_id),
+                "scene": self.simulator.scene(), "assets": self.simulator.assets, "goals": self.simulator.goals,
+                "robots": self.simulator.robots, "speed": self.speed, "can_connect": self.connect_port is not None,
+                "registered": list(self.records.document["providers"].get("policies", {})),
+                "models": [entry[1] for entry in self.models.values()],
+                "waiting": bool(mission and mission.pending), "stepping": self.step_once,
+                "selected": self.selected, "policy": self.identity, "after_mission": self.after,
+                "snapshots": self.records.document["snapshots"], "snapshot": self.snapshot,
+                "live": mission.live() if mission else None,
+                "goal": mission.goal if mission else None,
+                "instruction": mission.instructions[-1].text if mission else None,
+                "pending": bool(mission and self.policy and mission.changes[-1]["effective_step"] is None),
+                "remaining": len(mission.remaining) if mission else 0,
+                "prediction": mission.chunks[-1] if mission and mission.chunks else None, "last": self.last}
+
+    def render(self):
+        frames, trajectory = self.simulator.render(self.mission.remaining if self.mission else np.empty((0, 0)))
+        if self.mission and self.records.video_encoder:
+            self.records.sample_video(self.mission, frames[0])
+        return frames, trajectory
+
+    def _save(self, label):
+        self.snapshot = self.records.snapshot(self.simulator.capture(), self.snapshot, label)
+
+    def _restore(self, snapshot):
+        previous = self.simulator.identity["robot"]
+        self.simulator.restore(self.records.load(snapshot))
+        if previous != self.simulator.identity["robot"]:
+            self._robot_changed()
+        self.snapshot = snapshot
+        self.selected = None
+
+    def _start(self, message):
+        limit = message.get("max_steps", 280)
+        if type(limit) is not int or not 1 <= limit <= 2000:
+            raise ValueError("Step limit must be an integer in 1–2000")
+        goal = message.get("goal")
+        if goal is not None and goal not in self.simulator.goals:
+            raise ValueError("Unknown goal")
+        index = len(self.records.document["missions"])
+        name = EpisodeId(f"m{index + 1:03d}")
+        event = user_instruction(name, message.get("text"))
+        context = EpisodeContext(self.run.run_id, TaskId("playground/interactive"), name, index,
+                                 self.run.seed, task_instruction(event))
+        mission = Mission(context, self.snapshot, self.simulator.scene(), limit, goal, [event])
+        if self.policy is not None:
+            closing = self.closing.get(self.policy)
+            if closing is not None:
+                if not closing.done():
+                    raise ValueError("The previous model request is still finishing")
+                self.closing.pop(self.policy).result()
+            self.policy.reset_episode(context)
+        self.mission = mission
+        self.phase = "RUNNING"
+
+    def _finish(self, outcome, source=None):
+        mission = self.mission
+        live = mission.live()
+        trace = mission.trace(outcome, source)
+        self.phase = "EDIT"
+        self.step_once = False
+        self.mission = None
+        try:
+            if self.policy is not None:
+                if self.worker and mission.pending:
+                    # The policy worker is serial. Never close an episode
+                    # concurrently with its last RPC or block the editor on it.
+                    self.closing[self.policy] = self.worker.submit(self.policy.end_episode, mission.context)
+                else:
+                    self.policy.end_episode(mission.context)
+        finally:
+            self._save(f"{mission.context.episode_id} · {outcome}")
+            metrics = {**live, "outcome": outcome, "success_source": source,
+                       "success": outcome == "success" if source else None,
+                       "episode": {item.metric_id: {"version": item.metric_version, "status": item.status.value,
+                                                   "value": plain(item.value), "unit": item.unit, "reason": item.reason}
+                                   for item in self.evaluate(trace)}}
+            self.last = self.records.save(mission, metrics, self.snapshot)
+            if self.after == "reset_to_snapshot":
+                self._restore(mission.start_snapshot)
+
+    def advance(self):
+        mission = self.mission
+        if not mission:
+            raise ValueError("No active mission")
+        try:
+            if not mission.advance(self.simulator, self.policy, self.worker):
+                return False
+            self.step_once = False
+            success = mission.goal and self.simulator.achieved(mission.goal)
+        except Exception:
+            self._finish("error")
+            raise
+        if success:
+            self._finish("success", "predicate")
+        elif len(mission.steps) == mission.limit:
+            self._finish("timeout", "predicate" if mission.goal else None)
+        return True
+
+    def command(self, message):
+        if not isinstance(message, dict) or not isinstance(message.get("type"), str):
+            raise ValueError("Expected a Playground command")
+        op = message["type"]
+        if op == "camera.orbit":
+            self.simulator.orbit(coordinate(message.get("azimuth"), -360, 360),
+                                 coordinate(message.get("elevation"), -88, -8),
+                                 coordinate(message.get("distance"), 0.6, 3.2))
+        elif op == "pick":
+            self.selected = self.simulator.pick(coordinate(message.get("x"), 0, 1),
+                                                coordinate(message.get("y"), 0, 1))
+        elif op == "engine.speed":
+            if message.get("speed") not in ("1", "2", "max"):
+                raise ValueError("Choose 1×, 2× or maximum speed")
+            self.speed = message["speed"]
+        elif op == "session.set":
+            if message.get("after_mission") not in ("reset_to_snapshot", "keep_state"):
+                raise ValueError("Unknown reset mode")
+            self.after = message["after_mission"]
+        elif self.phase == "EDIT":
+            if op == "model.select":
+                self._select(message.get("id"))
+            elif op == "model.connect":
+                self._connect(message.get("port"), message.get("project"))
+            elif op == "robot.select":
+                name = message.get("name")
+                if name not in self.simulator.robots:
+                    raise ValueError("Choose an available robot")
+                if name != self.simulator.identity["robot"]:
+                    self.simulator.select_robot(name)
+                    self._robot_changed()
+                    self.selected = None
+                    self._save(name)
+            elif op == "robot.jog":
+                axis, direction = message.get("axis"), message.get("direction")
+                if type(axis) is not int or axis not in (0, 1, 2, 6) or type(direction) is not int or direction not in (-1, 1):
+                    raise ValueError("Choose a robot axis and a direction")
+                command = np.zeros(7, dtype=np.float32)
+                command[axis] = direction * (1 if axis == 6 else 0.4)
+                before = self.simulator.capture()
+                try:
+                    for _ in range(8 if axis == 6 else 3):
+                        self.simulator.advance(command)
+                    self.simulator.sample_sensors()
+                except Exception:
+                    self.simulator.restore(before)
+                    raise
+                self._save("Gripper" if axis == 6 else "Jog " + "XYZ"[axis])
+            elif op in ("scene.add", "scene.update", "scene.remove"):
+                self.selected = self.simulator.edit(op, message)
+                self._save(op.split(".")[1].capitalize() + " object")
+            elif op == "snapshot.save":
+                self._save("Manual save")
+            elif op == "snapshot.restore":
+                self._restore(message.get("id"))
+            elif op == "mission.start":
+                self._start(message)
+            else:
+                raise ValueError("Command requires an active mission or is unknown")
+        elif op == "mission.pause" and self.phase == "RUNNING":
+            self.phase = "PAUSED"
+        elif op == "mission.resume" and self.phase == "PAUSED":
+            self.step_once = False
+            self.phase = "RUNNING"
+        elif op == "mission.step" and self.phase == "PAUSED":
+            self.step_once = not self.advance()
+        elif op == "mission.stop":
+            self._finish("stopped")
+        elif op == "mission.verdict" and type(message.get("success")) is bool:
+            self._finish("success" if message["success"] else "failure", "operator")
+        elif op == "mission.update_instruction":
+            if not self.identity["dynamic"]:
+                raise ValueError("This policy accepts instructions only at mission start")
+            self.mission.revise(message.get("text"), message.get("flush", False))
+        else:
+            raise ValueError(f"Command unavailable in {self.phase}")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .cli_commands import data, evaluation, extensions, reporting, system, training, workflows
+from .cli_commands import data, evaluation, extensions, playground, reporting, system, training, workflows
 from .command_protocol import CommandResult
 
 
@@ -30,6 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--debug", action="store_true", help="include a traceback for unexpected failures")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     system.register(commands)
+    playground.register(commands)
     extensions.register(commands)
     workflows.register_experiment(commands)
     evaluation.register(commands)
