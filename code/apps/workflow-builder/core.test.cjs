@@ -207,6 +207,29 @@ test('partial plugin defaults require explicit scenario composition', () => {
 });
 
 
+test('an unfinished evaluation keeps its policy editable and fails validation until a benchmark is selected', () => {
+  const document = preset('openvla-eval.yaml');
+  delete document.config.evaluate.patch.components.benchmark;
+  delete document.config.evaluate.component_patches.benchmark;
+  const entry = C.resolve(C.flatten(document)[0], 'evaluate', catalog);
+  assert.equal(entry.components.policy.type, 'openvla_lora_merged');
+  assert.equal(entry.components.benchmark, undefined);
+  assert.ok(errors(document).some(issue => issue.needsBenchmark));
+});
+
+test('indexed tasks are scoped to the benchmark provider and preserve nonconsecutive IDs', () => {
+  const next = C.clone(catalog), document = preset('openvla-eval.yaml');
+  const benchmark = C.resolve(C.flatten(document)[0], 'evaluate', next).components.benchmark;
+  const suite = benchmark.settings.suite;
+  next.benchmark_tasks[benchmark.provider][suite] = {0: 'First', 17: 'Second'};
+  next.benchmark_tasks.other = {[suite]: {1: 'Unrelated'}};
+  const indices = 'config.evaluate.component_patches.benchmark.settings.task_indices';
+  C.set(document, indices, [17]);
+  assert.ok(!C.analyze(document, next).issues.some(issue => issue.severity === 'error'));
+  C.set(document, indices, [1]);
+  assert.ok(C.analyze(document, next).issues.some(issue => issue.message.includes('Task indices')));
+});
+
 test('benchmark execution profiles are optional and owned by the selected provider', () => {
   const next = C.clone(catalog), document = preset('openvla-eval.yaml');
   const entry = C.resolve(C.flatten(document)[0], 'evaluate', next);

@@ -107,7 +107,7 @@ def _build_catalog(root, environment, *, private, live=False):
     registry = registry_document(root)
     catalog = {
         "version": 2, "private": private, "training": [], "evaluation": [], "workflows": [],
-        "components": {}, "tasks": {}, "excluded": [], "reports": [], "slots": {},
+        "components": {}, "tasks": {}, "benchmark_tasks": {}, "excluded": [], "reports": [], "slots": {},
         "plugins": registry["plugins"], "benchmarks": registry["benchmarks"],
         "execution": {"default_workers": _DEFAULT_WORKERS, "max_workers": _MAX_WORKERS},
     }
@@ -213,6 +213,9 @@ def _build_catalog(root, environment, *, private, live=False):
                 continue
             path = _input(project_root, declaration["path"])
             table = json.loads(path.read_text(encoding="utf-8"))
+            indexed = (provider["kind"] == "benchmark" and
+                       provider["authoring"].get("task_selection", {}).get("format") == "indices")
+            groups = {}
             for row in table[declaration["collection"]]:
                 group, label = row[declaration["group_by"]], row[declaration["label"]]
                 if not isinstance(group, str) or not isinstance(label, str):
@@ -220,6 +223,16 @@ def _build_catalog(root, environment, *, private, live=False):
                 labels = catalog["tasks"].setdefault(group, [])
                 if label not in labels:
                     labels.append(label)
+                if indexed:
+                    # Evaluation indices belong to a provider, independently of training group names.
+                    tasks = groups.setdefault(group, {})
+                    index = row.get("index", len(tasks))
+                    if type(index) is not int or index < 0 or index in tasks:
+                        raise ValueError("benchmark task indices must be unique non-negative integers per suite")
+                    instruction = row.get("instruction")
+                    tasks[index] = instruction if isinstance(instruction, str) and instruction.strip() else label
+            if groups:
+                catalog["benchmark_tasks"][f"plugin:benchmark:{project}/{name}"] = groups
     return catalog
 
 

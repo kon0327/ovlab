@@ -100,6 +100,7 @@ def empty_page(browser):
 QUIC = 'plugin://openvla-quic/policy/default.yaml'
 LORA = 'plugin://openvla/policy/lora.yaml'
 DEMO = 'examples/experiments/plugin-pipeline-smoke.yaml'
+LIBERO = 'plugin://libero/benchmark/default.yaml'
 
 
 @pytest.fixture
@@ -150,6 +151,7 @@ def test_new_model_unlocks_only_registered_capabilities(empty_page, tmp_path):
     assert 'config' not in document(page)
     page.click('[data-choose-model="plugin://openvla/policy/default.yaml"]')
     assert page.locator('[data-adapter]').count() == 0
+    page.select_option('#blocks [data-new-benchmark]', LIBERO)
     assert len(export_plan(page, tmp_path)['steps']) == 1
     assert page.locator('#blocks [data-quant] option').all_text_contents() == ['Unquantized', '8-bit', '4-bit']
     page.select_option('#blocks [data-model]', LORA)
@@ -168,6 +170,117 @@ def test_new_model_unlocks_only_registered_capabilities(empty_page, tmp_path):
     assert page.locator('#blocks [data-adapter] option').all_text_contents() == ['Train new · QuIC']
     assert page.locator('#blocks .fixed-precision').is_visible()
     assert [row['phase'] for row in export_plan(page, tmp_path)['steps']] == ['train', 'evaluate']
+
+
+def test_new_benchmark_requires_explicit_selection_and_restores_drafts(empty_page, tmp_path):
+    page = empty_page
+    page.select_option('#blocks [data-new-model]', 'plugin://openvla-oft/policy/default.yaml')
+    pending = document(page)
+    assert not pending['config']['evaluate']['patch']['components'].get('benchmark')
+    assert page.locator('#blocks [data-new-benchmark]').input_value() == ''
+    assert page.locator('#blocks [data-choose-suite]').count() == 1
+    assert page.locator('[data-suite], [data-tasks], [data-observation]').count() == 0
+    assert page.locator('#export').is_disabled()
+    page.reload()
+    page.locator('.benchmark-block .block-handle').click(button='right')
+    page.get_by_role('menuitem', name='Choose benchmark').click()
+    assert page.locator('#inspector h2').inner_text() == 'Choose benchmark'
+    page.click(f'#inspector .catalog-model[data-choose-benchmark="{LIBERO}"]')
+    assert page.locator('#inspector h2').inner_text() == 'Benchmark settings'
+    assert page.locator('#blocks [data-observation]').input_value() != '-2'
+    assert len(export_plan(page, tmp_path)['steps']) == 1
+    page.click('#undo')
+    assert document(page) == pending
+    assert page.locator('#export').is_disabled()
+    page.click('#redo')
+    assert page.locator('#blocks [data-suite]').input_value() == 'libero_10'
+
+
+def test_benchmark_suites_respect_all_model_bindings(empty_page):
+    page = empty_page
+    page.select_option('#blocks [data-new-model]', QUIC)
+    page.click('#blocks [data-choose-suite="libero_goal"]')
+    page.click('#compare')
+    page.select_option('#blocks [data-new-model]', LORA)
+    assert page.locator('#export').is_disabled()
+    assert 'requires LIBERO-10' in page.locator('#issues').inner_text()
+    assert page.locator('#blocks [data-suite] option:enabled').count() == 1
+    page.select_option('#blocks [data-suite]', 'libero_10')
+    assert page.locator('#blocks [data-suite]').is_disabled()
+    assert page.locator('#export').is_enabled()
+    page.locator('.model-block').last.locator('[data-remove-model]').click()
+    assert page.locator('#blocks [data-suite] option').count() == 4
+
+
+def test_benchmark_observation_supports_a_new_oft_comparison(page, tmp_path):
+    page.click('#compare')
+    page.select_option('#blocks [data-new-model]', 'plugin://openvla-oft/policy/default.yaml')
+    assert page.locator('#blocks .observation-title').inner_text() == 'Observation by model'
+    edit(page, '#blocks [data-tasks]', '0,1')
+    plan = export_plan(page, tmp_path)
+    profiles = []
+    for row in plan['nodes']:
+        if 'evaluate' in row['execute']:
+            benchmark = row['configuration']['evaluate']['component_documents']['benchmark']
+            settings = benchmark['document']['settings']
+            assert settings['task_indices'] == [0, 1]
+            profiles.append(settings['observation']['profile'])
+    assert profiles == ['primary_rgb', 'native_oft']
+
+
+def test_benchmark_suite_shortcuts_and_renderer_keep_the_plan_valid(empty_page, tmp_path):
+    page = empty_page
+    page.select_option('#blocks [data-new-model]', 'plugin://openvla/policy/default.yaml')
+    page.click('#blocks [data-choose-suite="libero_spatial"]')
+    assert page.locator('#blocks [data-suite]').input_value() == 'libero_spatial'
+    page.click('#inspector .benchmark-advanced summary')
+    page.select_option('#inspector [data-renderer]', 'egl')
+    assert page.locator('#blocks [data-renderer]').input_value() == 'egl'
+    edit(page, '#blocks [data-tasks]', '10')
+    assert page.locator('#export').is_disabled()
+    edit(page, '#blocks [data-tasks]', '2,5')
+    for suite in ('libero_spatial', 'libero_object', 'libero_goal', 'libero_10'):
+        page.select_option('#blocks [data-suite]', suite)
+        plan = export_plan(page, tmp_path)
+        evaluation = plan['nodes'][0]['configuration']['evaluate']
+        settings = evaluation['component_documents']['benchmark']['document']['settings']
+        assert settings['suite'] == suite
+        assert settings['task_indices'] == ([2, 5] if suite == 'libero_spatial' else [0])
+    page.select_option('#blocks [data-component-ref=benchmark]', 'ovlab://benchmarks/mock.yaml')
+    assert 'renderer' not in document(page)['config']['evaluate']['patch'].get('deployment', {})
+
+
+def test_named_benchmark_tasks_and_suite_are_shared_across_models(page, tmp_path):
+    page.click('#compare')
+    page.select_option('#blocks [data-new-model]', QUIC)
+    page.click('.benchmark-block .block-handle')
+    assert page.locator('#blocks [data-suite] option').count() == 4
+    page.select_option('#inspector [data-suite]', 'libero_goal')
+    page.click('#blocks .task-chooser summary')
+    assert 'open the middle drawer' in page.locator('#blocks .benchmark-task-list').inner_text()
+    page.locator('#blocks [data-benchmark-task="2"]').check()
+    assert page.locator('#blocks .benchmark-task-list').is_visible()
+    assert page.locator('#inspector [data-tasks]').input_value() == '0,2'
+    edit(page, '#inspector [data-number="rollouts_per_task"]', 3)
+    assert '12 total' in page.locator('#blocks .episode-count').inner_text()
+    plan = export_plan(page, tmp_path)
+    evaluations = [row['configuration']['evaluate'] for row in plan['nodes'] if 'evaluate' in row['execute']]
+    assert len(evaluations) == 2
+    for evaluation in evaluations:
+        settings = evaluation['component_documents']['benchmark']['document']['settings']
+        assert settings['suite'] == 'libero_goal'
+        assert settings['task_indices'] == [0, 2]
+        assert evaluation['compatibility']['episodes'] == 6
+    page.click('#blocks [data-choose-tasks="all"]')
+    assert page.locator('#inspector [data-tasks]').input_value() == 'all'
+    page.click('#blocks [data-choose-tasks="0"]')
+    assert page.locator('#inspector [data-tasks]').input_value() == '0'
+    page.select_option('#blocks [data-component-ref=benchmark]', 'ovlab://benchmarks/mock.yaml')
+    assert page.locator('[data-suite], [data-tasks], [data-renderer], [data-observation]').count() == 0
+    for branch in document(page)['children']:
+        assert 'benchmark' not in branch['config']['evaluate'].get('component_patches', {})
+    page.click('#undo')
+    assert page.locator('#blocks [data-suite]').input_value() == 'libero_goal'
 
 
 def test_comparison_picker_is_transient_and_preserves_the_benchmark(page, tmp_path):
@@ -812,6 +925,7 @@ def test_pages_preview_exports_yaml_without_a_local_backend(browser, tmp_path):
             assert page.locator('#run').is_disabled()
             assert page.locator('#export').is_disabled()
             page.select_option('#blocks [data-new-model]', QUIC)
+            page.click(f'#blocks .catalog-model[data-choose-benchmark="{LIBERO}"]')
             plan = export_plan(page, tmp_path)
             assert [step['phase'] for step in plan['steps']] == ['train', 'evaluate']
             assert not errors

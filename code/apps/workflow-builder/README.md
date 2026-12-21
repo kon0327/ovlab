@@ -48,6 +48,27 @@ restore the saved workflow. Choose **New** to start over, then click the dashed
 **Choose model** field or a card in **Available models**. You can also load a
 complete example from the workspace sidebar.
 
+After choosing the first model, use **Choose benchmark** or select a suite
+directly on the benchmark card. The same picker is available from the
+right-click menu. The draft stays editable while the benchmark is empty.
+Select a benchmark to enable YAML export and run planning.
+
+**Choose by name** lists the tasks supplied by the selected benchmark.
+You can also enter comma-separated indices or use **Select all**. Providers
+with opaque task IDs get a separate text field. The episode count combines
+the task selection, rollouts per task and number of models. Expand
+**Execution & reporting** for the provider's renderers, metrics and report.
+
+The public catalog offers LIBERO-10, LIBERO-Spatial, LIBERO-Object and
+LIBERO-Goal. Merged LoRA and OFT require LIBERO-10. Comparisons show suites supported by
+every model. Changing suites resets a partial selection to the first task.
+A selection of all tasks carries over. Changing the evaluation suite leaves
+the training dataset unchanged.
+
+When policies require different camera inputs, **Observation by model**
+lists each profile. QuIC uses the primary camera and OFT uses the primary
+and wrist cameras. The suite, tasks, seed and rollout count remain shared.
+
 Studio reads adapter methods and inference precision from the selected
 provider. The OpenVLA LoRA policy can use merged weights or train an adapter.
 QuIC requires an adapter and defaults to training one. The local server also
@@ -96,7 +117,7 @@ cp -n examples/targets/cpu.yaml configs/targets/
 ./ovlab editor --serve
 ```
 
-Choose the example policy, select **cpu** and open **Run**. To exercise
+Choose the example policy and benchmark, select **cpu** and open **Run**. To exercise
 grouped reporting with two copies, right-click the model and choose
 **Duplicate model** before opening **Run**.
 
