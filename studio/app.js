@@ -15,8 +15,9 @@
   let workflow, selected = '', inspected = null, view = 'blocks', zoom = 1, analysis, sourceDirty = false, toastTimer;
   let advancedDraft = null, advancedError = '', restored = false, storageAvailable = true;
   const history = [], future = [];
-  const blank = () => ({schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'new-experiment', name: 'New experiment', reporting: {config: catalog.reports?.[0]?.ref || ''}, execution: {max_workers: 1}, children: []});
-  const defaultPreset = catalog.workflows.find(item => C.flatten(item.document).some(node => (node.node.execute || []).includes('train'))) || catalog.workflows[0];
+  const workflowReport = catalog.reports?.find(row => row.ref.endsWith('/workflow.yaml'))?.ref ||
+    catalog.reports?.[0]?.ref || catalog.workflows[0]?.document.reporting?.config;
+  const blank = () => ({schema_version: 'ovlab.experiment/v1', kind: 'workflow', id: 'new-experiment', name: 'New experiment', reporting: {config: workflowReport}, execution: {max_workers: 1}, children: []});
   function phaseConfiguration(state, phase) {
     const keys = phase === 'train' ? ['profile', 'patch'] : ['profile', 'patch', 'component_patches', 'checkpoint_from', 'checkpoint'];
     return Object.fromEntries(keys.filter(key => own(state, key)).map(key => [key, C.clone(state[key])]));
@@ -30,7 +31,7 @@
     const choices = referenceConfigurations('evaluate');
     return choices.find(item => C.bindingCompatible(trained, item.resolved)) || choices.find(item => item.resolved.components.policy?.type === 'mock') || choices[0];
   }
-  workflow = C.clone(defaultPreset?.document || blank());
+  workflow = blank();
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
     if (saved?.version === 1 && C.analyze(C.guard(saved.document), catalog).entries.length) {
@@ -43,7 +44,7 @@
 
   function toast(message) { clearTimeout(toastTimer); $('#toast').textContent = message; $('#toast').hidden = false; toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 4200); }
   const hasDraft = () => sourceDirty || advancedDraft !== null;
-  function snapshot() { return {document: C.clone(workflow), selected, inspected, source: sourceDirty ? $('#yaml-source').value : null, advanced: advancedDraft ? C.clone(advancedDraft) : null}; }
+  function snapshot() { return {document: C.clone(workflow), selected, inspected: inspected === 'picker' ? null : inspected, source: sourceDirty ? $('#yaml-source').value : null, advanced: advancedDraft ? C.clone(advancedDraft) : null}; }
   function restore(state) {
     workflow = state.document; selected = state.selected; inspected = state.inspected; sourceDirty = typeof state.source === 'string';
     if (sourceDirty) $('#yaml-source').value = state.source;
@@ -297,8 +298,10 @@
     status.innerHTML = errors.length ? `${errors.length} ${errors.length === 1 ? 'error' : 'errors'}` : warnings.length ? `${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'}` : `${icon('check')}Browser checks passed`;
     status.setAttribute('aria-label', errors.length ? `${errors.length} configuration errors. Show checks.` : warnings.length ? `${warnings.length} configuration warnings. Show checks.` : 'Browser checks passed. Show checks.');
     window.OVLABStudioDOM.render($('#issues'), analysis.issues.map(issue => `<div class="issue-row ${issue.severity}"><span class="issue-icon" aria-hidden="true">${issue.severity === 'error' ? '!' : issue.severity === 'warning' ? '!' : 'i'}</span><span><button class="issue-node" data-select="${esc(issue.path)}">${esc(issue.path || '<root>')}</button> · ${esc(issue.message)}${issue.fix ? `<button class="text-button issue-fix" data-fix="${esc(issue.fix)}" data-fix-path="${esc(issue.path)}" ${hasDraft() ? 'disabled' : ''}>Evaluate only children</button>` : ''}</span></div>`).join(''));
-    $('#export').disabled = !!errors.length || hasDraft();
-    $('#export').title = errors.length ? 'Resolve errors before exporting.' : hasDraft() ? 'Apply or discard your editor draft first.' : 'Download a CLI-compatible workflow YAML';
+    const choosing = inspected === 'picker' || !analysis.phaseCount;
+    status.hidden = choosing && !errors.length && !warnings.length;
+    $('#export').disabled = !!errors.length || hasDraft() || choosing;
+    $('#export').title = choosing ? 'Choose a model or configure a phase before exporting.' : errors.length ? 'Resolve errors before exporting.' : hasDraft() ? 'Apply or discard your editor draft first.' : 'Download a CLI-compatible workflow YAML';
   }
   function renderDraftState() {
     const pending = hasDraft(), owned = advancedDraft?.path === selected;
@@ -360,6 +363,7 @@
     $('#copy-command').textContent = `ovlab run experiments/workflows/${workflow.id}.yaml${target} --plan`;
     const list = B.project(workflow, catalog);
     if (!list && view === 'blocks') view = 'builder';
+    if (inspected === 'picker' && view !== 'blocks') inspected = null;
     if ((view === 'builder' || !list) && inspected) inspected = inspected === 'target' ? null : 'node';
     if (inspected === 'benchmark' && list?.length) selected = list[0].wire;
     if (!analysis.entries.some(item => item.path === selected) ||
@@ -394,8 +398,10 @@
   }
   function select(path, kind = 'node') {
     if (path === selected && kind === inspected) { revealSelected(); return; }
+    const pickerChanged = inspected === 'picker' || kind === 'picker';
     selected = path;
     inspected = kind;
+    if (pickerChanged) { renderIssues(); run.sync(); }
     // Keep active inputs and pointer capture on the canvas intact while selecting.
     renderOutline();
     if (view === 'blocks') blocks.highlight(kind, path);
@@ -464,15 +470,12 @@
       menu.append(button);
     }
     if (view === 'blocks') {
-      const cards = [...document.querySelectorAll('#blocks .model-block')];
+      const cards = [...document.querySelectorAll('#blocks .model-block[data-index]')];
       const index = cards.findIndex(card => card.querySelector('[data-select]').dataset.select === path);
-      if (cards.length) {
-        const source = index < 0 ? cards.length - 1 : index;
-        heading('Compare with model ' + (source + 1));
-        item('Add model', icon('copy'), () => blocks.addModel(source));
-      } else if (blocks.starter) {
-        heading('Model and benchmark');
-        item('Add model', icon('plus'), () => blocks.addModel());
+      if (blocks.canStart || cards.length) {
+        heading(cards.length ? 'Model comparison' : 'Model and benchmark');
+        item('Add model', icon('plus'), blocks.startModel);
+        if (index >= 0) item('Duplicate model ' + (index + 1), icon('copy'), () => blocks.duplicateModel(index));
       }
     }
     heading('Add child to ' + (path || workflow.id));
@@ -799,7 +802,7 @@
   const endPan = () => { pan = null; canvasArea.classList.remove('is-panning'); };
   canvasArea.addEventListener('pointerup', endPan); canvasArea.addEventListener('pointercancel', endPan); canvasArea.addEventListener('lostpointercapture', endPan);
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !event.target.closest('input, textarea, select, dialog')) clearSelection();
+    if (event.key === 'Escape' && !event.defaultPrevented && (event.target.matches('[data-new-model]') || !event.target.closest('input, textarea, select, dialog'))) clearSelection();
     if (!(event.ctrlKey || event.metaKey)) return;
     if (event.key.toLowerCase() === 's') { event.preventDefault(); if (hasDraft()) { toast('Apply or discard the editor draft before exporting.'); openDraft(); } else if ($('#export').disabled) toast('Resolve configuration errors before exporting.'); else $('#export').click(); }
     if (event.key.toLowerCase() === 'z' && !event.target.matches('input,textarea,select')) { event.preventDefault(); undo(event.shiftKey); }
@@ -814,6 +817,6 @@
   window.OVLABStudio = {getDocument: () => C.clone(workflow), getAnalysis: () => C.analyze(workflow, catalog), load: document => replaceWorkflow(document, 'Workflow loaded.')};
   const current = () => workflow;
   const run = live.mount({esc, current, render, hasDraft, confirmAction});
-  const blocks = B.mount({catalog, current, change, esc, toast, select, replaceWorkflow, run, hasDraft});
+  const blocks = B.mount({catalog, current, change, esc, toast, select, run, hasDraft});
   render(); persist(); requestAnimationFrame(() => fitCanvas(false));
 })();

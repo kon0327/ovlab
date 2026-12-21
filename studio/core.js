@@ -254,7 +254,7 @@
       pending.delete(key);
       for (const dependencies of pending.values()) dependencies.delete(key);
     }
-    if (!tasks.size) issue('warning', '', 'No phases execute yet. Add a training or evaluation node.');
+    if (!tasks.size && (entries.length > 1 || root.config)) issue('warning', '', 'No phases execute yet. Add a training or evaluation node.');
     const plan = catalog.workflows.find(item => sameDocument(item.document, root))?.plan;
     if (plan) {
       if (!sameDocument(plan.steps, rows.map(row => ({node: row.path, phase: row.phase})))) issue('error', '', 'The preview differs from the verified plan. Refresh the catalog.');

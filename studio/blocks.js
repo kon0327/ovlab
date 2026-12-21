@@ -67,14 +67,34 @@
     }
   }
 
-  function mount({catalog, current, change, esc, toast, select, replaceWorkflow, run, hasDraft}) {
+  function mount({catalog, current, change, esc, toast, select, run, hasDraft}) {
     const $ = sel => document.querySelector(sel);
     const host = $('#blocks'), session = global.OVLABRun.state;
-    const modelOptions = catalog.components.policy.filter(row => C.pluginForPolicy(catalog, row.document));
     const observationPath = 'component_patches.benchmark.settings.observation';
     const recipes = catalog.workflows.map(row => row.document).filter(doc => doc.config?.evaluate);
     const starter = recipes.find(doc => project(doc, catalog)?.[0]?.path === '');
     const observations = recipes.map(doc => C.get(doc.config.evaluate, observationPath)).filter(row => row?.profile);
+    // Labels are presentation only. The registry supplies the policies and all capabilities.
+    const labels = {openvla: 'OpenVLA', lora: 'LoRA', openvla_oft: 'OpenVLA-OFT', openvla_quic: 'OpenVLA QuIC', quic: 'QuIC'};
+    const readable = name => C.own(labels, name) ? labels[name] : name.replace(/_/g, ' ');
+    const precision = mode => mode === 'none' ? 'Unquantized' : mode.replace(/^(\d+)bit$/, '$1-bit');
+    const modelOptions = catalog.components.policy.flatMap(row => {
+      const plugin = C.pluginForPolicy(catalog, row.document);
+      if (!plugin?.deployment?.profile) return [];
+      const profiles = catalog.evaluation.filter(item => item.document.deployment?.profile === plugin.deployment.profile);
+      const profile = profiles.find(item => item.document.components?.policy === row.ref) || profiles[0];
+      if (!profile) return [];
+      const slots = catalog.slots?.[plugin.provider_ref] || {};
+      const family = readable(plugin.family || row.document.type);
+      const label = plugin.family === 'lora' && plugin.project ? readable(plugin.project) + ' · ' + family : family;
+      const template = recipes.find(doc => {
+        const evaluation = doc.config.evaluate;
+        return evaluation.profile === profile.ref &&
+          (evaluation.patch?.components?.policy || profile.document.components.policy) === row.ref;
+      });
+      const checkpoint = template?.config.evaluate.component_patches?.policy?.settings?.checkpoint_id || row.document.settings?.checkpoint_id;
+      return [{ref: row.ref, label, profile, plugin, slots, checkpoint, template}];
+    });
     // Restoring an inherited value must also restore its source in the resolved plan.
     function componentValue(model, path, value) {
       const [, kind, ...field] = path.split('.');
@@ -88,45 +108,84 @@
     const field = (label, content) => `<label class="block-field">${esc(label)}${content}</label>`;
     const heading = (name, title) => `<div class="block-handle" role="button" tabindex="0" aria-controls="inspector" aria-haspopup="menu"><span>${esc(name)}</span><strong>${esc(title)}</strong></div>`;
     const number = (label, path, value, min = 1) => field(label, `<input type="number" step="1" min="${min}" value="${esc(value)}" data-number="${path}">`);
+    function modelSelect(selected) {
+      const choices = modelOptions.map(row => option(row.ref, row.label, selected)).join('');
+      return selected ? field('Model', `<select data-model>${choices}</select>`) :
+        `<label class="block-field model-picker"><svg aria-hidden="true"><use href="#i-plus"/></svg>
+          <select aria-label="Choose model" data-model data-new-model><option value="" selected disabled>Choose model</option>${choices}</select></label>`;
+    }
+    function modelCatalog() {
+      return `<div class="model-catalog">${modelOptions.map(row => {
+        const modes = (row.slots.quantization || []).map(precision);
+        const methods = (row.slots.adapters || []).map(readable);
+        const tags = [...methods.map(m => m + ' adapter'), ...modes];
+        if (row.plugin.capabilities?.observation?.proprioception?.required) tags.push('Needs proprioception');
+        return `<button class="catalog-model" data-choose-model="${esc(row.ref)}">
+          <strong>${esc(row.label)}<svg aria-hidden="true"><use href="#i-chevron"/></svg></strong>
+          <small>${esc(row.checkpoint || row.ref)}</small>
+          <span>${tags.map(tag => `<span>${esc(tag)}</span>`).join('')}</span></button>`;
+      }).join('')}</div>`;
+    }
+    function pickerCard() {
+      return `<article class="block model-block" data-block="picker">
+        ${heading('Model ' + (models.length + 1), models.length ? 'Compare models' : 'New model')}
+        ${modelSelect()}
+        <p>Adapter and precision options appear after selection.</p>
+        <div class="block-actions"><button class="text-button" data-select="">Settings</button>
+        ${models.length ? '<button class="text-button" data-clear-selection>Cancel</button>' : ''}</div></article>`;
+    }
+    function slot(content, optional = false) {
+      return `<div class="model-slot${optional ? ' optional' : ''}">${content}</div>`;
+    }
     function modelFields(model) {
       const {resolved, slots, training, config} = model;
-      const policy = resolved.components.policy, settings = policy.settings;
-      const selected = resolved.document.components.policy;
-      const choices = modelOptions.map(row => {
-        const plugin = C.pluginForPolicy(catalog, row.document);
-        return option(row.ref, plugin?.family || row.document.type, selected);
-      }).join('');
-      const modes = slots.quantization || [];
-      let content = field('Policy', `<select data-model>${choices}</select>`);
-      if (settings.checkpoint_id && !config.checkpoint) content += field('Base checkpoint', `<input data-base ${training ? 'readonly' : ''} value="${esc(training?.document?.model.base_checkpoint || settings.checkpoint_id)}">`);
+      const settings = resolved.components.policy.settings;
+      let base = modelSelect(resolved.document.components.policy);
+      if (settings.checkpoint_id && !config.checkpoint) base += field('Base checkpoint', `<input data-base ${training ? 'readonly' : ''} value="${esc(training?.document?.model.base_checkpoint || settings.checkpoint_id)}">`);
+      let content = slot(base);
       if (slots.adapters?.length) {
         const active = training ? 'train' : config.checkpoint || 'profile';
-        const checkpoints = new Map(session.checkpoints.filter(row => !row.method || slots.adapters.includes(row.method))
+        const checkpoints = new Map(session.checkpoints.filter(row => slots.adapters.includes(row.method))
           .map(row => [row.checkpoint_id, [row.base, row.checkpoint_id].filter(Boolean).join(' · ')]));
         if (config.checkpoint && !checkpoints.has(config.checkpoint)) checkpoints.set(config.checkpoint, config.checkpoint);
-        content += field('Adapter', `<select data-adapter>${option('profile', 'From policy', active)}${option('train', 'Train new · ' + slots.adapters.join(', '), active)}
-          ${[...checkpoints].map(([id, label]) => option(id, label, active)).join('')}</select>`);
-        if (config.checkpoint) content += `<p>${esc(config.checkpoint)}</p>`;
+        const required = resolved.plugin.capabilities?.checkpoint_binding?.adapter_identity;
+        const train = training || trainingConfig(resolved);
+        const bundled = resolved.plugin.capabilities?.checkpoints?.artifact_forms?.includes('merged_full_weights');
+        const choices = [
+          !required || active === 'profile' ? option('profile', bundled ? 'Use merged weights' : 'From policy', active) : '',
+          train ? option('train', 'Train new · ' + readable(C.trainingMethod(train.document.training)), active) : '',
+          ...[...checkpoints].map(([id, label]) => option(id, label, active))
+        ].filter(Boolean);
+        let adapterFields = field('Adapter', `<select data-adapter>${choices.join('')}</select>`);
+        if (config.checkpoint) adapterFields += `<p>${esc(config.checkpoint)}</p>`;
         if (training) {
-          content += `<p>Training data · ${esc(training.document.dataset.ref)}</p>`;
-          content += number('Optimizer steps', 'train', training.document.training.max_steps);
-          if (slots.gpu_counts?.length) content += field('Training GPUs', `<select data-training-gpus>${slots.gpu_counts.map(n => option(n, n, training.document.resources?.gpu_count)).join('')}</select>`);
+          adapterFields += `<p>Training data · ${esc(training.document.dataset.ref)}</p>`;
+          adapterFields += number('Optimizer steps', 'train', training.document.training.max_steps);
+          if (slots.gpu_counts?.length) adapterFields += field('Training GPUs', `<select data-training-gpus>${slots.gpu_counts.map(n => option(n, n, training.document.resources?.gpu_count)).join('')}</select>`);
         }
+        content += slot(adapterFields, active === 'profile');
       }
-      if (modes.length) content += field('Inference quantization', `<select data-quant>${modes.map(mode => option(mode, mode, settings.runtime?.quantization)).join('')}</select>`);
+      const modes = slots.quantization || [], mode = settings.runtime?.quantization;
+      if (modes.length === 1 && modes[0] === mode) {
+        content += '<p class="fixed-precision">Inference · ' + esc(precision(mode)) + ' only</p>';
+      } else if (modes.length) {
+        content += slot(field('Inference quantization', `<select data-quant>${modes.map(m => option(m, precision(m), mode)).join('')}</select>`), mode === 'none');
+      }
       return content;
     }
     function modelCard(model, index) {
       const {wire, training, slots} = model, modes = slots.quantization || [];
       let content = modelFields(model);
       if (modes.length > 1 && !training && models.length === 1) {
-        content += `<details class="sweep"><summary>Compare precision</summary>${modes.map(mode => `<label><input type="checkbox" checked value="${esc(mode)}"> ${esc(mode)}</label>`).join('')}<button class="text-button" data-sweep>Create variants</button></details>`;
+        content += `<details class="sweep"><summary>Compare precision</summary>${modes.map(mode => `<label><input type="checkbox" checked value="${esc(mode)}"> ${esc(precision(mode))}</label>`).join('')}<button class="text-button" data-sweep>Create variants</button></details>`;
       }
       const result = session.compatibility[wire], issue = failure(model);
+      const phase = training ? 'Train → evaluate' : 'Evaluate';
+      const title = model.path && model.node.name && !/^Model \d+$/.test(model.node.name) ? model.node.name : phase;
       const message = issue || (result ? (result.status === 'template' ? 'Template checked' : 'Compatible') + ' · ' + result.episodes + (result.episodes === 1 ? ' episode' : ' episodes') :
         session.online ? 'Check with Run' : 'Validate with the CLI');
       return `<article class="block model-block" data-block="model-${index}" data-index="${index}">
-        ${heading('Model ' + (index + 1), model.node.name || model.node.id)}
+        ${heading('Model ' + (index + 1), title)}
         ${content}<div class="wire-label ${issue ? 'bad' : result ? 'good' : ''}">${esc(message)}</div>
         <div class="block-actions"><button class="text-button" data-select="${esc(model.path)}">Settings</button>
         ${models.length > 1 ? '<button class="text-button" data-remove-model>Remove</button>' : ''}</div></article>`;
@@ -171,9 +230,10 @@
         ${session.online ? '<button class="button small primary" data-review>Review run</button>' : ''}</div></article>`;
     }
     function properties(kind, path) {
+      if (kind === 'picker') return {title: 'Choose model', subtitle: 'Model ' + (models.length + 1), fields: models.length ? modelCatalog() : modelSelect()};
       if (kind === 'model') {
         const index = models.findIndex(item => item.path === path), model = models[index];
-        return {title: 'Model settings', subtitle: model.node.name || model.node.id, index, fields: modelFields(model)};
+        return {title: 'Model settings', subtitle: 'Model ' + (index + 1) + ' · ' + (model.node.name || model.node.id), index, fields: modelFields(model)};
       }
       if (kind === 'benchmark') {
         const benchmark = models[0].resolved.components.benchmark;
@@ -184,6 +244,12 @@
       return {title: 'Run target settings', subtitle: row?.id || (session.online ? 'Local' : 'Offline'), fields: targetFields(row)};
     }
     function highlight(kind, path) {
+      // Unconfigured comparison cards are temporary UI, never workflow nodes.
+      if (models.length) {
+        const picker = host.querySelector('[data-block="picker"]');
+        if (kind === 'picker' && !picker) host.querySelector('.models').insertAdjacentHTML('beforeend', pickerCard());
+        if (kind !== 'picker' && picker) picker.remove();
+      }
       for (const card of host.querySelectorAll('[data-block]')) {
         const active = kind === 'model' ? models[card.dataset.index]?.path === path : card.dataset.block === kind;
         card.classList.toggle('selected', active);
@@ -194,7 +260,7 @@
       return [model.path, model.wire].includes(session.failure?.node) ? session.failure.message : null;
     }
     function wires() {
-      const svg = host.querySelector('svg');
+      const svg = host.querySelector(':scope > svg');
       if (!svg || !host.offsetWidth || !svg.getClientRects().length) return;
       const link = (a, b, status) => {
         const x = a.offsetLeft + a.offsetWidth, y = a.offsetTop + 51, tx = b.offsetLeft, ty = b.offsetTop + 51;
@@ -204,23 +270,29 @@
       const bench = host.querySelector('.benchmark-block');
       svg.setAttribute('width', host.scrollWidth);
       svg.setAttribute('height', host.scrollHeight);
-      svg.innerHTML = [...host.querySelectorAll('.model-block')].map((node, i) => link(node, bench,
+      svg.innerHTML = [...host.querySelectorAll('.model-block[data-index]')].map((node, i) => link(node, bench,
         failure(models[i]) ? 'bad' : session.compatibility[models[i].wire] ? 'good' : '')).join('') +
         link(bench, host.querySelector('.target-block'), '');
     }
     function syncDraft() {
       $('#compare').disabled = hasDraft() || !models?.length;
-      for (const element of document.querySelectorAll('.block-field input, .block-field select, .sweep input, [data-sweep], [data-remove-model]')) element.disabled = hasDraft();
+      for (const element of document.querySelectorAll('[data-choose-model], .block-field input, .block-field select, .sweep input, [data-sweep], [data-remove-model]')) {
+        element.disabled = hasDraft() || (element.hasAttribute('data-adapter') && element.options.length === 1);
+      }
     }
     function render(list, visible) {
       // The inspector remains editable alongside the plan and YAML.
       models = list;
       if (!visible) return;
       if (layoutId !== current().id) { positions = {}; layoutId = current().id; }
+      $('#compare').hidden = !list.length;
       $('#block-message').textContent = list.length > 1 ? 'Sequential · grouped report' : 'Right-click to add';
       if (!list.length) {
         $('#reset-layout').disabled = true;
-        host.innerHTML = `<div class="empty-state"><h2>Start with a model and benchmark</h2>${catalog.workflows.map((w, index) => `<button class="button" data-starter="${index}">${esc(w.document.name)}</button>`).join('')}</div>`;
+        const empty = starter && modelOptions.length ?
+          `<div class="models">${pickerCard()}</div><section class="model-library"><h2>Available models</h2>${modelCatalog()}</section>` :
+          '<div class="empty-state">Choose a repository workflow or add a node in Builder.</div>';
+        global.OVLABStudioDOM.render(host, empty);
         return;
       }
       global.OVLABStudioDOM.render(host, `<div class="models">${list.map(modelCard).join('')}</div>${benchmarkCard(list[0])}${targetCard()}<svg aria-hidden="true"></svg>`);
@@ -234,25 +306,29 @@
       }
       requestAnimationFrame(wires);
     }
+    function trainingConfig(evaluated) {
+      const methods = catalog.slots?.[evaluated.plugin?.provider_ref]?.adapters || [];
+      const suite = evaluated.components.benchmark.settings.suite;
+      const examples = catalog.workflows.map(row => row.document.config?.train).filter(Boolean);
+      const dataset = examples.map(train => train.patch?.dataset).find(row => row?.ref?.split('/').at(-1) === suite);
+      const profiles = catalog.training.map(row => row.document.dataset.ref || !dataset ?
+        {profile: row.ref} : {profile: row.ref, patch: {dataset}});
+      for (const train of [...examples, ...profiles]) {
+        const resolved = C.resolve({state: {train}}, 'train', catalog);
+        if (!C.bindingCompatible(resolved, evaluated)) continue;
+        if (!methods.includes(C.trainingMethod(resolved.document.training))) continue;
+        if (resolved.document.dataset.ref) return resolved;
+      }
+    }
     function adapter(model, value) {
       const {node, config} = model;
       delete config.checkpoint;
       delete config.checkpoint_from;
       if (value === 'train') {
         const evaluated = C.resolve({state: {evaluate: config}}, 'evaluate', catalog);
-        const recipe = catalog.workflows.map(item => item.document.config?.train).find(train =>
-          train && C.bindingCompatible(C.resolve({state: {train}}, 'train', catalog), evaluated));
-        const source = catalog.training.find(row => row.document.trainer?.id === evaluated.plugin.project &&
-          evaluated.plugin.capabilities.checkpoint_binding.training_methods.includes(C.trainingMethod(row.document.training)));
-        if (!recipe && !source) throw new Error('No matching trainer is registered.');
-        node.config.train = recipe ? C.clone(recipe) : {profile: source.ref};
-        if (!recipe && !source.document.dataset.ref) {
-          const suite = evaluated.components.benchmark.settings.suite;
-          const datasets = catalog.workflows.map(item => item.document.config?.train?.patch?.dataset);
-          const dataset = datasets.find(row => row?.ref && row.ref.split('/').at(-1) === suite);
-          if (!dataset) throw new Error('Choose a complete training profile in the tree.');
-          C.set(node.config.train, 'patch.dataset', C.clone(dataset));
-        }
+        const train = trainingConfig(evaluated);
+        if (!train) throw new Error('No matching training profile and dataset are registered.');
+        node.config.train = C.clone(train.state);
         node.execute = ['train'];
         node.children = [{id: 'evaluate-checkpoint', execute: ['evaluate']}];
         config.checkpoint_from = model.path;
@@ -261,50 +337,44 @@
         if (value !== 'profile') config.checkpoint = value;
       }
     }
+    function configureModel(model, value) {
+      const {plugin, profile, template} = modelOptions.find(row => row.ref === value);
+      adapter(model, 'profile');
+      model.config.profile = profile.ref;
+      C.set(model.config, 'patch.components.policy', value === profile.document.components.policy ? undefined : value);
+      C.set(model.config, 'component_patches.policy', undefined);
+      C.set(model.config, 'patch.deployment.profile', undefined);
+      const recipe = template?.config.evaluate;
+      // Preserve custom names and metadata when switching a model.
+      if (recipe) {
+        if (model.node === current() && recipes.some(doc => doc.id === model.node.id && doc.name === model.node.name)) {
+          model.node.id = template.id;
+          model.node.name = template.name;
+        }
+        const experiment = model.config.patch?.experiment;
+        if (experiment && recipe.patch?.experiment &&
+            recipes.some(doc => C.sameDocument(experiment, doc.config.evaluate.patch?.experiment))) {
+          C.set(model.config, 'patch.experiment', C.clone(recipe.patch.experiment));
+        }
+      }
+      if (recipe?.component_patches?.policy) C.set(model.config, 'component_patches.policy', C.clone(recipe.component_patches.policy));
+      const prior = C.get(model.config, observationPath);
+      if (model.node === current() && (!prior || observations.some(row => C.sameDocument(row, prior)))) {
+        const observation = C.get(recipe, observationPath);
+        C.set(model.config, observationPath, observation && C.clone(observation));
+      }
+      if (plugin.capabilities?.checkpoint_binding?.adapter_identity) adapter(model, 'train');
+    }
     $('.workspace').addEventListener('change', event => {
       if (!event.target.closest('#blocks, .block-properties')) return;
       const input = event.target, value = input.value.trim(), data = input.dataset;
       if (input.type === 'checkbox') return;
+      if (input.matches('[data-new-model]')) { addModel(value); return; }
       if (input.matches('[data-target]')) { run.selectTarget(value); return; }
       const model = models[input.closest('[data-index]')?.dataset.index || 0];
       change(() => {
-        if (input.matches('[data-model]')) {
-          const policy = modelOptions.find(row => row.ref === value).document;
-          const plugin = C.pluginForPolicy(catalog, policy);
-          const profile = catalog.evaluation.find(row => row.document.deployment?.profile === plugin?.deployment?.profile);
-          if (!profile || !plugin) throw new Error('Use the tree to change the deployment type.');
-          adapter(model, 'profile');
-          model.config.profile = profile.ref;
-          C.set(model.config, 'patch.components.policy', value === profile.document.components.policy ? undefined : value);
-          C.set(model.config, 'component_patches.policy', undefined);
-          C.set(model.config, 'patch.deployment.profile', undefined);
-          const next = recipes.find(doc => {
-            const evaluation = doc.config.evaluate;
-            return evaluation.profile === profile.ref &&
-              (evaluation.patch?.components?.policy || profile.document.components.policy) === value;
-          });
-          const recipe = next?.config.evaluate;
-          // Carry over catalog identities only while the user has left them intact.
-          if (recipe && model.node === current()) {
-            const previous = recipes.find(doc => doc.id === model.node.id && doc.name === model.node.name);
-            if (previous) {
-              model.node.id = next.id;
-              model.node.name = next.name;
-            }
-            const experiment = model.config.patch?.experiment;
-            if (experiment && recipe.patch?.experiment &&
-                recipes.some(doc => C.sameDocument(experiment, doc.config.evaluate.patch?.experiment))) {
-              C.set(model.config, 'patch.experiment', C.clone(recipe.patch.experiment));
-            }
-          }
-          if (recipe?.component_patches?.policy) C.set(model.config, 'component_patches.policy', C.clone(recipe.component_patches.policy));
-          const prior = C.get(model.config, observationPath);
-          if (models.length === 1 && (!prior || observations.some(row => C.sameDocument(row, prior)))) {
-            const observation = C.get(recipe, observationPath);
-            C.set(model.config, observationPath, observation && C.clone(observation));
-          }
-          if (plugin.capabilities?.checkpoint_binding?.adapter_identity) adapter(model, 'train');
-        } else if (input.matches('[data-adapter]')) adapter(model, value);
+        if (input.matches('[data-model]')) configureModel(model, value);
+        else if (input.matches('[data-adapter]')) adapter(model, value);
         else if (input.matches('[data-quant]')) componentValue(model, quantization, value);
         else if (input.matches('[data-base]')) {
           componentValue(model, 'component_patches.policy.settings.checkpoint_id', value);
@@ -327,33 +397,46 @@
         }
       });
     });
+    $('.workspace').addEventListener('click', event => {
+      const choice = event.target.closest('[data-choose-model]');
+      if (choice) addModel(choice.dataset.chooseModel);
+    });
     host.addEventListener('click', event => {
       const button = event.target.closest('button');
       if (!button) return;
       if (button.hasAttribute('data-review')) $('#run').click();
-      if (button.hasAttribute('data-starter')) replaceWorkflow(catalog.workflows[button.dataset.starter].document, 'Workflow loaded.');
       if (button.hasAttribute('data-remove-model')) change(() => current().children.splice(Number(button.closest('[data-index]').dataset.index), 1));
       if (button.hasAttribute('data-sweep')) {
         const modes = [...host.querySelectorAll('.sweep input:checked')].map(input => input.value);
         change(() => compare(current(), catalog, modes));
       }
     });
-    function addModel(index = -1) {
-      if (models.length) {
-        if (!change(() => compare(current(), catalog, undefined, index))) return;
-        select(current().children.at(-1).id, 'model');
-      } else {
-        if (!starter || !change(() => {
-          const {config, execute, children = []} = C.clone(starter);
-          Object.assign(current(), {config, execute, children});
-        })) return;
-        select('', 'model');
-      }
-      const card = host.querySelector('.model-block:last-child');
+    function startModel() {
+      select('', 'picker');
+      const picker = host.querySelector('[data-new-model]');
+      picker.closest('.block').scrollIntoView({block: 'nearest', inline: 'nearest'});
+      picker.focus({preventScroll: true});
+    }
+    function addModel(value, index = -1) {
+      const root = current();
+      let node;
+      if (!change(() => {
+        if (models.length) {
+          compare(root, catalog, undefined, index);
+          node = root.children.at(-1);
+        } else {
+          node = root;
+          node.config = C.clone(starter.config);
+        }
+        if (value) configureModel({node, path: node === root ? '' : node.id, config: node.config.evaluate}, value);
+      })) return;
+      if (!models?.length) return;
+      select(node === root ? '' : node.id, 'model');
+      const card = host.querySelector('.model-block.selected');
       card.scrollIntoView({block: 'nearest', inline: 'nearest'});
       card.querySelector('[data-model]').focus({preventScroll: true});
     }
-    $('#compare').onclick = () => addModel();
+    $('#compare').onclick = startModel;
     $('#reset-layout').onclick = () => {
       positions = {};
       positionCards();
@@ -362,7 +445,7 @@
     let drag;
     host.addEventListener('pointerdown', event => {
       const card = event.target.closest('.block-handle')?.parentElement;
-      if (!card || event.button || getComputedStyle(card).position !== 'relative') return;
+      if (!card || card.dataset.block === 'picker' || event.button || getComputedStyle(card).position !== 'relative') return;
       drag = {card, x: event.clientX - parseFloat(card.style.left), y: event.clientY - parseFloat(card.style.top)};
       card.setPointerCapture(event.pointerId);
     });
@@ -393,7 +476,7 @@
       } catch (exc) { toast(exc.message); }
       event.target.value = '';
     };
-    return {render, addModel, starter, properties, highlight, syncDraft};
+    return {render, startModel, duplicateModel: index => addModel(null, index), canStart: starter && modelOptions.length, properties, highlight, syncDraft};
   }
   global.OVLABBlocks = {project, compare, mount};
 })(typeof window === 'undefined' ? globalThis : window);
