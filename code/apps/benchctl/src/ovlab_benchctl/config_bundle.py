@@ -173,6 +173,7 @@ class ConfigBundleBuilder:
     def build(
         self, experiment: str, execution_profile: str | None, *, quantization: str | None = None,
         kind: str = "experiment", report_references: tuple[str, ...] = (),
+        policy_input_shape: tuple[int, int, int] | None = None,
     ) -> ConfigBundle:
         experiment_reference = self._relative(self._source(experiment))
         execution_reference = self._relative(self._source(execution_profile)) if execution_profile else None
@@ -218,13 +219,20 @@ class ConfigBundleBuilder:
                 for dependency in call_benchmark(owner, "bundle_references", component):
                     self._extends_closure(dependency.reference, dependency.kind, selected)
             if name == "policy":
-                if quantization is not None:
-                    component["settings"]["runtime"]["quantization"] = quantization
-                    validate(component, reference, "policy", repository_root=self.repository_root)
+                if quantization is not None or policy_input_shape is not None:
                     policy_leaf = load(self._source(reference))
-                    policy_leaf.setdefault("settings", {}).setdefault("runtime", {})[
-                        "quantization"
-                    ] = quantization
+                    settings = policy_leaf.setdefault("settings", {})
+                    if quantization is not None:
+                        component["settings"]["runtime"]["quantization"] = quantization
+                        settings.setdefault("runtime", {})["quantization"] = quantization
+                    if policy_input_shape is not None:
+                        inputs = component["settings"]["input"]
+                        shape = list(policy_input_shape)
+                        if inputs.get("shape", shape) != shape:
+                            raise ValueError(f"Policy input shape must match the simulator's {shape} RGB input")
+                        inputs["shape"] = shape
+                        settings.setdefault("input", {})["shape"] = shape
+                    validate(component, reference, "policy", repository_root=self.repository_root)
                     overlays[self._relative(self._source(reference))] = dumps(policy_leaf)
                 self._extends_closure(
                     component["settings"]["action"]["action_interface"],

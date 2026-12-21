@@ -119,9 +119,20 @@ dl { display:grid; grid-template-columns:1fr 1fr; gap:12px; font-variant-numeric
 dt { color:var(--muted); font-size:12px }
 dd { font-weight:550; font-size:16px }
 #jog { margin-top:10px; grid-template-columns:1fr 1fr; gap:5px }
-dialog { width:min(90vw,410px); color:inherit; border:1px solid var(--control); border-radius:4px; padding:22px }
+dialog { width:min(94vw,462px); color:inherit; border:1px solid var(--control); border-radius:9px; padding:20px; box-shadow:0 12px 40px #172a3d24; overflow-wrap:anywhere }
 dialog::backdrop { background:#172a3d55 }
 dialog p,dialog label { margin-bottom:13px }
+#endpoint h2 { font-size:17px }
+#modelSetup { gap:0; grid-template-columns:minmax(0,1fr) }
+#modelModes { margin-bottom:16px }
+#weights { padding:12px; background:var(--panel); border:1px solid var(--line); border-radius:5px; margin-bottom:14px }
+#weights p { margin:4px 0 0 }
+#weightSuite:empty,#modelProgress:empty { display:none }
+#modelProgress { color:var(--accent); background:var(--soft); padding:10px }
+#endpoint input[type=checkbox] { width:15px; height:15px; margin:0; flex:none; accent-color:var(--accent) }
+#endpoint .inline { align-items:start; gap:8px; white-space:normal }
+#endpoint .row button { white-space:normal }
+#serviceInfo { padding-top:10px; border-top:1px solid var(--line) }
 @media(max-width:1100px){
   header { gap:14px; flex-wrap:wrap }
   #configuration { gap:8px }

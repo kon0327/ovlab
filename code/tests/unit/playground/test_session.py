@@ -349,5 +349,9 @@ def test_cli_model_optional_and_endpoints_exclusive():
     assert parser.parse_args(["playground", "--port", "41230"]).port == 41230
     assert parser.parse_args(["playground", "--demo"]).demo
     assert parser.parse_args(["playground", "--policy-port", "8023"]).policy_port == 8023
+    deployed = parser.parse_args(["playground", "--deploy", "openvla-oft", "--deploy-port", "8123", "--offline"])
+    assert deployed.deploy == "openvla-oft" and deployed.deploy_port == 8123 and deployed.offline
+    with pytest.raises(SystemExit):
+        parser.parse_args(["playground", "--deploy", "openvla", "--policy-port", "8023"])
     with pytest.raises(SystemExit):
         parser.parse_args(["playground", "--policy-port", "8023", "--demo"])

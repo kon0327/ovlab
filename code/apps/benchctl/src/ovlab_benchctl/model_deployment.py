@@ -52,6 +52,7 @@ class ModelDeploymentPlan:
     state_directory: str
     config_hash: str
     bundle_sha256: str
+    policy_input_shape: tuple[int, int, int] | None = None
 
     @property
     def container_name(self):
@@ -59,10 +60,11 @@ class ModelDeploymentPlan:
 
 
 class ModelDeployment:
-    def __init__(self, repository_root: Path, *, environment=None, runner=None):
+    def __init__(self, repository_root: Path, *, environment=None, runner=None, progress=None):
         self.repository_root = Path(repository_root).resolve()
         self.environment = dict(os.environ if environment is None else environment)
         self.runner = runner or subprocess.run
+        self.progress = progress or (lambda message: None)
         data = self.environment.get("OVLAB_MODEL_DATA_ROOT", self.environment.get(
             "OVLAB_DATA_ROOT", self.repository_root.parent / "ovlab-data"))
         self.data_root = Path(data).expanduser().resolve()
@@ -70,7 +72,7 @@ class ModelDeployment:
 
     @with_registry
     @planning_sources()
-    def plan(self, target, *, quantization=None, port=None, offline=False, local_profile=None):
+    def plan(self, target, *, quantization=None, port=None, offline=False, local_profile=None, policy_input_shape=None):
         path = resolve_config_path(target, self.repository_root, "deploy")
         config_root = self.repository_root / "configs"
         builder = ConfigBundleBuilder(self.repository_root)
@@ -83,7 +85,14 @@ class ModelDeployment:
         if role is None:
             raise ConfigCompatibilityError("deployment requires a production policy")
         selected = quantization if quantization is not None else doc.get("runtime", {}).get("quantization")
-        bundle = builder.build(reference, None, quantization=selected, kind="deployment")
+        if policy_input_shape is not None:
+            for key, size in zip(("height", "width"), policy_input_shape):
+                if doc.get("input", {}).get(key, size) != size:
+                    raise ValueError(f"Deployment input {key} must match the simulator's {size} pixels")
+            if policy["settings"].get("input", {}).get("shape") == list(policy_input_shape):
+                policy_input_shape = None
+        bundle = builder.build(reference, None, quantization=selected, kind="deployment",
+                               policy_input_shape=policy_input_shape)
         effective = selected if selected is not None else policy["settings"]["runtime"]["quantization"]
         if effective not in deployment.get("quantization", ["none"]):
             raise ConfigCompatibilityError(f"plugin {policy['type']} does not support quantization {effective}")
@@ -104,7 +113,7 @@ class ModelDeployment:
             settings.get("host", "127.0.0.1"), selected_port, settings.get("container_port", 8000),
             settings.get("restart", "unless-stopped"), settings.get("readiness_timeout_s", 900),
             doc.get("runtime", {}).get("gpu", "all" if deployment.get("gpu", True) else None), effective, selected, offline, profile,
-            str(self.state_root / doc["id"]), _hash(normalized), bundle.sha256,
+            str(self.state_root / doc["id"]), _hash(normalized), bundle.sha256, policy_input_shape,
         )
 
     @with_registry
@@ -159,7 +168,8 @@ class ModelDeployment:
         env["OVLAB_LOCAL_PROFILE"] = "/opt/ovlab/configs/plugins/runtime-profile.yaml"
         for key, value in env.items():
             command += ["--env", f"{key}={value}"]
-        command += [image_id or plan.image, "deploy", "serve", f"/opt/ovlab/{plan.target}",
+        relative = ConfigBundleBuilder(self.repository_root).references.portable(plan.target)
+        command += [image_id or plan.image, "deploy", "serve", f"/opt/ovlab/configs/{relative}",
                     "--host", "0.0.0.0", "--port", port, "--persistent"]
         return command
 
@@ -183,15 +193,21 @@ class ModelDeployment:
             raise RuntimeError(f"cannot inspect deployment container {name}: {result.stderr}")
         return json.loads(result.stdout)[0]
 
-    def _checkpoint(self, plan):
-        from .checkpointing import (CheckpointResolver, LatestCheckpointSelection, checkpoint_spec,
+    def checkpoint_inputs(self, plan):
+        from .checkpointing import (CheckpointResolver, checkpoint_spec,
                                     default_global_cache, local_checkpoint_override)
         spec = checkpoint_spec(self.repository_root, plan.target)
         resolver = CheckpointResolver(
+            progress=self.progress,
             global_cache=Path(self.environment.get("OVLAB_GLOBAL_HF_CACHE", default_global_cache(self.environment))),
             managed_cache=self.data_root / "checkpoints/huggingface",
         )
         override = local_checkpoint_override(plan.local_profile, spec.resource_id)
+        return spec, resolver, override
+
+    def _checkpoint(self, plan):
+        from .checkpointing import LatestCheckpointSelection
+        spec, resolver, override = self.checkpoint_inputs(plan)
         if isinstance(spec, LatestCheckpointSelection):
             if plan.offline and spec.mode == "remote/main":
                 raise ConfigCompatibilityError("remote/main requires online deployment")
@@ -230,11 +246,13 @@ class ModelDeployment:
             raise ConfigCompatibilityError(f"deployment {plan.deployment_id} already exists; stop it before redeploying")
         mounts = self._runtime_mounts(plan, check_files=True)
         if plan.build:
+            self.progress(f"Building {plan.image}…")
             self._checked(build_command, capture=False)
             from .policy_plugins import registry_document
             built_image = registry_document(self.repository_root)["builds"][plan.role]["image"]
             if plan.image != built_image:
                 self._checked(["docker", "tag", built_image, plan.image])
+        self.progress(f"Checking Docker image {plan.image}…")
         image = json.loads(self._checked(["docker", "image", "inspect", plan.image]).stdout)[0]
         labels = image["Config"].get("Labels", {})
         if labels.get(IMAGE_CONTRACT_LABEL) != _CONTRACT or labels.get("io.github.ovlab.service.transport") != "tcp-persistent-v1":
@@ -248,7 +266,8 @@ class ModelDeployment:
         if (state / "configs").exists():
             shutil.rmtree(state / "configs")
         builder = ConfigBundleBuilder(self.repository_root)
-        bundle = builder.build(plan.target, None, quantization=plan.quantization_override, kind="deployment")
+        bundle = builder.build(plan.target, None, quantization=plan.quantization_override, kind="deployment",
+                               policy_input_shape=plan.policy_input_shape)
         if bundle.sha256 != plan.bundle_sha256:
             raise ConfigCompatibilityError("deployment configuration changed after planning")
         with builder.materialize(bundle) as root:
@@ -258,6 +277,7 @@ class ModelDeployment:
         atomic_json(state / "deployment.json", manifest, exclusive=False, mode=0o644)
         created = False
         try:
+            self.progress(f"Loading {plan.deployment_id} on port {plan.port}…")
             self._checked(self._command(plan, checkpoint, mounts=mounts, image_id=image["Id"]))
             created = True
             deadline = time.monotonic() + plan.readiness_timeout_s
@@ -266,7 +286,7 @@ class ModelDeployment:
                 status = container["State"]
                 if status.get("Running") and status.get("Health", {}).get("Status") == "healthy":
                     break
-                if not status.get("Running") or time.monotonic() >= deadline:
+                if status.get("Restarting") or not status.get("Running") or time.monotonic() >= deadline:
                     logs = self._exec(["docker", "logs", "--tail", "30", plan.container_name])
                     diagnostics = ((logs.stdout or "") + (logs.stderr or ""))[-6000:].strip()
                     raise RuntimeError(f"deployment did not become ready: {plan.container_name}\n{diagnostics}")

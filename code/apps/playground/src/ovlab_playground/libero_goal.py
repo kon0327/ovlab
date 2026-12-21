@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -64,6 +65,10 @@ class LiberoGoal:
             observation_profile=api.LiberoObservationProfile.NATIVE_OFT,
         )
         self.capabilities = plugin.describe_capabilities(self.settings)
+        primary = replace(self.settings, observation_profile=api.LiberoObservationProfile.PRIMARY_RGB)
+        self.observations = {s.observation_profile.value: (s, plugin.describe_capabilities(s))
+                             for s in (self.settings, primary)}
+        self.observation_profile = self.settings.observation_profile.value
         task = next(item for item in backend.discover_suite("LIBERO-Goal")
                     if item.bddl_file == "put_the_bowl_on_the_plate.bddl")
         if not 0 <= state_index < len(task.initial_states):
@@ -121,7 +126,8 @@ class LiberoGoal:
 
     def observe(self, step, instruction, timestamp_ns):
         self.sample_sensors()
-        return self._map(self.raw, self.settings, step, instruction, timestamp_ns)
+        settings, _ = self.observations[self.observation_profile]
+        return self._map(self.raw, settings, step, instruction, timestamp_ns)
 
     def sample_sensors(self):
         if getattr(self, "_sampled", None) is self.raw:

@@ -11,7 +11,9 @@ Start with the [runtime and controls guide](../code/apps/playground/README.md).
 With the native environment ready, run `./ovlab playground` for physics alone,
 `./ovlab playground --demo` for scripted
 motion or `./ovlab playground --policy-port 8000 --video` for an existing RPC
-service. To choose the next implementation task, see [the delivery plan](#11-phases).
+service. Choose **Start locally** to launch a plugin or deployment YAML from
+the editor, or use `./ovlab playground --deploy openvla-oft` from the CLI.
+To choose the next implementation task, see [the delivery plan](#11-phases).
 
 The [metric and report module separation](MODULE_ARCHITECTURE.md) has shipped.
 The prototype uses those interfaces and keeps its drafts inside the app.
@@ -300,6 +302,7 @@ mission. Each JSON command has a `type` and a maximum size of 8 KiB.
 | --- | --- |
 | `robot.select`, `robot.jog` | Choose an available arm by `name`, or jog an `axis` (0, 1, 2, 6) with `direction` −1 or 1. Both require EDIT. |
 | `model.select`, `model.connect` | Select a local mode or connected model by `id`, or attach a running loopback service by `port` and optional catalog `project` in EDIT. |
+| `model.catalog`, `model.launch` | List plugin defaults and local deployment YAML files. Start or reuse a listed `target` with `port`, `quantization`, `build` and `download` on Mounted Panda in EDIT. The server reports progress and connects after verification. |
 | `engine.speed` | `speed` is one of the strings `1`, `2`, `max`. The control timestep remains fixed. |
 | `scene.add`, `scene.update`, `scene.remove` | Add with `asset`, update or remove by `id`. Add and update take `x,y` in metres or normalized viewport `u,v`. Changes apply immediately in EDIT. |
 | `camera.orbit`, `pick` | `azimuth,elevation,distance` or normalized `x,y` |

@@ -51,22 +51,61 @@ the page header says **OVLAB Playground**.
   Edit. These edits also create snapshots.
 - **Model → Motion preview** or `--demo` runs scripted movement. Both local
   modes record task text without interpreting its meaning.
-- To follow text with a model, select a registered project under **Model** and
-  enter its running service's local port. **Connect model** also accepts an
-  OVLAB service directly. The handshake checks the action and sensor contracts.
-  The dropdown keeps connected models for switching between runs. The CLI
-  accepts an initial loopback TCP endpoint or a private Unix socket.
+- To follow text, choose **Mounted Panda** and a registered plugin under
+  **Model**. **Start locally** lists the plugin defaults and local deployment
+  files in `configs/deploy/`. Review the weights, choose a supported inference
+  precision and local port, then click **Start & connect**. The first launch
+  requires Docker, a suitable GPU for GPU policies and a compatible image.
+  Enable the image build if the image is missing or outdated.
+- **Existing service** connects directly to a running OVLAB policy port.
+  The handshake checks actions and selects a compatible observation profile.
+  Connected models stay available between missions.
+
+### Start a model from the CLI
+
+`--deploy` accepts a registered plugin ID, a plugin deployment URI or a local
+[deployment YAML](../../../DEPLOYMENT.md). For example, save this as
+`configs/deploy/my-oft.yaml` and reopen the model dialog to see it.
+
+```yaml
+schema_version: ovlab.deployment/v1
+kind: deployment
+extends: plugin://openvla-oft/deploy/default.yaml
+id: my-oft
+runtime:
+  quantization: 8bit
+service:
+  host: 127.0.0.1
+  port: 8123
+```
+
+Choose one launch command. The first uses the plugin's build settings.
+The second uses a previously built image and cached weights. The last two
+connect to an existing endpoint.
 
 ```bash
+./ovlab playground --deploy openvla-oft
+./ovlab playground --deploy configs/deploy/my-oft.yaml --no-build --offline
 ./ovlab playground --policy-port 8000 --video
 ./ovlab playground --policy-socket /path/to/policy.sock --seed 42 --initial-state 0
 ```
 
-The TCP client connects to loopback. A persistent deployment can be prepared
-separately with [ovlab deploy](../../../DEPLOYMENT.md). For example, inspect
-the plan with `./ovlab deploy run plugin://openvla-oft/deploy/default.yaml --offline --dry-run`.
-Playground never deploys a model or downloads weights. Use the same user for
-a private Unix socket. A single-use Unix service exits when its client closes.
+`--deploy-port` and `--quantization` override YAML settings for one deployment.
+The UI port is set separately with `--port`. A matching running deployment is
+verified and reused. The Docker service stays available after Playground exits.
+Use `./ovlab deploy stop my-oft` to release GPU memory for the example above.
+Use the same user for a private Unix socket. A single-use Unix service exits
+when its client closes.
+
+For pinned weights the deployment resolver checks the local profile
+(`--profile` or `OVLAB_LOCAL_PROFILE`), Hugging Face cache, then the managed
+`<OVLAB_MODEL_DATA_ROOT>/checkpoints/huggingface` cache. The dialog previews
+directory availability. Startup verifies file sizes and hashes before mounting
+the checkpoint read-only. Missing weights can be downloaded from the registry's
+Hugging Face repository with explicit permission in the dialog or by default
+with CLI `--deploy`. Use `--offline` to disable downloads in both paths.
+Image builds can also require source and package downloads. QuIC needs a
+configured adapter and its hashes in the selected policy.
 
 The current OFT plugin is specialized for **LIBERO-10**. Its verified repository,
 auxiliary filenames, method and normalization all depend on the suite. Using

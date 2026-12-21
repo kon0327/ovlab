@@ -84,14 +84,14 @@ function configure() {
   }));
   if (state.can_connect && state.registered.length) {
     const group = document.createElement("optgroup");
-    group.label = "Registered plugins · connect service";
+    group.label = "Registered plugins";
     group.disabled = !panda;
     for (const id of state.registered) group.append(new Option(id + "…", "connect:" + id));
     $("model").append(group);
   }
   $("model").value = state.policy.id;
   $("attach").disabled = !panda || !state.can_connect;
-  $("attach").title = panda ? "Connect a running OVLAB policy service" : "Choose Mounted Panda to connect a policy";
+  $("attach").title = panda ? "Start or connect a local policy service" : "Choose Mounted Panda to connect a policy";
   $("start").textContent = physics ? "Run physics" : state.policy.remote ? "Run task" : "Run preview";
   $("checkpoint").textContent = physics
     ? "Physics only. Task text is recorded. Connect a model to follow instructions."
@@ -200,7 +200,7 @@ function update(message) {
     $("connection").textContent = "Local session";
     $("connection").className = "on";
     $("robot").replaceChildren(...state.robots.map(name => new Option(name, name)));
-    $("registered").textContent = state.registered.length ? "Registered plugins · " + state.registered.join(", ") : "";
+
     library();
     for (const goal of state.goals) $("goal").add(new Option(goal, goal));
     if (state.live) {
@@ -211,10 +211,13 @@ function update(message) {
   }
   if (first || previous.models.length !== state.models.length || previous.policy.id !== state.policy.id ||
       previous.scene.robot !== state.scene.robot) configure();
-  if ($("endpoint").open && !$("connectError").textContent && $("connect").disabled && state.policy.remote) {
-    $("endpoint").close();
+  if (state.deploying) {
+    if (!$("endpoint").open) $("endpoint").showModal();
+    modelBusy(state.deploying);
+  } else if (modelPending) {
+    modelBusy("");
+    if ($("endpoint").open && !$("connectError").textContent && state.policy.remote) $("endpoint").close();
   }
-  $("connect").disabled = false;
   const snapshotsKey = [state.snapshots.length, state.snapshot, state.phase].join("-");
   if (snapshotsKey !== lastSnapshot) {
     sceneControls();
@@ -260,7 +263,19 @@ function update(message) {
 socket.onmessage = event => {
   if (typeof event.data === "string") {
     const message = JSON.parse(event.data);
-    if (message.type === "error" && $("endpoint").open) $("connectError").textContent = message.message;
+    if (message.type === "model.catalog") {
+      recipes = message.rows;
+      $("recipe").replaceChildren(...recipes.map(row => new Option(
+        row.target.startsWith("plugin://") ? row.project + " · default" : row.target, row.target)));
+      const preferred = recipes.find(row => row.project === $("endpoint").dataset.project);
+      if (preferred) $("recipe").value = preferred.target;
+      showRecipe();
+      return;
+    }
+    if (message.type === "error" && $("endpoint").open) {
+      $("connectError").textContent = message.message;
+      $("modelProgress").textContent = "";
+    }
     else if (message.type === "error") {
       error(message.message);
       if (state) configure();
@@ -276,6 +291,7 @@ socket.onmessage = event => {
   if (index === 0) $("busy").hidden = true;
 };
 socket.onclose = event => {
+  $("endpoint").close();
   $("connection").textContent = "Offline";
   $("connection").className = "";
   for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
@@ -299,18 +315,80 @@ $("model").onchange = () => {
   } else send("model.select", {id});
 };
 $("speed").onchange = () => send("engine.speed", {speed:$("speed").value});
-function showEndpoint(project) {
-  $("endpoint").dataset.project = project;
-  $("connectTitle").textContent = project ? "Connect " + project : "Connect a model";
+let recipes = [], launching = false, modelPending = false;
+function modelBusy(message) {
+  modelPending = !!message;
+  $("modelProgress").textContent = message;
+  $("modelSetup").disabled = $("cancelConnect").disabled = $("connect").disabled = modelPending;
+}
+function showRecipe() {
+  if (!launching) return;
+  const row = recipes.find(item => item.target === $("recipe").value);
+  $("modelProgress").textContent = "";
+  $("connectError").textContent = row?.error || (row ? "" : "No deployment YAML found in configs/deploy/.");
+  const blocked = !row || !!row.error;
+  $("connect").disabled = $("weights").hidden = $("launchOptions").hidden = $("precisionField").hidden = blocked;
+  $("policyPort").disabled = blocked;
+  if (blocked) return;
+  $("precision").replaceChildren(...row.precisions.map(q => new Option(q === "none" ? "Unquantized" : q, q)));
+  $("precision").value = row.quantization;
+  $("precision").disabled = row.precisions.length === 1;
+  $("policyPort").value = row.port;
+  $("weightRepo").textContent = row.repo;
+  $("weightSource").textContent = [row.source, row.bytes && (row.bytes / 1e9).toFixed(1) + " GB",
+    row.revision.length === 40 ? row.revision.slice(0, 10) : row.revision].filter(Boolean).join(" · ");
+  $("weightSource").title = row.revision;
+  $("weightSuite").textContent = row.suite && row.suite !== "LIBERO-Goal"
+    ? "Tuned for " + row.suite + ". This scene uses LIBERO-Goal." : "";
+  $("downloads").checked = false;
+  $("downloads").disabled = row.offline;
+  $("buildImage").checked = false;
+  $("buildImage").disabled = !row.build;
+  $("serviceInfo").textContent = row.image + " stays running after Playground closes. Stop with ./ovlab deploy stop " + row.id;
+}
+function modelMode(local) {
+  launching = local;
+  $("launchMode").setAttribute("aria-pressed", local);
+  $("attachMode").setAttribute("aria-pressed", !local);
+  $("launchSettings").hidden = $("launchOptions").hidden = !local;
+  $("registered").hidden = local;
   $("connectError").textContent = "";
+  $("policyPort").disabled = false;
+  $("connect").textContent = local ? "Start & connect" : "Connect";
+  $("connect").disabled = local;
+  $("modelProgress").textContent = "";
+  if (local) {
+    if (recipes.length) showRecipe();
+    else {
+      $("recipe").replaceChildren(new Option("Reading deployment YAML…", ""));
+      $("weights").hidden = $("precisionField").hidden = $("launchOptions").hidden = true;
+      send("model.catalog");
+    }
+  }
+}
+function showEndpoint(project) {
+  recipes = [];
+  $("endpoint").dataset.project = project;
+  $("connectTitle").textContent = "Connect a model";
+  $("registered").textContent = "Enter the port of a running " + (project || "OVLAB") + " policy service on this computer.";
+  $("modelModes").hidden = !state.can_deploy;
+  modelMode(state.can_deploy);
   $("endpoint").showModal();
 }
+$("launchMode").onclick = () => modelMode(true);
+$("attachMode").onclick = () => modelMode(false);
+$("recipe").onchange = showRecipe;
 $("attach").onclick = () => showEndpoint("");
+$("endpoint").oncancel = event => { if (modelPending) event.preventDefault(); };
 $("cancelConnect").onclick = () => $("endpoint").close();
 $("connect").onclick = () => {
+  if (!$("policyPort").reportValidity()) return;
   $("connectError").textContent = "";
-  $("connect").disabled = true;
-  send("model.connect", {port:$("policyPort").valueAsNumber, project:$("endpoint").dataset.project || null});
+  const port = $("policyPort").valueAsNumber;
+  modelBusy(launching ? "Checking deployment settings…" : "Connecting…");
+  if (launching) send("model.launch", {port, target:$("recipe").value, quantization:$("precision").value,
+    download:$("downloads").checked, build:$("buildImage").checked});
+  else send("model.connect", {port, project:$("endpoint").dataset.project || null});
 };
 for (const button of $("jog").children) {
   button.onclick = () => send("robot.jog", {axis:Number(button.dataset.axis), direction:Number(button.dataset.direction)});

@@ -26,16 +26,35 @@
     <fieldset id="configuration" disabled>
       <label>Robot<select id="robot"></select></label>
       <label>Model<select id="model"></select></label>
-      <button id="attach" title="Connect a running OVLAB policy service">Connect model</button>
+      <button id="attach" title="Start or connect a local policy service">Connect model</button>
     </fieldset>
     <span id="connection" role="status">Connecting…</span>
   </header>
   <div id="error" role="alert" hidden></div>
-  <dialog id="endpoint">
+  <dialog id="endpoint" aria-labelledby="connectTitle">
     <h2 id="connectTitle">Connect a model</h2>
-    <p>Use a running OVLAB policy service on this computer. The service supplies its model and checkpoint identity.</p>
-    <p id="registered"></p>
-    <label>Local policy port<input id="policyPort" type="number" min="1" max="65535" value="8000"></label>
+    <fieldset id="modelSetup">
+      <div class="row tools" id="modelModes">
+        <button id="launchMode">Start locally</button><button id="attachMode">Existing service</button>
+      </div>
+      <div id="launchSettings">
+        <label>Plugin or deployment YAML<select id="recipe"></select></label>
+        <div id="weights">
+          <strong id="weightRepo"></strong>
+          <p id="weightSource"></p>
+          <p id="weightSuite"></p>
+        </div>
+        <label id="precisionField">Inference precision<select id="precision"></select></label>
+      </div>
+      <p id="registered"></p>
+      <label>Local policy port<input id="policyPort" type="number" min="1" max="65535" value="8000" required></label>
+      <div id="launchOptions">
+        <label class="inline"><input id="downloads" type="checkbox">Allow missing weights to download from Hugging Face</label>
+        <label class="inline"><input id="buildImage" type="checkbox">Build Docker image before starting</label>
+        <p id="serviceInfo"></p>
+      </div>
+    </fieldset>
+    <p id="modelProgress" role="status"></p>
     <p id="connectError" role="alert"></p>
     <div class="row"><button id="cancelConnect">Cancel</button><button class="primary" id="connect">Connect</button></div>
   </dialog>

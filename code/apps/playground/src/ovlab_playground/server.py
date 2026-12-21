@@ -29,8 +29,10 @@ def _frame(index, image):
 
 
 class PlaygroundServer:
-    def __init__(self, session: Session, ui: Path):
+    def __init__(self, session: Session, ui: Path, *, deployments=None):
         self.session = session
+        self.deployments = deployments
+        self.launch = None
         self.files = {"/": (ui / "index.html", "text/html"),
                       "/app.js": (ui / "app.js", "text/javascript"),
                       "/styles.css": (ui / "styles.css", "text/css")}
@@ -79,6 +81,8 @@ class PlaygroundServer:
         if redraw:
             frames, self.trajectory = self.session.render()
         state = self.session.state()
+        state["can_deploy"] = self.deployments is not None
+        state["deploying"] = (self.deployments.progress or "Starting model…") if self.launch else None
         now = time.monotonic()
         while self.steps and now - self.steps[0] > 1:
             self.steps.popleft()
@@ -101,6 +105,7 @@ class PlaygroundServer:
         self.sent_sensors = None
         self.steps.clear()
         session = self.session
+        progress = ""
         try:
             await self.publish(socket)
             next_step = next_frame = next_sensors = time.monotonic()
@@ -108,11 +113,24 @@ class PlaygroundServer:
             while True:
                 running = session.phase == "RUNNING" or session.step_once
                 timeout = max(0.0001, next_step - time.monotonic()) if running else None
+                if self.launch:
+                    timeout = 0.25
                 redraw = True
                 try:
                     try:
                         data = await asyncio.wait_for(socket.recv(), timeout)
                     except asyncio.TimeoutError:
+                        if self.launch:
+                            if not self.launch.done():
+                                if progress != self.deployments.progress:
+                                    progress = self.deployments.progress
+                                    await self.publish(socket, redraw=False)
+                                continue
+                            completed, self.launch = self.launch, None
+                            port, project = completed.result()
+                            session.command({"type": "model.connect", "port": port, "project": project})
+                            await self.publish(socket, redraw=False)
+                            continue
                         started = time.monotonic()
                         waiting = bool(session.mission.pending)
                         if not session.advance():
@@ -137,8 +155,23 @@ class PlaygroundServer:
                         if not isinstance(data, str):
                             raise ValueError("Commands must be JSON text")
                         message = json.loads(data)
+                        op = message.get("type") if isinstance(message, dict) else None
+                        if self.launch:
+                            raise ValueError("Wait for model startup to finish.")
+                        if op in ("model.catalog", "model.launch"):
+                            if not self.deployments or session.phase != "EDIT" or session.simulator.identity["robot"] != "Mounted Panda":
+                                raise ValueError("Select Mounted Panda in Edit mode to start a model.")
+                            if op == "model.catalog":
+                                rows = await asyncio.to_thread(self.deployments.catalog)
+                                await socket.send(json.dumps({"type": "model.catalog", "rows": rows}))
+                                continue
+                            if message.get("port") == socket.local_address[1]:
+                                raise ValueError("Choose a model port different from the Playground port.")
+                            progress = self.deployments.progress = "Checking deployment settings…"
+                            self.launch = asyncio.create_task(asyncio.to_thread(self.deployments.launch, message))
+                            await self.publish(socket, redraw=False)
+                            continue
                         session.command(message)
-                        op = message["type"]
                         if op in ("mission.start", "mission.resume", "engine.speed"):
                             self.steps.clear()
                             next_frame = next_step = time.monotonic()

@@ -22,6 +22,12 @@ def register(commands):
     endpoint.add_argument("--demo", action="store_true", help="scripted motion preview without a model")
     endpoint.add_argument("--policy-port", type=int, help="existing OVLAB policy RPC port on 127.0.0.1")
     endpoint.add_argument("--policy-socket", type=Path, help="existing local OVLAB policy RPC socket")
+    endpoint.add_argument("--deploy", metavar="PLUGIN_OR_YAML", help="start or reuse a persistent model service and connect")
+    parser.add_argument("--deploy-port", type=int, help="override the model port for --deploy")
+    parser.add_argument("--quantization", help="override the inference precision for --deploy")
+    parser.add_argument("--no-build", action="store_true", help="use an existing model image for --deploy")
+    parser.add_argument("--profile", help="local checkpoint profile for CLI and UI deployments")
+    parser.add_argument("--offline", action="store_true", help="disable checkpoint downloads for CLI and UI deployments")
 
 
 def _episode_metrics(root, catalog):
@@ -32,6 +38,8 @@ def _episode_metrics(root, catalog):
 
 
 def _playground(args):
+    if not args.deploy and (args.deploy_port is not None or args.quantization or args.no_build):
+        raise CliUsageError("--deploy-port, --quantization and --no-build require --deploy")
     if not 0 <= args.port <= 65535 or (args.policy_port is not None and not 1 <= args.policy_port <= 65535):
         raise CliUsageError("Choose ports in 1..65535 or --port 0 for automatic assignment")
     if not 0 <= args.seed < 2**32 or args.initial_state < 0:
@@ -39,6 +47,7 @@ def _playground(args):
     from ovlab_benchmarks import BenchmarkPlugin
     from ..extensions import ExtensionCatalog
     from ..loopback import in_wsl, windows_reaches_session
+    from ..playground_models import PlaygroundModels
 
     root = shared.repository_root()
     catalog = ExtensionCatalog(root, offline=True)
@@ -72,6 +81,9 @@ def _playground(args):
                            f"See code/apps/playground/README.md ({exc})") from exc
 
     with shared.interruptible(), ExitStack() as stack:
+        models = PlaygroundModels(root, policies, profile=args.profile, offline=args.offline)
+        if args.deploy:
+            args.policy_port = models.start_cli(args)
         print("Loading LIBERO-Goal…", flush=True)
         simulator = LiberoGoal(plugin, args.seed, args.initial_state)
         stack.callback(simulator.close)
@@ -90,13 +102,13 @@ def _playground(args):
             stack.callback(policy.close)
         worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="playground-policy")
         session = Session(simulator, policy, runs, exports, seed=args.seed, evaluate=evaluate,
-                          worker=worker, connect_port=connect_port,
+                          worker=worker, connect_port=connect_port, initial_port=args.policy_port,
                           providers={"benchmark": benchmark, "metrics": reference, "policies": policies})
         if args.video:
             from imageio_ffmpeg import get_ffmpeg_exe, write_frames
             get_ffmpeg_exe()
             session.records.video_encoder = write_frames
-        server = PlaygroundServer(session, root / "code/apps/playground-ui")
+        server = PlaygroundServer(session, root / "code/apps/playground-ui", deployments=models)
         try:
             asyncio.run(server.run(args.port, check_loopback=windows_reaches_session if in_wsl() else None))
         finally:

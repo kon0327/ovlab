@@ -19,7 +19,7 @@ from .simulator import Simulator, coordinate
 
 class Session:
     def __init__(self, simulator: Simulator, policy: PolicyAdapter | None, runs, exports, *,
-                 seed, evaluate, providers, worker=None, connect_port=None):
+                 seed, evaluate, providers, worker=None, connect_port=None, initial_port=None):
         self.simulator = simulator
         self.evaluate = evaluate
         self.worker = worker
@@ -38,9 +38,10 @@ class Session:
         elif isinstance(policy, MotionPreview):
             initial = "preview"
         else:
-            initial = "endpoint"
+            initial = f"tcp-{initial_port}" if initial_port else "endpoint"
             self._register(initial, policy)
         self.policy, self.identity, rpc = self.models[initial]
+        self._use_observation(self.identity)
         self.records = Recorder(runs, exports, {
             "id": str(self.run.run_id), "seed": seed, "created_ns": self.run.created_wall_time_utc_ns,
             "providers": providers, "simulator": simulator.identity, "policy": self.identity, "rpc": rpc,
@@ -54,12 +55,20 @@ class Session:
 
     def _register(self, key, policy):
         caps = policy.initialize(self.run)
-        negotiate_capabilities(self.simulator.capabilities, caps).require_compatible()
+        report = negotiate_capabilities(self.simulator.capabilities, caps)
+        observation = None
+        for name, (_, capabilities) in getattr(self.simulator, "observations", {}).items():
+            if negotiate_capabilities(capabilities, caps).compatible:
+                observation = name
+                break
+        if observation is None:
+            report.require_compatible()
         handshake = getattr(policy, "handshake", None) or {}
         model = handshake.get("model_identity", {})
         method = handshake.get("method_descriptor") or {}
         identity = {
             "id": key, "name": caps.component_name, "version": caps.component_version,
+            "observation": observation,
             "family": caps.metadata.get("policy_family"),
             "remote": bool(handshake),
             "dynamic": caps.supports_dynamic_instructions, "horizon": caps.maximum_action_horizon,
@@ -71,6 +80,10 @@ class Session:
                if field in handshake}
         self.models[key] = (policy, identity, rpc)
 
+    def _use_observation(self, identity):
+        if identity.get("observation"):
+            self.simulator.observation_profile = identity["observation"]
+
     def _select(self, key):
         if not isinstance(key, str) or key not in self.models:
             raise ValueError("Choose a connected model")
@@ -78,6 +91,7 @@ class Session:
         if identity["remote"] and self.simulator.identity["robot"] != "Mounted Panda":
             raise ValueError("Select Mounted Panda for LIBERO policy endpoints")
         self.policy, self.identity = policy, identity
+        self._use_observation(identity)
         self.records.select(self.simulator.identity, identity, rpc)
 
     def _connect(self, port, project):
@@ -93,6 +107,9 @@ class Session:
             policy = self.connect_port(port)
             try:
                 self._register(key, policy)
+            except ConnectionRefusedError as exc:
+                policy.close()
+                raise ValueError(f"No model is listening on port {port}. Start a model or check its port.") from exc
             except Exception:
                 policy.close()
                 raise

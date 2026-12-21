@@ -16,6 +16,7 @@ from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigSchemaError
 from ovlab_benchctl.image_metadata import IMAGE_CONTRACT_LABEL
 from ovlab_benchctl.plugin_identity import PLUGIN_BUILD_LABEL, plugin_build_identity
 from ovlab_benchctl.model_deployment import ModelDeployment, resolve_policy_service
+from ovlab_benchctl.playground_models import PlaygroundModels
 from ovlab_benchctl.strict_yaml import load
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -98,6 +99,34 @@ def test_model_deployment_dry_run_has_no_docker_or_disk_side_effects(deployment)
     assert not docker.commands and not owner.state_root.exists()
     offline = owner.run(owner.plan("configs/.tests/deploy/openvla.yaml", offline=True), dry_run=True)
     assert offline["build_command"][-2:] == ["openvla/policy-openvla", "--offline"]
+
+
+def test_playground_deploys_registered_yaml_and_reuses_only_verified_settings(deployment):
+    owner, docker = deployment
+    launcher = PlaygroundModels(ROOT, ["openvla-oft"], offline=True)
+    launcher.owner = owner
+    row = launcher.catalog()[0]
+    assert row["repo"] == "moojink/openvla-7b-oft-finetuned-libero-10"
+    message = dict(target=row["target"], port=8123, quantization="4bit", download=False, build=False)
+    for bad in (dict(target="../../private.yaml"), dict(port=True), dict(quantization="1bit"), dict(download=True)):
+        with pytest.raises(ValueError):
+            launcher.launch({**message, **bad})
+    assert not docker.commands
+    docker.plan = owner.plan(row["target"], port=8123, quantization="4bit", offline=True)
+    assert launcher.launch(message) == (8123, "openvla-oft")
+    command = next(cmd for cmd in docker.commands if cmd[:2] == ["docker", "run"])
+    target = command[command.index("serve") + 1]
+    assert (Path(docker.plan.state_directory) / target.removeprefix("/opt/ovlab/")).is_file()
+    policy_path = Path(docker.plan.state_directory) / "configs/plugins/configs/openvla-oft/policy/default.yaml"
+    settings = load(policy_path)["settings"]
+    assert settings["input"]["shape"] == [256, 256, 3]
+    assert settings["runtime"]["quantization"] == "4bit"
+    assert not any(cmd[0] == "bash" for cmd in docker.commands)
+    assert launcher.launch(message) == (8123, "openvla-oft")
+    assert sum(cmd[:2] == ["docker", "run"] for cmd in docker.commands) == 1
+    with pytest.raises(ValueError, match="different settings"):
+        launcher.launch({**message, "quantization": "8bit"})
+    assert docker.created
 
 
 def test_deployment_rejects_existing_container_and_cleans_failed_start(deployment):

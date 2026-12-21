@@ -84,7 +84,8 @@ After [native runtime setup](code/apps/playground/README.md), launch
 `./ovlab playground` and open the address it prints. Move objects, jog the
 arm, switch between Mounted Panda, Sawyer and KUKA iiwa, or restore a snapshot.
 Physics mode records the instruction and runs independently of inference.
-Connect a compatible policy on Mounted Panda to act on the instruction.
+On Mounted Panda, choose **Connect model → Start locally** to launch a plugin
+or deployment YAML. The CLI equivalent is `./ovlab playground --deploy openvla-oft`.
 
 Exploratory missions and their reports stay in separate `playground/`
 directories. Use a fresh benchmark run to collect evaluation evidence.
