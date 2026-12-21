@@ -1,8 +1,12 @@
 """Distribution boundaries for the public and explicitly private catalogs."""
 import json
+from pathlib import Path
+import runpy
 import shutil
 
 import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def _catalog(path):
@@ -82,3 +86,37 @@ def test_nonportable_catalog_does_not_replace_public_copy(studio_checkout, path)
         generator.main([], root=root)
     assert "local path" in str(error.value.__cause__)
     assert public.read_bytes() == before
+
+
+def test_pages_build_only_includes_public_editor_and_versioned_links(tmp_path):
+    from ovlab_benchctl.workflow_catalog import ASSETS
+
+    build = runpy.run_path(str(ROOT / "deploy/scripts/build-pages.py"))["build"]
+    site, revision = tmp_path / "site", "1" * 40
+    build(ROOT, site, revision)
+    assert {p.name for p in (site / "studio").iterdir()} == {*ASSETS, "catalog.js"}
+    assert {p.name for p in site.iterdir()} == {
+        "index.html", "mark.svg", "ovlab.svg", "site.css", "site.js",
+        "studio.png", "playground.png", "studio", ".nojekyll",
+    }
+    assert not _catalog(site / "studio/catalog.js")["private"]
+    assert "connect-src 'none'" in (site / "studio/index.html").read_text()
+    home = (site / "index.html").read_text()
+    assert f"/blob/{revision}/CONTRIBUTING.md" in home
+    assert (ROOT / "VERSION").read_text().strip() in home
+    assert f"git switch --detach {revision}" in home
+    with pytest.raises(FileExistsError):
+        build(ROOT, site, revision)
+
+
+def test_pages_build_rejects_private_catalog_without_leaving_partial_output(tmp_path):
+    script = runpy.run_path(str(ROOT / "deploy/scripts/build-pages.py"))
+    checkout = tmp_path / "checkout"
+    for path in (script["SITE"], script["EDITOR"]):
+        shutil.copytree(ROOT / path, checkout / path)
+    shutil.copyfile(ROOT / "VERSION", checkout / "VERSION")
+    (checkout / script["SITE"] / "index.html").write_text("<html></html>")
+    (checkout / script["EDITOR"] / "catalog.js").write_text('window.OVLAB_BUILDER_CATALOG = {"private":true};\n')
+    with pytest.raises(ValueError, match="public Studio catalog"):
+        script["build"](checkout, tmp_path / "site", "1" * 40)
+    assert not (tmp_path / "site").exists()

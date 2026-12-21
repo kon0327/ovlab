@@ -1,0 +1,32 @@
+name: Bug report
+description: Reproduce a problem in OVLAB, a workflow or a local browser application.
+body:
+  - type: markdown
+    attributes:
+      value: Keep credentials, private Studio URLs, personal paths and raw experiment data out of this public report.
+  - type: input
+    id: revision
+    attributes:
+      label: OVLAB revision
+      description: Paste the version and revision from ./ovlab --version or git rev-parse --short HEAD.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the OS, Python version and relevant browser, plugin, engine or GPU.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest command, workflow or sequence of UI actions that triggers the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+      description: Describe both outcomes and attach a short, sanitized error excerpt if available.
+    validations:
+      required: true

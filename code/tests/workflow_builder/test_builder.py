@@ -631,3 +631,39 @@ def test_quantized_training_cannot_be_exported_as_full_training(page, mode):
     assert page.locator('#export').is_disabled()
     assert 'PTQ' in page.locator('#issues').inner_text()
     assert document(page) == source
+
+
+def test_pages_preview_exports_yaml_without_a_local_backend(browser, tmp_path):
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    import runpy
+
+    root = tmp_path / 'public'
+    build = runpy.run_path(str(ROOT / 'deploy/scripts/build-pages.py'))['build']
+    build(ROOT, root / 'ovlab', 'a' * 40)
+    handler = partial(SimpleHTTPRequestHandler, directory=root)
+    with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        page = browser.new_page(accept_downloads=True)
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.on('request', lambda req: errors.append(req.url) if '/api/' in req.url else None)
+        try:
+            page.goto(f'http://127.0.0.1:{server.server_port}/ovlab/')
+            for width in (320, 541, 768, 1440):
+                page.set_viewport_size({'width': width, 'height': 900})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+            page.get_by_role('tab', name='Workflow Studio').focus()
+            page.keyboard.press('ArrowRight')
+            assert page.get_by_role('tabpanel', name='Playground').is_visible()
+            page.get_by_role('link', name='Open Workflow Studio').click()
+            page.locator('#blocks [data-model]').first.wait_for()
+            assert page.locator('#run').is_disabled()
+            plan = export_plan(page, tmp_path)
+            assert [step['phase'] for step in plan['steps']] == ['train', 'evaluate']
+            assert not errors
+        finally:
+            page.close()
+            server.shutdown()
+            thread.join()
