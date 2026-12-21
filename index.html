@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Plan and compare vision–language–action experiments with OVLAB. Try Workflow Studio, export YAML and check a plan locally without a GPU.">
+  <meta name="theme-color" content="#102238">
+  <title>OVLAB · OpenVLABenchmark</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="mark.svg" width="40" height="40" alt="">OVLAB</a>
+      <nav aria-label="Main">
+        <a href="#start">Quickstart</a>
+        <a href="#guides">Guides</a>
+        <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/CONTRIBUTING.md">Contribute</a>
+        <a href="https://github.com/kon0327/ovlab">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="cover">
+      <div class="wrap hero">
+        <div>
+          <p class="label">OpenVLABenchmark <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/RELEASE_NOTES.md">v0.2.0</a></p>
+          <h1>Compare robot policies <em>on the same tasks.</em></h1>
+          <p class="lede">Train and evaluate vision–language–action policies on LIBERO. Trace each result back to its checkpoint, settings and recorded episodes.</p>
+          <div class="actions">
+            <a class="primary" href="studio/">Open Workflow Studio <span aria-hidden="true">→</span></a>
+            <a href="#start">Start locally <span aria-hidden="true">↓</span></a>
+          </div>
+        </div>
+        <div class="illustration" aria-hidden="true"><img src="ovlab.svg" alt="" width="1200" height="360"></div>
+      </div>
+    </div>
+
+    <section class="wrap preview" aria-label="Explore the tools">
+      <div hidden role="tablist" aria-label="OVLAB applications">
+        <button role="tab" id="design" aria-selected="true" aria-controls="editor">Workflow Studio</button>
+        <button role="tab" id="explore" aria-selected="false" aria-controls="scene" tabindex="-1">Playground</button>
+      </div>
+      <div class="showcase" id="editor" role="tabpanel" aria-labelledby="design">
+        <div>
+          <p class="label">Browser editor</p>
+          <h2>Plan a training run and its evaluation.</h2>
+          <p>Open the sample workflow. Under <strong>Execution plan</strong>, see how evaluation picks up the checkpoint from training. Change the rollout count and export the YAML.</p>
+          <p>The editor saves drafts in your browser. To launch a job, use <code>./ovlab editor --serve</code> on your machine.</p>
+          <a class="more" href="studio/">Try the editor <span aria-hidden="true">→</span></a>
+        </div>
+        <a class="shot" href="studio.png" aria-label="View full-size Workflow Studio screenshot">
+          <img src="studio.png" width="1440" height="975" alt="The workflow connects an OpenVLA policy to a LIBERO benchmark and a run target.">
+        </a>
+      </div>
+      <div class="showcase" id="scene" role="tabpanel" aria-labelledby="explore">
+        <div>
+          <p class="label">Local simulation</p>
+          <h2>Move the arm before loading a model.</h2>
+          <p>Place objects on the table, switch robots and save a scene. Run physics alone or attach a compatible policy on Mounted Panda to follow an instruction.</p>
+          <p>Playground uses native LIBERO and MuJoCo. Exploratory missions stay separate from benchmark results.</p>
+          <a class="more" href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/code/apps/playground/README.md">Set up Playground <span aria-hidden="true">→</span></a>
+        </div>
+        <a class="shot" href="playground.png" aria-label="View full-size Playground screenshot">
+          <img src="playground.png" loading="lazy" width="1440" height="976" alt="Panda arm, tabletop objects, task instructions and controls for running physics.">
+        </a>
+      </div>
+    </section>
+
+    <section id="start">
+      <div class="wrap split">
+        <div>
+          <p class="label">Quickstart · CPU</p>
+          <h2>Check your first plan.</h2>
+          <p>Run these commands in Bash to try the same revision as this site. The installer uses Conda or a Python virtual environment.</p>
+          <p>Expect one <code>evaluate</code> phase, then <code>status verified</code>. These checks validate the example without Docker, weights or a GPU.</p>
+          <a class="more" href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/examples/benchmark-plugin/README.md">Run the full CPU example <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="terminal">
+          <div><span>Terminal</span><button id="copy" hidden>Copy commands</button></div>
+          <pre tabindex="0" aria-label="Bash commands"><code id="commands">git clone https://github.com/kon0327/ovlab.git
+cd ovlab
+git switch --detach 7dd9085c7d560dbf681794a056a986e807a33893
+source ./install-ovlab-env.sh
+
+./ovlab run examples/experiments/mock-smoke.yaml --plan
+./ovlab run examples/experiments/mock-smoke.yaml --verify</code></pre>
+          <span id="feedback" role="status"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="guides" class="wrap">
+      <p class="label">Documentation</p>
+      <h2>Follow an experiment.</h2>
+      <div class="guides">
+        <article>
+          <h3>01 &nbsp; Define</h3>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/docs/EXPERIMENT_WORKFLOW.md">Experiment format</a>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/DATASETS.md">Datasets</a>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/docs/ABLATIONS.md">Ablations</a>
+        </article>
+        <article>
+          <h3>02 &nbsp; Run</h3>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/TRAINING.md">Training</a>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/RUN.md">Evaluation</a>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/docs/HPC_EXECUTION.md">Slurm and HPC</a>
+        </article>
+        <article>
+          <h3>03 &nbsp; Verify</h3>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/REPORTING.md">Reports and exports</a>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/DATA_MANAGEMENT.md">Stored evidence</a>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/code/apps/benchctl/CLI_README.md">CLI reference</a>
+        </article>
+        <article>
+          <h3>04 &nbsp; Extend</h3>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/ARCHITECTURE.md">Architecture</a>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/docs/EXTENSION_DEVELOPMENT.md">Policy and benchmark plugins</a>
+          <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/docs/MODULES.md">Metrics and reports</a>
+        </article>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap bar">
+      <div><strong>OVLAB</strong> &nbsp; · &nbsp; Jiří Konečný, VSB – Technical University of Ostrava</div>
+      <a href="https://github.com/kon0327/ovlab/blob/7dd9085c7d560dbf681794a056a986e807a33893/CONTRIBUTING.md">Contribute to OVLAB <span aria-hidden="true">↗</span></a>
+    </div>
+  </footer>
+</body>
+</html>

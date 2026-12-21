@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title description">
+  <title id="title">OVLAB · OpenVLABenchmark</title>
+  <desc id="description">A robot arm follows a path to grasp a cube.</desc>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M0 32V0H32" fill="none" stroke="#28425a" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop offset="0" stop-color="#102238"/>
+      <stop offset=".34" stop-color="#102238"/>
+      <stop offset=".61" stop-color="#102238" stop-opacity="0"/>
+    </linearGradient>
+    <g id="joint">
+      <circle r="28" fill="#102238" stroke="#e1edfe" stroke-width="4"/>
+      <circle r="17" fill="#203d58" stroke="#82a8ca" stroke-width="2"/>
+      <circle r="5" fill="#61ecd4"/>
+    </g>
+    <g id="tick" stroke="#769bbc" stroke-width="1.5">
+      <path d="M-6 0H6M0-6V6"/>
+    </g>
+  </defs>
+  <path fill="#102238" d="M0 0h1200v360H0z"/>
+  <path fill="url(#grid)" d="M0 0h1200v360H0z"/>
+  <path fill="url(#fade)" d="M0 0h1200v360H0z"/>
+  <g transform="translate(68 78)" fill="none" stroke="#61ecd4" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M43 0v28M21 71 4 54l21-26h36l21 26-17 17"/>
+    <path d="M43 59 59 68v19l-16 9-16-9V68Z" fill="#61ecd4" stroke-width="4"/>
+  </g>
+  <g fill="none" stroke="#f6f9ff" stroke-width="18" stroke-linejoin="round">
+    <rect x="190" y="89" width="74" height="83" rx="31"/>
+    <path d="m284 81 36 90h7l36-90M390 80v92h65m14 7 37-90h8l37 90m-68-29h54"/>
+    <path d="M580 89v83h45c36 0 36-42 0-42 32 0 32-41 0-41h-45Zm0 41h45"/>
+  </g>
+  <text x="69" y="255" fill="#c6d9ec" font-family="DejaVu Sans,Arial,sans-serif" font-size="38" letter-spacing="1">OpenVLABenchmark</text>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <use href="#tick" x="704" y="32"/><use href="#tick" x="1152" y="320"/>
+    <use href="#tick" x="1152" y="32"/><use href="#tick" x="704" y="320"/>
+    <g stroke="#456886" fill="none" stroke-width="1.4">
+      <path d="m745 268 204-54 185 50-206 54Z"/>
+      <path d="m796 255 185 49m-134-63 185 50m-83-13 30 8m-81-59 185 51m-292 3 204-55m-159 67 205-55m-159 67 204-55"/>
+      <path d="M942 66A178 178 0 0 1 1120 244M942 16v106M887 66h108" stroke-dasharray="4 6"/>
+    </g>
+    <path d="M802 255v-55c0-57 53-73 91-35s110-8 108-48" stroke="#61ecd4" stroke-width="2.5" stroke-dasharray="5 7" fill="none"/>
+    <g fill="#61ecd4"><circle cx="893" cy="165" r="5"/><circle cx="999" cy="128" r="5"/></g>
+    <g fill="#193751" stroke="#e1edfe" stroke-width="3.5">
+      <path d="M995 252v13c0 17 102 17 102 0v-13" />
+      <ellipse cx="1046" cy="252" rx="51" ry="12"/>
+      <path d="M1013 251v-17l10-17v-34h46v34l10 17v17c0 9-66 9-66 0Z"/>
+      <path d="M1014 234c7 8 58 8 64 0m-55-20c7 6 39 6 46 0" fill="none" stroke="#82a8ca" stroke-width="2"/>
+      <path d="M1023 197 923 80l39-31 108 108 3 32-19 20Z"/>
+      <path d="m1035 165-71-79m80 71-71-78" stroke="#82a8ca" stroke-width="2"/>
+      <path d="m952 86-124 49-21-35 122-55Z"/>
+      <path d="m921 69-85 36" stroke="#82a8ca" stroke-width="2"/>
+      <path d="M785 116v34h34v-34M776 151h52v15h-52Z"/>
+    </g>
+    <use href="#joint" x="1046" y="178"/>
+    <use href="#joint" x="942" y="66"/>
+    <use href="#joint" transform="translate(802 116) scale(.8)"/>
+    <path d="m788 167-18 17 8 24m38-41 18 17-8 24" fill="none" stroke="#61ecd4" stroke-width="8"/>
+    <g stroke="#61ecd4" stroke-width="2.5">
+      <path d="m802 223 21 9v27l-21 9-21-9v-27Z" fill="#1e635f"/>
+      <path d="m781 232 21 10 21-10-21-9Z" fill="#61ecd4"/>
+      <path d="M802 242v26"/>
+    </g>
+    <g fill="none" stroke="#61ecd4" stroke-width="2">
+      <path d="M782 216h-10v10m50-10h10v10m-60 39v10h10m50-10v10h-10"/>
+    </g>
+  </g>
+</svg>
