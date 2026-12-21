@@ -20,6 +20,7 @@
   function update(current, next) {
     if (current.nodeType === 3) { if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue; return; }
     if (current.nodeType !== 1) return;
+    if (next.hasAttribute('data-keep-open') && current.open) next.open = true;
     for (const attribute of [...current.attributes]) if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
     for (const attribute of next.attributes) if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
     children(current, next);

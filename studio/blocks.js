@@ -15,7 +15,7 @@
     const wire = nested ? [path, evaluation.id].filter(Boolean).join('/') : path;
     const entry = entries.find(item => item.path === wire);
     const resolved = C.resolve(entry, 'evaluate', catalog);
-    if (!resolved || resolved.unavailable || !resolved.plugin || !resolved.components.benchmark || !resolved.components.protocol) return null;
+    if (!resolved || resolved.unavailable || !resolved.plugin || (resolved.document.components.benchmark && !resolved.components.benchmark) || !resolved.components.protocol) return null;
     const config = node.config.evaluate;
     if (train !== !!node.config.train || (train ? config.checkpoint_from !== path : C.own(config, 'checkpoint_from'))) return null;
     const training = train && C.resolve(entry, 'train', catalog);
@@ -31,7 +31,10 @@
     const list = root.children.map(node => branch(node, node.id, entries, catalog));
     const common = model => {
       const {benchmark, metrics, protocol, artifacts} = model.resolved.components;
-      return {benchmark, metrics, protocol, artifacts, reporting: model.resolved.document.reporting};
+      // The task and protocol stay shared. Some policies require different camera inputs.
+      const scenario = benchmark && C.clone(benchmark);
+      if (scenario) delete scenario.settings.observation;
+      return {benchmark: scenario, metrics, protocol, artifacts, reporting: model.resolved.document.reporting};
     };
     if (list.some(model => !model || !C.sameDocument(common(model), common(list[0])))) return null;
     return list;
@@ -73,7 +76,6 @@
     const observationPath = 'component_patches.benchmark.settings.observation';
     const recipes = catalog.workflows.map(row => row.document).filter(doc => doc.config?.evaluate);
     const starter = recipes.find(doc => project(doc, catalog)?.[0]?.path === '');
-    const observations = recipes.map(doc => C.get(doc.config.evaluate, observationPath)).filter(row => row?.profile);
     // Labels are presentation only. The registry supplies the policies and all capabilities.
     const labels = {openvla: 'OpenVLA', lora: 'LoRA', openvla_oft: 'OpenVLA-OFT', openvla_quic: 'OpenVLA QuIC', quic: 'QuIC'};
     const readable = name => C.own(labels, name) ? labels[name] : name.replace(/_/g, ' ');
@@ -190,29 +192,116 @@
         <div class="block-actions"><button class="text-button" data-select="${esc(model.path)}">Settings</button>
         ${models.length > 1 ? '<button class="text-button" data-remove-model>Remove</button>' : ''}</div></article>`;
     }
+    const benchmarkOptions = catalog.components.benchmark
+      .filter(row => row.document.type === 'mock' || C.pluginForBenchmark(catalog, row.document))
+      .sort((a, b) => Number(a.document.type === 'mock') - Number(b.document.type === 'mock'));
+    const benchmarkLabel = row => row.document.type === 'libero' ? 'LIBERO' : row.document.type === 'mock' ? 'Mock · test only' : readable(row.document.type);
+    const suiteLabel = suite => String(suite).replace(/^libero_/, 'LIBERO ').replace(/_/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase());
+    const benchmarkRef = config => config.patch?.components?.benchmark ?? C.profile(catalog, 'evaluate', config.profile)?.document.components.benchmark;
+    function observationOptions(ref) {
+      return recipes.filter(doc => benchmarkRef(doc.config.evaluate) === ref)
+        .map(doc => C.get(doc.config.evaluate, observationPath)).filter(row => row?.profile);
+    }
+    function benchmarkPicker() {
+      const choices = benchmarkOptions.map(row => option(row.ref, benchmarkLabel(row))).join('');
+      return `<label class="block-field model-picker benchmark-picker"><svg aria-hidden="true"><use href="#i-plus"/></svg>
+        <select aria-label="Choose benchmark" data-component-ref="benchmark" data-new-benchmark><option value="" selected disabled>Choose benchmark</option>${choices}</select></label>
+        <p>Choose the environment and tasks for ${models.length === 1 ? 'this model' : 'all ' + models.length + ' models'}.</p>`;
+    }
+    function sharedSuites(suites) {
+      return Object.keys(suites).filter(key => models.every(model => {
+        const required = C.requiredSuite(model.resolved.plugin, suites);
+        return !required || required === key;
+      }));
+    }
+    function benchmarkCatalog() {
+      const providers = benchmarkOptions.filter(row => row.document.type !== 'mock');
+      return `<div class="model-catalog">${providers.map(row => {
+        const {settings, provider} = row.document;
+        const suites = catalog.benchmark_tasks?.[provider];
+        const keys = suites ? sharedSuites(suites) : [];
+        const description = suites ? keys.length + (keys.length === 1 ? ' suite · ' : ' suites · ') + keys.reduce((n, key) => n + Object.keys(suites[key]).length, 0) + ' tasks' :
+          settings.task_ids !== undefined ? 'Select tasks by ID' : row.label;
+        const options = suites ? keys.map(key =>
+          `<button data-choose-benchmark="${esc(row.ref)}" data-choose-suite="${esc(key)}">${esc(suiteLabel(key))}</button>`).join('') : '';
+        return `<section class="benchmark-option">
+          <button class="catalog-model" data-choose-benchmark="${esc(row.ref)}">
+            <strong>${esc(benchmarkLabel(row))}<svg aria-hidden="true"><use href="#i-chevron"/></svg></strong>
+            <small>${esc(description)}</small>
+          </button>${options ? `<div class="suite-options">${options}</div>` : ''}</section>`;
+      }).join('')}</div>`;
+    }
+    function taskChooser(tasks, indices) {
+      const entries = Object.entries(tasks), all = indices === 'all';
+      const selected = new Set(all ? entries.map(([id]) => Number(id)) : Array.isArray(indices) ? indices : []);
+      return `<details class="task-chooser" data-keep-open>
+        <summary>Choose by name <span>${selected.size} / ${entries.length}</span></summary>
+        <div class="task-actions"><button class="text-button" data-choose-tasks="all">Select all</button>
+        <button class="text-button" data-choose-tasks="${esc(entries[0][0])}">First only</button></div>
+        <div class="benchmark-task-list">${entries.map(([id, name]) =>
+          `<label title="${esc(name)}"><input type="checkbox" data-benchmark-task="${esc(id)}" ${selected.has(Number(id)) ? 'checked' : ''}>
+          <span>${esc(id)}</span>${esc(name.replace(/_/g, ' '))}</label>`).join('')}</div></details>`;
+    }
     function benchmarkFields(model) {
       const {components, document: doc, benchmarkPlugin} = model.resolved;
       const benchmark = components.benchmark, protocol = components.protocol.execution;
-      const choices = (kind, label) => field(label, `<select data-component-ref="${kind}">${catalog.components[kind].map(row => option(row.ref, row.document.type || row.label, doc.components[kind])).join('')}</select>`);
-      let content = choices('benchmark', 'Benchmark');
-      if (benchmarkPlugin && observations.length && benchmark.settings.observation) {
+      if (!benchmark) return benchmarkPicker();
+      const {settings} = benchmark, ref = doc.components.benchmark;
+      const choices = (kind, label) => {
+        const items = kind === 'benchmark' ? benchmarkOptions : catalog.components[kind];
+        return field(label, `<select data-component-ref="${kind}">${items.map(row => option(row.ref, kind === 'benchmark' ? benchmarkLabel(row) : row.document.type || row.label, doc.components[kind])).join('')}</select>`);
+      };
+      const suites = catalog.benchmark_tasks?.[benchmark.provider], tasks = C.benchmarkTasks(catalog, benchmark);
+      let identity = choices('benchmark', 'Benchmark');
+      if (settings.suite && suites) {
+        const keys = sharedSuites(suites);
+        const invalid = keys.includes(settings.suite) ? '' : `<option value="" selected disabled>${esc(suiteLabel(settings.suite))} · incompatible</option>`;
+        identity += field('Task suite', `<select data-suite>${invalid}${keys.map(key => option(key, suiteLabel(key), settings.suite)).join('')}</select>`);
+        if (keys.length === 1) identity += `<p>Selected policy requires ${esc(suiteLabel(keys[0]))}.</p>`;
+      }
+      if (benchmark.type === 'mock') identity += '<p>Synthetic test environment. Check policy compatibility before running.</p>';
+      let content = slot(identity);
+      if (benchmarkPlugin?.authoring?.task_selection?.format === 'indices') {
+        const indices = settings.task_indices;
+        content += slot(field('Task indices', `<input data-tasks value="${esc(indices)}" placeholder="0,1 or all">`) +
+          (tasks && Object.keys(tasks).length ? taskChooser(tasks, indices) : ''));
+      }
+      if (settings.task_ids !== undefined) content += slot(field('Task IDs', `<input data-task-ids value="${esc(settings.task_ids)}" placeholder="Comma-separated IDs or all">`));
+      const observations = observationOptions(ref);
+      const inputs = models.map(row => row.resolved.components.benchmark.settings.observation);
+      if (inputs.some(input => !C.sameDocument(input, inputs[0]))) {
+        const profiles = inputs.map((input, i) => {
+          const label = input?.profile ? readable(input.profile) : 'Custom';
+          const cameras = Object.keys(input?.cameras || {}).length;
+          return `<p>Model ${i + 1} · ${esc(label)}${cameras ? ' · ' + cameras + (cameras === 1 ? ' camera' : ' cameras') : ''}</p>`;
+        });
+        content += slot('<strong class="observation-title">Observation by model</strong>' + profiles.join(''));
+      } else if (benchmarkPlugin && observations.length && settings.observation) {
         const selected = C.get(model.config, observationPath);
         const active = selected ? observations.findIndex(row => C.sameDocument(row, selected)) : -2;
-        content += field('Observation', `<select data-observation>${option(-2, 'Benchmark default', active)}
+        const base = catalog.components.benchmark.find(row => row.ref === ref).document.settings.observation?.profile;
+        content += slot(field('Observation', `<select data-observation>${option(-2, base ? readable(base).replace(/rgb/i, 'RGB') + ' · default' : 'Benchmark default', active)}
           ${active === -1 ? '<option value="-1" selected disabled>Custom</option>' : ''}
-          ${observations.map((row, i) => option(i, row.profile, active)).join('')}</select>`);
+          ${observations.map((row, i) => option(i, readable(row.profile).replace(/oft/i, 'OFT'), active)).join('')}</select>`), active === -2);
       }
-      if (benchmarkPlugin?.authoring?.task_selection?.format === 'indices') content += field('Task indices', `<input data-tasks value="${esc(benchmark.settings.task_indices)}">`);
-      if (benchmark.settings.task_ids !== undefined) content += field('Task IDs', `<input data-task-ids value="${esc(benchmark.settings.task_ids)}">`);
-      content += `<div class="field-row">${number('Rollouts', 'rollouts_per_task', protocol.rollouts_per_task)}${number('Seed', 'base_seed', protocol.base_seed, 0)}</div>`;
-      content += number('Step limit', 'maximum_episode_steps', protocol.maximum_episode_steps);
-      content += choices('metrics', 'Metrics');
-      content += field('Evaluation report', `<select data-report>${catalog.reports.map(r => option(r.ref, r.label, doc.reporting?.config)).join('')}</select>`);
-      return content;
+      const selected = settings.task_indices ?? settings.task_ids;
+      const count = Array.isArray(selected) ? selected.length : tasks ? Object.keys(tasks).length : settings.task_count;
+      const episodes = count * protocol.rollouts_per_task;
+      content += slot(`<div class="field-row">${number('Rollouts', 'rollouts_per_task', protocol.rollouts_per_task)}${number('Seed', 'base_seed', protocol.base_seed, 0)}</div>` +
+        number('Step limit', 'maximum_episode_steps', protocol.maximum_episode_steps) +
+        (episodes > 0 ? `<p class="episode-count">${episodes} episode${episodes === 1 ? '' : 's'}${models.length > 1 ? ' per model · ' + episodes * models.length + ' total' : ''}</p>` : ''));
+      const renderers = Object.keys(benchmarkPlugin?.execution_profiles || {});
+      let advanced = doc.deployment && renderers.length ? field('Renderer', `<select data-renderer>${option('', 'Provider default', doc.deployment.renderer ?? '')}
+        ${renderers.map(key => option(key, key, doc.deployment.renderer)).join('')}</select>`) : '';
+      advanced += choices('metrics', 'Metrics');
+      advanced += field('Evaluation report', `<select data-report>${catalog.reports.map(r => option(r.ref, r.label, doc.reporting?.config)).join('')}</select>`);
+      return content + `<details class="benchmark-advanced" data-keep-open><summary>Execution &amp; reporting</summary>${slot(advanced)}</details>`;
     }
     function benchmarkCard(model) {
       const benchmark = model.resolved.components.benchmark;
-      return `<article class="block benchmark-block" data-block="benchmark">${heading('Benchmark', benchmark.settings.suite || benchmark.type)}${benchmarkFields(model)}
+      const title = benchmark ? (benchmark.settings.suite ? suiteLabel(benchmark.settings.suite) : readable(benchmark.type)) : 'New benchmark';
+      return `<article class="block benchmark-block" data-block="benchmark">${heading(models.length > 1 ? 'Shared benchmark' : 'Benchmark', title)}${benchmarkFields(model)}
+        ${benchmark ? '' : benchmarkCatalog()}
         <button class="text-button" data-select="${esc(model.wire)}">Settings</button></article>`;
     }
     function targetFields(row) {
@@ -237,8 +326,9 @@
       }
       if (kind === 'benchmark') {
         const benchmark = models[0].resolved.components.benchmark;
+        if (!benchmark) return {title: 'Choose benchmark', subtitle: 'Shared evaluation settings', fields: benchmarkPicker() + benchmarkCatalog()};
         const scope = models.length > 1 ? ' · Shared by ' + models.length + ' models' : '';
-        return {title: 'Benchmark settings', subtitle: (benchmark.settings.suite || benchmark.type) + scope, fields: benchmarkFields(models[0])};
+        return {title: 'Benchmark settings', subtitle: (benchmark.settings.suite ? suiteLabel(benchmark.settings.suite) : readable(benchmark.type)) + scope, fields: benchmarkFields(models[0])};
       }
       const row = session.targets.find(row => row.id === session.target);
       return {title: 'Run target settings', subtitle: row?.id || (session.online ? 'Local' : 'Offline'), fields: targetFields(row)};
@@ -276,8 +366,8 @@
     }
     function syncDraft() {
       $('#compare').disabled = hasDraft() || !models?.length;
-      for (const element of document.querySelectorAll('[data-choose-model], .block-field input, .block-field select, .sweep input, [data-sweep], [data-remove-model]')) {
-        element.disabled = hasDraft() || (element.hasAttribute('data-adapter') && element.options.length === 1);
+      for (const element of document.querySelectorAll('[data-benchmark-task], [data-choose-tasks], [data-choose-benchmark], [data-choose-model], .block-field input, .block-field select, .sweep input, [data-sweep], [data-remove-model]')) {
+        element.disabled = hasDraft() || (element.matches('[data-adapter], [data-suite]') && element.options.length === 1);
       }
     }
     function render(list, visible) {
@@ -308,9 +398,10 @@
     }
     function trainingConfig(evaluated) {
       const methods = catalog.slots?.[evaluated.plugin?.provider_ref]?.adapters || [];
-      const suite = evaluated.components.benchmark.settings.suite;
+      const suite = evaluated.components.benchmark?.settings.suite;
+      const defaultSuite = starter && catalog.components.benchmark.find(row => row.ref === benchmarkRef(starter.config.evaluate))?.document.settings.suite;
       const examples = catalog.workflows.map(row => row.document.config?.train).filter(Boolean);
-      const dataset = examples.map(train => train.patch?.dataset).find(row => row?.ref?.split('/').at(-1) === suite);
+      const dataset = examples.map(train => train.patch?.dataset).find(row => row?.ref && row.ref.split('/').at(-1) === (suite || defaultSuite));
       const profiles = catalog.training.map(row => row.document.dataset.ref || !dataset ?
         {profile: row.ref} : {profile: row.ref, patch: {dataset}});
       for (const train of [...examples, ...profiles]) {
@@ -339,8 +430,11 @@
     }
     function configureModel(model, value) {
       const {plugin, profile, template} = modelOptions.find(row => row.ref === value);
+      const priorBenchmark = benchmarkRef(model.config);
       adapter(model, 'profile');
       model.config.profile = profile.ref;
+      // Preserve the choice even when switching to a profile with its own benchmark.
+      C.set(model.config, 'patch.components.benchmark', priorBenchmark || (profile.document.components.benchmark ? '' : undefined));
       C.set(model.config, 'patch.components.policy', value === profile.document.components.policy ? undefined : value);
       C.set(model.config, 'component_patches.policy', undefined);
       C.set(model.config, 'patch.deployment.profile', undefined);
@@ -359,19 +453,69 @@
       }
       if (recipe?.component_patches?.policy) C.set(model.config, 'component_patches.policy', C.clone(recipe.component_patches.policy));
       const prior = C.get(model.config, observationPath);
-      if (model.node === current() && (!prior || observations.some(row => C.sameDocument(row, prior)))) {
-        const observation = C.get(recipe, observationPath);
+      const ref = benchmarkRef(model.config);
+      if (ref && (!prior || observationOptions(ref).some(row => C.sameDocument(row, prior)))) {
+        const observation = recipe && benchmarkRef(recipe) === ref ? C.get(recipe, observationPath) : undefined;
         C.set(model.config, observationPath, observation && C.clone(observation));
       }
       if (plugin.capabilities?.checkpoint_binding?.adapter_identity) adapter(model, 'train');
     }
+    function chooseBenchmark(ref, suite) {
+      if (models[0].resolved.document.components.benchmark === ref && !suite) return;
+      const templates = models.map(model => {
+        const option = modelOptions.find(row => row.ref === model.resolved.document.components.policy);
+        const config = option?.template?.config.evaluate;
+        return config && benchmarkRef(config) === ref ? config : null;
+      });
+      const template = templates.find(Boolean) || (starter && benchmarkRef(starter.config.evaluate) === ref ? starter.config.evaluate : null);
+      const patch = template?.component_patches?.benchmark;
+      const benchmark = benchmarkOptions.find(row => row.ref === ref).document;
+      if (!change(() => {
+        for (const [index, model] of models.entries()) {
+          C.set(model.config, 'patch.components.benchmark', ref);
+          C.set(model.config, 'component_patches.benchmark', patch && C.clone(patch));
+          const observation = C.get(templates[index], observationPath);
+          C.set(model.config, observationPath, observation && C.clone(observation));
+          if (suite && suite !== benchmark.settings.suite) {
+            C.set(model.config, 'component_patches.benchmark.settings.suite', suite);
+            const first = Object.keys(catalog.benchmark_tasks[benchmark.provider][suite])[0];
+            C.set(model.config, 'component_patches.benchmark.settings.task_indices', [Number(first)]);
+          }
+          C.set(model.config, 'patch.deployment.renderer', undefined);
+        }
+      })) return;
+      if (models?.length) select(models[0].wire, 'benchmark');
+    }
+    function editBenchmark() {
+      select(models[0].wire, 'benchmark');
+      const picker = host.querySelector('[data-component-ref="benchmark"]');
+      picker.scrollIntoView({block: 'center', inline: 'nearest'});
+      picker.focus({preventScroll: true});
+    }
+    function chooseTasks(indices) {
+      change(() => {
+        if (!indices.length) throw new Error('Keep at least one task selected.');
+        for (const row of models) componentValue(row, 'component_patches.benchmark.settings.task_indices', C.clone(indices));
+      });
+    }
     $('.workspace').addEventListener('change', event => {
       if (!event.target.closest('#blocks, .block-properties')) return;
       const input = event.target, value = input.value.trim(), data = input.dataset;
+      if (input.matches('[data-benchmark-task]')) {
+        const {benchmark} = models[0].resolved.components;
+        const ids = benchmark.settings.task_indices;
+        const selected = new Set(ids === 'all' ? Object.keys(C.benchmarkTasks(catalog, benchmark)).map(Number) : Array.isArray(ids) ? ids : []);
+        if (input.checked) selected.add(Number(data.benchmarkTask));
+        else selected.delete(Number(data.benchmarkTask));
+        chooseTasks([...selected]);
+        return;
+      }
       if (input.type === 'checkbox') return;
+      if (data.componentRef === 'benchmark') { chooseBenchmark(value); return; }
       if (input.matches('[data-new-model]')) { addModel(value); return; }
       if (input.matches('[data-target]')) { run.selectTarget(value); return; }
       const model = models[input.closest('[data-index]')?.dataset.index || 0];
+      if (input.matches('[data-model]') && host.contains(input)) select(model.path, 'model');
       change(() => {
         if (input.matches('[data-model]')) configureModel(model, value);
         else if (input.matches('[data-adapter]')) adapter(model, value);
@@ -385,7 +529,17 @@
           if (data.componentRef) {
             C.set(row.config, 'patch.components.' + data.componentRef, value);
             C.set(row.config, 'component_patches.' + data.componentRef, undefined);
-          } else if (input.matches('[data-observation]')) C.set(row.config, observationPath, value === '-2' ? undefined : C.clone(observations[Number(value)]));
+          } else if (input.matches('[data-suite]')) {
+            const benchmark = row.resolved.components.benchmark;
+            if (value === benchmark.settings.suite) continue;
+            const tasks = catalog.benchmark_tasks[benchmark.provider][value];
+            componentValue(row, 'component_patches.benchmark.settings.suite', value);
+            const indices = benchmark.settings.task_indices === 'all' ? 'all' : [Number(Object.keys(tasks)[0])];
+            componentValue(row, 'component_patches.benchmark.settings.task_indices', indices);
+          } else if (input.matches('[data-observation]')) {
+            const observations = observationOptions(row.resolved.document.components.benchmark);
+            C.set(row.config, observationPath, value === '-2' ? undefined : C.clone(observations[Number(value)]));
+          } else if (input.matches('[data-renderer]')) C.set(row.config, 'patch.deployment.renderer', value || undefined);
           else if (data.number) componentValue(row, 'component_patches.protocol.execution.' + data.number, Number(value));
           else if (input.matches('[data-report]')) C.set(row.config, 'patch.reporting.config', value);
           else if (input.matches('[data-tasks],[data-task-ids]')) {
@@ -398,6 +552,14 @@
       });
     });
     $('.workspace').addEventListener('click', event => {
+      const benchmark = event.target.closest('[data-choose-benchmark]');
+      if (benchmark) { chooseBenchmark(benchmark.dataset.chooseBenchmark, benchmark.dataset.chooseSuite); return; }
+      const tasks = event.target.closest('[data-choose-tasks]');
+      if (tasks) {
+        const value = tasks.dataset.chooseTasks;
+        chooseTasks(value === 'all' ? 'all' : [Number(value)]);
+        return;
+      }
       const choice = event.target.closest('[data-choose-model]');
       if (choice) addModel(choice.dataset.chooseModel);
     });
@@ -427,6 +589,8 @@
         } else {
           node = root;
           node.config = C.clone(starter.config);
+          C.set(node.config.evaluate, 'patch.components.benchmark', '');
+          C.set(node.config.evaluate, 'component_patches.benchmark', undefined);
         }
         if (value) configureModel({node, path: node === root ? '' : node.id, config: node.config.evaluate}, value);
       })) return;
@@ -476,7 +640,7 @@
       } catch (exc) { toast(exc.message); }
       event.target.value = '';
     };
-    return {render, startModel, duplicateModel: index => addModel(null, index), canStart: starter && modelOptions.length, properties, highlight, syncDraft};
+    return {render, startModel, editBenchmark, duplicateModel: index => addModel(null, index), canStart: starter && modelOptions.length, properties, highlight, syncDraft};
   }
   global.OVLABBlocks = {project, compare, mount};
 })(typeof window === 'undefined' ? globalThis : window);

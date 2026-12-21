@@ -247,7 +247,7 @@
       window.OVLABStudioDOM.render($('#inspector'), html);
       return;
     }
-    const checks = analysis.issues.filter(issue => issue.path === item.path && issue.severity !== 'info');
+    const checks = analysis.issues.filter(issue => issue.path === item.path && issue.severity !== 'info' && !(view === 'blocks' && issue.needsBenchmark));
     if (checks.length) html += `<section class="node-checks" data-inspector-key="checks" aria-label="Selected node checks">${checks.map(issue => `<p class="${issue.severity}">${esc(issue.message)}${issue.fix ? `<button class="text-button" data-fix="${esc(issue.fix)}" data-fix-path="${esc(issue.path)}">Evaluate only children</button>` : ''}</p>`).join('')}</section>`;
     html += '<section class="inspector-section" data-inspector-key="identity">' + field('Display name', 'name', node.id, {reset: !!item.path}) + `<div class="field"><label for="node-id">Node ID</label><input id="node-id" data-rename value="${esc(node.id)}" maxlength="120"><small>Stable path segment. References update when you rename a node.</small></div>`;
     if (item.parent !== null) html += `<div class="field"><label for="node-parent">Parent node</label><select id="node-parent" data-parent>${options(analysis.entries.filter(other => other.path !== item.path && !other.path.startsWith(item.path + '/')).map(other => ({ref: other.path, label: other.path || '<root>'})), item.parent)}</select></div><div class="button-row"><button class="button small" data-action="up">↑ Move up</button><button class="button small" data-action="down">↓ Move down</button></div>`;
@@ -293,15 +293,16 @@
     window.OVLABStudioDOM.render($('#view-plan'), header + (errors.length ? '<p class="plan-warning">Preview only. Resolve the configuration errors before this workflow can run. Blocked phases remain visible below.</p>' : '') + table + `<div class="command-box">Export YAML into <code>experiments/workflows/</code> and check it with the CLI.<br><code>${esc($('#copy-command').textContent)}</code><br>Model, dataset and GPU availability are checked when the experiment starts.</div>`);
   }
   function renderIssues() {
-    const errors = analysis.issues.filter(issue => issue.severity === 'error'), warnings = analysis.issues.filter(issue => issue.severity === 'warning');
+    const issues = analysis.issues.filter(issue => !(view === 'blocks' && issue.needsBenchmark));
+    const errors = issues.filter(issue => issue.severity === 'error'), warnings = issues.filter(issue => issue.severity === 'warning');
     const status = $('#validation-status'); status.className = 'validation-status' + (errors.length ? ' invalid' : warnings.length ? ' warning' : '');
     status.innerHTML = errors.length ? `${errors.length} ${errors.length === 1 ? 'error' : 'errors'}` : warnings.length ? `${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'}` : `${icon('check')}Browser checks passed`;
     status.setAttribute('aria-label', errors.length ? `${errors.length} configuration errors. Show checks.` : warnings.length ? `${warnings.length} configuration warnings. Show checks.` : 'Browser checks passed. Show checks.');
-    window.OVLABStudioDOM.render($('#issues'), analysis.issues.map(issue => `<div class="issue-row ${issue.severity}"><span class="issue-icon" aria-hidden="true">${issue.severity === 'error' ? '!' : issue.severity === 'warning' ? '!' : 'i'}</span><span><button class="issue-node" data-select="${esc(issue.path)}">${esc(issue.path || '<root>')}</button> · ${esc(issue.message)}${issue.fix ? `<button class="text-button issue-fix" data-fix="${esc(issue.fix)}" data-fix-path="${esc(issue.path)}" ${hasDraft() ? 'disabled' : ''}>Evaluate only children</button>` : ''}</span></div>`).join(''));
-    const choosing = inspected === 'picker' || !analysis.phaseCount;
+    window.OVLABStudioDOM.render($('#issues'), issues.map(issue => `<div class="issue-row ${issue.severity}"><span class="issue-icon" aria-hidden="true">${issue.severity === 'error' ? '!' : issue.severity === 'warning' ? '!' : 'i'}</span><span><button class="issue-node" data-select="${esc(issue.path)}">${esc(issue.path || '<root>')}</button> · ${esc(issue.message)}${issue.fix ? `<button class="text-button issue-fix" data-fix="${esc(issue.fix)}" data-fix-path="${esc(issue.path)}" ${hasDraft() ? 'disabled' : ''}>Evaluate only children</button>` : ''}</span></div>`).join(''));
+    const choosing = inspected === 'picker' || !analysis.phaseCount || analysis.issues.some(issue => issue.needsBenchmark);
     status.hidden = choosing && !errors.length && !warnings.length;
     $('#export').disabled = !!errors.length || hasDraft() || choosing;
-    $('#export').title = choosing ? 'Choose a model or configure a phase before exporting.' : errors.length ? 'Resolve errors before exporting.' : hasDraft() ? 'Apply or discard your editor draft first.' : 'Download a CLI-compatible workflow YAML';
+    $('#export').title = choosing ? 'Finish choosing the model and benchmark before exporting.' : errors.length ? 'Resolve errors before exporting.' : hasDraft() ? 'Apply or discard your editor draft first.' : 'Download a CLI-compatible workflow YAML';
   }
   function renderDraftState() {
     const pending = hasDraft(), owned = advancedDraft?.path === selected;
@@ -423,7 +424,7 @@
   }
   function clearSelection() { select('', null); }
   $('#blocks').addEventListener('focusin', event => {
-    if (event.target.matches('.block-field input, .block-field select')) selectBlock(event.target.closest('.block'));
+    if (event.target.matches('.block-field input, .block-field select, [data-benchmark-task]')) selectBlock(event.target.closest('.block'));
   });
   $('#blocks').addEventListener('keydown', event => {
     if (!event.target.matches('.block-handle') || !['Enter', ' '].includes(event.key)) return;
@@ -476,6 +477,7 @@
         heading(cards.length ? 'Model comparison' : 'Model and benchmark');
         item('Add model', icon('plus'), blocks.startModel);
         if (index >= 0) item('Duplicate model ' + (index + 1), icon('copy'), () => blocks.duplicateModel(index));
+        if (cards.length) item($('#blocks [data-new-benchmark]') ? 'Choose benchmark' : 'Edit benchmark', icon('plan'), blocks.editBenchmark);
       }
     }
     heading('Add child to ' + (path || workflow.id));

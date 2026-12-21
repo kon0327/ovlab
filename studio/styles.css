@@ -1899,3 +1899,37 @@ textarea:read-only { background:#f3f3f8; color:#85899b; }
   .model-library { grid-column:1 }
   .model-slot .block-field input[readonly] { min-height:0 }
 }
+
+/* Benchmark selection and task groups */
+.benchmark-picker svg,.benchmark-picker select,.task-chooser summary,.benchmark-advanced summary { color:#3154ae }
+.benchmark-picker select { background-color:#f6f8ff; border-color:#4769c1 }
+.benchmark-picker select:hover { background-color:#edf2ff }
+.benchmark-option { min-width:0; border:1px solid #cedbe4; border-radius:9px; background:var(--surface) }
+.benchmark-option .catalog-model { width:100%; border:0; box-shadow:none }
+.benchmark-option .catalog-model:hover { color:#3154ae; background-color:#f6f8ff }
+.benchmark-option .catalog-model svg { color:#3154ae }
+.suite-options { display:grid; gap:6px; grid-template-columns:repeat(auto-fit,minmax(min(88px,100%),1fr)); padding:0 12px 12px }
+.suite-options button { background:#edf2ff; color:#3154ae; font-size:.73rem; font-weight:600; padding:9px 3px; border:none; border-radius:6px }
+.suite-options button:hover { background:#dce7ff }
+.benchmark-block { gap:8px }
+.observation-title { font-size:.78rem; color:#405368 }
+.benchmark-block .model-slot { gap:7px; padding:8px }
+.block-properties details { border:none }
+.block-properties details>summary { padding:5px 0 }
+.block-properties details>summary::after { color:var(--muted) }
+.benchmark-block .model-slot:focus-within { border-color:#4769c1 }
+.task-chooser,.benchmark-advanced { font-size:.8rem; min-width:0 }
+.task-chooser summary,.benchmark-advanced summary { font-weight:600; cursor:pointer; padding:4px 0 }
+.task-chooser summary span { float:right; color:var(--muted); font-weight:500; font-variant-numeric:tabular-nums }
+.task-actions { display:flex; gap:10px; justify-content:space-between; margin-block:8px }
+.task-actions .text-button { font-size:.76rem }
+.benchmark-task-list { max-height:218px; overflow:auto; overscroll-behavior:contain }
+.benchmark-task-list label {
+  display:grid; grid-template-columns:16px 16px 1fr; gap:5px; padding:8px 4px; cursor:pointer;
+  line-height:1.45; color:#344963; font-size:.76rem; border-top:1px solid var(--border);
+}
+.benchmark-task-list label:hover,.benchmark-task-list label:focus-within { background:#e9efff }
+.benchmark-task-list label span { font-weight:650; color:#37589e }
+.benchmark-task-list input { margin:2px 0 0; width:14px; height:14px; accent-color:#395ebc }
+.benchmark-advanced[open] summary { margin-bottom:6px }
+.block p.episode-count,.block-properties p.episode-count { color:#3154ae; font-weight:600 }

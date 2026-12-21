@@ -79,6 +79,15 @@
     const selected = catalog.benchmarks?.[benchmark.provider];
     return selected?.config_type === benchmark.type ? selected : undefined;
   }
+  function benchmarkTasks(catalog, benchmark) {
+    return catalog.benchmark_tasks?.[benchmark?.provider]?.[benchmark?.settings?.suite];
+  }
+  function requiredSuite(plugin, suites) {
+    // Merged OpenVLA LoRA and native OFT enforce the checkpoint's adaptation suite.
+    if (!['openvla_lora_merged', 'openvla_oft'].includes(plugin?.config_type)) return;
+    const suite = plugin.capabilities?.checkpoints?.adaptation_suite?.toLowerCase().replace(/-/g, '_');
+    if (suite && own(suites, suite)) return suite;
+  }
   function trainingMethod(training) {
     if (!object(training) || own(training, 'quantizer')) return undefined;
     if (training.mode === 'full') return 'full';
@@ -102,7 +111,9 @@
       const method = trainingMethod(document.training);
       if (typeof method !== 'string' || !trainingPlugin || !(trainingPlugin.capabilities.training.methods || []).includes(method)) return invalid('Choose a supported method declared by the training plugin.');
     }
-    if (phase === 'evaluate' && (!object(document.components) || !object(document.experiment) || ['policy', 'benchmark', 'protocol', 'metrics', 'artifacts'].some(kind => typeof document.components[kind] !== 'string'))) return invalid('Evaluation defaults need experiment details and explicit policy, benchmark, protocol, metrics and artifacts components.');
+    if (phase === 'evaluate' && (!object(document.components) || !object(document.experiment) ||
+        ['policy', 'protocol', 'metrics', 'artifacts'].some(kind => typeof document.components[kind] !== 'string') ||
+        (own(document.components, 'benchmark') && typeof document.components.benchmark !== 'string'))) return invalid('Evaluation defaults need experiment details and explicit policy, benchmark, protocol, metrics and artifacts components.');
     if (phase === 'evaluate') for (const [kind, reference] of Object.entries(document.components || {})) {
       const component = (catalog.components[kind] || []).find(item => item.ref === reference);
       if (component) components[kind] = merge(component.document, (state.component_patches || {})[kind] || {});
@@ -190,7 +201,9 @@
           const groups = doc.dataset.partition?.groups, suite = (doc.dataset.ref || '').split('/').at(-1);
           if (groups && (!Array.isArray(groups) || !groups.length || groups.some(group => typeof group !== 'string' || (catalog.tasks[suite]?.length && !catalog.tasks[suite].includes(group))))) issue('error', entry.path, 'Training task groups must be nonempty and belong to the dataset suite.');
         } else {
-          for (const [kind, reference] of Object.entries(doc.components || {})) if (!resolved.components[kind]) issue('error', entry.path, `Unknown ${kind} component: ${reference}`);
+          // A model can be edited before its benchmark is chosen. It cannot run or export yet.
+          if (!doc.components.benchmark) issue('error', entry.path, 'Choose a benchmark to complete the evaluation.', {needsBenchmark: true});
+          for (const [kind, reference] of Object.entries(doc.components || {})) if (!(kind === 'benchmark' && !reference) && !resolved.components[kind]) issue('error', entry.path, `Unknown ${kind} component: ${reference}`);
           const policy = resolved.components.policy, benchmark = resolved.components.benchmark, protocol = resolved.components.protocol;
           const descriptor = resolved.plugin, quantization = catalog.slots?.[descriptor?.provider_ref]?.quantization || descriptor?.deployment?.quantization;
           if (quantization && !quantization.includes(policy?.settings?.runtime?.quantization)) issue('error', entry.path, `Unsupported inference quantization. This plugin supports: ${quantization.join(', ')}.`);
@@ -199,8 +212,11 @@
           const profiles = resolved.benchmarkPlugin?.execution_profiles || {};
           if (doc.deployment?.renderer !== undefined && !own(profiles, doc.deployment.renderer)) issue('error', entry.path, 'Choose an execution profile declared by the selected benchmark.');
           for (const key of ['rollouts_per_task', 'maximum_episode_steps']) if (protocol && (!Number.isInteger(protocol.execution[key]) || protocol.execution[key] < 1)) issue('error', entry.path, `${key} must be a positive integer.`);
-          const indices = benchmark?.settings?.task_indices;
-          if (indices !== undefined && indices !== 'all' && (!Array.isArray(indices) || !indices.length || new Set(indices).size !== indices.length || indices.some(n => !Number.isInteger(n) || n < 0 || (catalog.tasks[benchmark.settings.suite] && n >= catalog.tasks[benchmark.settings.suite].length)))) issue('error', entry.path, 'Task indices must be unique, nonnegative integers within the selected suite.');
+          const indices = benchmark?.settings?.task_indices, available = benchmarkTasks(catalog, benchmark);
+          const required = requiredSuite(descriptor, catalog.benchmark_tasks?.[benchmark?.provider]);
+          if (required && benchmark.settings.suite !== required) issue('error', entry.path, `This policy requires ${descriptor.capabilities.checkpoints.adaptation_suite}. Change the benchmark suite or policy.`);
+          if (indices !== undefined && benchmark?.settings?.suite && catalog.benchmark_tasks?.[benchmark.provider] && !available) issue('error', entry.path, 'Choose a suite registered by this benchmark.');
+          if (indices !== undefined && indices !== 'all' && (!Array.isArray(indices) || !indices.length || new Set(indices).size !== indices.length || indices.some(n => !Number.isInteger(n) || n < 0 || (available && !own(available, n))))) issue('error', entry.path, 'Task indices must be unique, nonnegative integers within the selected suite.');
           const identity = descriptor?.capabilities?.checkpoint_binding?.adapter_identity;
           if (own(entry.state.evaluate, 'checkpoint') && own(entry.state.evaluate, 'checkpoint_from')) issue('error', entry.path, 'Choose either an existing checkpoint or a training phase, including inherited inputs.');
           if (executes && identity && !own(entry.state.evaluate, 'checkpoint_from') && !own(entry.state.evaluate, 'checkpoint')) {
@@ -449,7 +465,7 @@
     if (!object(document)) throw new Error('The root must be a mapping.');
     return guard(document);
   }
-  const api = {PHASES, RESERVED, SAFE, own, object, clone, merge, get, set, flatten, profile, pluginForPolicy, pluginForBenchmark, trainingMethod, resolve, family, bindingCompatible, sameDocument,
+  const api = {PHASES, RESERVED, SAFE, own, object, clone, merge, get, set, flatten, profile, pluginForPolicy, pluginForBenchmark, benchmarkTasks, requiredSuite, trainingMethod, resolve, family, bindingCompatible, sameDocument,
     analyze, rewriteReferences, uniqueId, moveNode, renameNode, dumpYaml, parse, guard};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.OVLABBuilder = api;
