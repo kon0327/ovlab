@@ -17,6 +17,8 @@ def register(commands):
     parser.add_argument("--port", type=int, default=0, help="loopback UI port (default: choose a free port)")
     parser.add_argument("--seed", type=int, default=0, help="LIBERO and policy seed")
     parser.add_argument("--initial-state", type=int, default=0, help="LIBERO-Goal initial state index")
+    parser.add_argument("--renderer", choices=("auto", "software", "system"), default="auto",
+                        help="scene rendering only (auto uses Mesa llvmpipe on WSL, system elsewhere)")
     parser.add_argument("--video", "--record-video", action="store_true",
                         help="record each mission's main camera as MP4 (default 5 fps)")
     parser.add_argument("--video-fps", type=int, choices=(5, 10, 20),
@@ -67,10 +69,30 @@ def _playground(args):
         return _serve(args, root, models)
 
 
+def _configure_renderer(mode, *, wsl, environment):
+    # WSLg's D3D12 driver can segfault during offscreen context creation.
+    # Select Mesa's CPU driver before importing any native simulator modules.
+    environment.setdefault("MUJOCO_GL", "egl")
+    overrides = ("GALLIUM_DRIVER", "LIBGL_ALWAYS_SOFTWARE", "MESA_LOADER_DRIVER_OVERRIDE", "MUJOCO_EGL_DEVICE_ID")
+    if mode == "auto" and wsl and environment["MUJOCO_GL"].lower() == "egl":
+        if not any(environment.get(key) for key in overrides):
+            mode = "software"
+    if mode != "software":
+        return
+    environment.pop("MESA_LOADER_DRIVER_OVERRIDE", None)
+    environment.pop("MUJOCO_EGL_DEVICE_ID", None)
+    environment.update(MUJOCO_GL="egl", LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
+    print("Scene rendering: Mesa llvmpipe (CPU). Model inference settings are unchanged.", flush=True)
+
+
 def _serve(args, root, models):
+    from ..loopback import in_wsl, windows_reaches_session
+
+    wsl = in_wsl()
+    _configure_renderer(args.renderer, wsl=wsl, environment=os.environ)
+
     from ovlab_benchmarks import BenchmarkPlugin
     from ..extensions import ExtensionCatalog
-    from ..loopback import in_wsl, windows_reaches_session
 
     catalog = ExtensionCatalog(root, offline=True)
     benchmark = "plugin:benchmark:libero/libero"
@@ -91,7 +113,6 @@ def _serve(args, root, models):
     if runs.is_relative_to(exports) or exports.is_relative_to(runs):
         raise CliUsageError("Playground requires disjoint runs and exports directories")
 
-    os.environ.setdefault("MUJOCO_GL", "egl")
     try:
         from ovlab_playground.libero_goal import LiberoGoal
         from ovlab_playground.mission import MotionPreview
@@ -131,7 +152,7 @@ def _serve(args, root, models):
         server = PlaygroundServer(session, root / "code/apps/playground-ui", deployments=models)
         async def serve():
             try:
-                await server.run(args.port, check_loopback=windows_reaches_session if in_wsl() else None)
+                await server.run(args.port, check_loopback=windows_reaches_session if wsl else None)
             finally:
                 # Signal the browser's deployment worker before asyncio joins it.
                 models.closing = True

@@ -14,7 +14,7 @@ import pytest
 
 from helpers.mock_benchmark import MockBenchmark
 from helpers.mock_policy import MockPolicy
-from ovlab_benchctl.cli_commands.playground import _episode_metrics
+from ovlab_benchctl.cli_commands.playground import _configure_renderer, _episode_metrics
 from ovlab_benchctl.command_parser import build_parser
 from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_core.contracts import (
@@ -480,6 +480,40 @@ def test_video_failure_preserves_mission(tmp_path):
     assert app.state()["recordings"] == []
     assert (app.records.reports / "m001.html").is_file()
     assert (app.records.root / "missions/m001/trace_lite.npz").is_file()
+
+
+def test_playground_wsl_uses_software_rendering_by_default():
+    mode = build_parser().parse_args(["playground"]).renderer
+    env = {"CUDA_VISIBLE_DEVICES": "1"}
+    _configure_renderer(mode, wsl=True, environment=env)
+    assert env == {"CUDA_VISIBLE_DEVICES": "1", "MUJOCO_GL": "egl",
+                   "LIBGL_ALWAYS_SOFTWARE": "1", "GALLIUM_DRIVER": "llvmpipe"}
+    native = {}
+    _configure_renderer(mode, wsl=False, environment=native)
+    assert native == {"MUJOCO_GL": "egl"}
+
+
+@pytest.mark.parametrize("configured", [
+    {"MUJOCO_GL": "glfw"}, {"GALLIUM_DRIVER": "d3d12"}, {"LIBGL_ALWAYS_SOFTWARE": "0"},
+    {"MESA_LOADER_DRIVER_OVERRIDE": "iris"}, {"MUJOCO_EGL_DEVICE_ID": "1"},
+])
+def test_playground_auto_preserves_explicit_renderer(configured):
+    env = dict(configured)
+    _configure_renderer("auto", wsl=True, environment=env)
+    assert env == {"MUJOCO_GL": "egl", **configured}
+
+
+def test_playground_renderer_override():
+    parser = build_parser()
+    mode = parser.parse_args(["playground", "--renderer", "system"]).renderer
+    env = {}
+    _configure_renderer(mode, wsl=True, environment=env)
+    assert env == {"MUJOCO_GL": "egl"}
+    mode = parser.parse_args(["playground", "--renderer", "software"]).renderer
+    env = {"GALLIUM_DRIVER": "d3d12", "LIBGL_ALWAYS_SOFTWARE": "0",
+           "MUJOCO_EGL_DEVICE_ID": "1", "MESA_LOADER_DRIVER_OVERRIDE": "iris"}
+    _configure_renderer(mode, wsl=False, environment=env)
+    assert env == {"MUJOCO_GL": "egl", "GALLIUM_DRIVER": "llvmpipe", "LIBGL_ALWAYS_SOFTWARE": "1"}
 
 
 def test_cli_video():

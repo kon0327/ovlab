@@ -34,8 +34,18 @@ Use a Python 3.10 environment with the benchmark project's runtime installed
 (including PyTorch, LIBERO at the plugin's upstream pin, robosuite 1.4.1 and
 MuJoCo 3.9.0). Point `LIBERO_CONFIG_PATH` at a directory containing LIBERO's
 `config.yaml` if the default `~/.libero` is unsuitable. Its assets, BDDL and
-initial states must come from that runtime. EGL is the default. Set
-`MUJOCO_GL` before launch to override it.
+initial states must come from that runtime. EGL is the default.
+
+On WSL, Playground defaults to Mesa llvmpipe for the scene cameras.
+This avoids a native crash during startup that can follow
+`D3D12: Removing Device`. Software rendering uses CPU time and can reduce
+frame rate. GPU inference in the model service is independent of this setting.
+
+- Use `./ovlab playground --renderer software` to request llvmpipe explicitly.
+- Use `./ovlab playground --renderer system` to try the system driver on WSL.
+- The default `--renderer auto` preserves explicit Mesa driver settings,
+  a selected `MUJOCO_EGL_DEVICE_ID` or a non-EGL `MUJOCO_GL` backend.
+  Outside WSL, auto uses the system driver.
 
 With that native environment active, install the UI dependencies into a
 local environment. The checkout launcher finds it for Playground commands.
