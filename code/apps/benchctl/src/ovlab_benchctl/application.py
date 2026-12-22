@@ -507,11 +507,14 @@ class OvlabApplication:
             result = client.health()
         finally:
             client.close_socket()
-        if result["state"] != "ready":
+        # A persistent TCP worker answers Docker probes even while its owner
+        # is running an episode. It is alive but cannot accept another run.
+        ready = result["state"] == "ready"
+        if not ready and not (port is not None and result["state"] == "episode_active"):
             raise RemotePolicyServiceError(
                 f"policy service is not ready (state={result['state']!r})"
             )
-        return {**result, "ready": True, "prediction_count": 0, "trace_created": False}
+        return {**result, "ready": ready, "prediction_count": 0, "trace_created": False}
 
     def connect(self, config: str | Path, *, socket_path: str | Path | None = None,
                 host: str = "127.0.0.1", port: int | None = None) -> dict[str, object]:

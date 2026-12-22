@@ -11,7 +11,7 @@ import numpy as np
 from ovlab_core.contracts import (
     ActionPrediction, EpisodeContext, EpisodeTerminalStatus, EpisodeTrace, ExecutedAction,
     Instruction, InstructionId, InstructionSource, ObservationRequirements, PolicyCapabilities,
-    PolicyObservation, PredictionId, PredictionValidity, SignalAccess, SignalValue, StepContext, StepId,
+    PolicyObservation, PredictionId, PredictionValidity, StepContext, StepId,
 )
 from ovlab_policy_sdk import PolicyAdapter
 
@@ -44,8 +44,9 @@ class Mission:
     start_snapshot: str
     scene: dict
     limit: int
-    goal: str | None
+    goal: dict | None
     instructions: list[Instruction]
+    goal_status: dict | None = None
     changes: list[dict] = field(default_factory=list)
     steps: list[StepContext] = field(default_factory=list)
     predictions: list[ActionPrediction] = field(default_factory=list)
@@ -159,17 +160,15 @@ class Mission:
                 "instruction_changes": len(self.changes) - 1, "latency_p50_ms": median, "latency_p95_ms": p95,
                 "duration_s": (time.time_ns() - self.instructions[0].timestamp_ns) / 1e9}
 
-    def trace(self, outcome, source):
+    def trace(self, outcome):
         status = {"success": EpisodeTerminalStatus.SUCCESS, "failure": EpisodeTerminalStatus.FAILURE,
                   "timeout": EpisodeTerminalStatus.TIME_LIMIT, "stopped": EpisodeTerminalStatus.ABORTED,
                   "error": EpisodeTerminalStatus.ABORTED}[outcome]
         end = time.time_ns()
-        signals = ()
-        if source == "predicate":
-            signals = (SignalValue("benchmark.task_success", outcome == "success", end, "playground",
-                                   access=SignalAccess.EVALUATION_ONLY),)
+        # A custom scene condition is exploratory. Keep its verdict out of
+        # benchmark.task_success, which refers to the original BDDL task.
         return EpisodeTrace(self.context, tuple(self.steps), (), tuple(self.instructions),
-                            tuple(self.predictions), tuple(self.executed), signals, status,
+                            tuple(self.predictions), tuple(self.executed), (), status,
                             self.instructions[0].timestamp_ns, end)
 
 

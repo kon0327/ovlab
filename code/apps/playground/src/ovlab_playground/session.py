@@ -12,6 +12,7 @@ from ovlab_core.compatibility import negotiate_capabilities
 from ovlab_core.contracts import EpisodeContext, EpisodeId, RunContext, RunId, TaskId
 from ovlab_policy_sdk import PolicyAdapter
 
+from . import criteria
 from .mission import Mission, MotionPreview, task_instruction, user_instruction
 from .records import Recorder, plain
 from .simulator import Simulator, coordinate
@@ -50,6 +51,7 @@ class Session:
         })
         self.phase = "EDIT"
         self.mission = None
+        self.goal = None
         self.last = None
         self.after = "reset_to_snapshot"
         self.selected = None
@@ -161,8 +163,18 @@ class Session:
 
     def state(self):
         mission = self.mission
+        options = self.simulator.goal_options()
+        if mission:
+            status = mission.goal_status
+        else:
+            # Removing an object or restoring a snapshot can invalidate a
+            # selection. Keep the rule visible for repair, never retarget it.
+            try:
+                status = criteria.evaluate(criteria.validate(self.goal, options), self.simulator.measure)
+            except ValueError as exc:
+                status = {"error": str(exc)}
         return {"type": "state", "phase": self.phase, "session": str(self.run.run_id),
-                "scene": self.simulator.scene(), "assets": self.simulator.assets, "goals": self.simulator.goals,
+                "scene": self.simulator.scene(), "assets": self.simulator.assets, "goal_options": options,
                 "robots": self.simulator.robots, "speed": self.speed, "can_connect": self.connect_port is not None,
                 "live_mode": self.live_mode, "mission_id": str(mission.context.episode_id) if mission else None,
                 "models": [entry[1] for entry in self.models.values()],
@@ -173,7 +185,7 @@ class Session:
                                for row in self.records.document["missions"] if row["video"]] if not mission else [],
                 "snapshots": self.records.document["snapshots"], "snapshot": self.snapshot,
                 "live": mission.live() if mission else None,
-                "goal": mission.goal if mission else None,
+                "goal": self.goal, "goal_status": status,
                 "instruction": mission.instructions[-1].text if mission else None,
                 "pending": bool(mission and self.policy and mission.changes[-1]["effective_step"] is None),
                 "remaining": len(mission.remaining) if mission else 0,
@@ -202,15 +214,14 @@ class Session:
         limit = message.get("max_steps", 280)
         if type(limit) is not int or not 1 <= limit <= 2000:
             raise ValueError("Step limit must be an integer in 1–2000")
-        goal = message.get("goal")
-        if goal is not None and goal not in self.simulator.goals:
-            raise ValueError("Unknown goal")
+        goal = criteria.validate(message.get("goal", self.goal), self.simulator.goal_options())
         index = len(self.records.document["missions"])
         name = EpisodeId(f"m{index + 1:03d}")
         event = user_instruction(name, message.get("text"))
         context = EpisodeContext(self.run.run_id, TaskId("playground/interactive"), name, index,
                                  self.run.seed, task_instruction(event))
         mission = Mission(context, self.snapshot, self.simulator.scene(), limit, goal, [event])
+        mission.goal_status = criteria.evaluate(goal, self.simulator.measure)
         if self.policy is not None:
             closing = self.closing.get(self.policy)
             if closing is not None:
@@ -218,14 +229,14 @@ class Session:
                     raise ValueError("The previous model request is still finishing")
                 self.closing.pop(self.policy).result()
             self.policy.reset_episode(context)
-        self.mission = mission
+        self.goal, self.mission = goal, mission
         self.records.video_error = None
         self.phase = "RUNNING"
 
     def _finish(self, outcome, source=None):
         mission = self.mission
         live = mission.live()
-        trace = mission.trace(outcome, source)
+        trace = mission.trace(outcome)
         self.phase = "EDIT"
         self.step_once = False
         self.mission = None
@@ -246,7 +257,7 @@ class Session:
                 except Exception as exc:
                     self.records.video_failed(mission, exc)
             self._save(f"{mission.context.episode_id} · {outcome}")
-            metrics = {**live, "outcome": outcome, "success_source": source,
+            metrics = {**live, "outcome": outcome, "success_source": source, "goal_status": mission.goal_status,
                        "success": outcome == "success" if source else None,
                        "episode": {item.metric_id: {"version": item.metric_version, "status": item.status.value,
                                                    "value": plain(item.value), "unit": item.unit, "reason": item.reason}
@@ -263,11 +274,11 @@ class Session:
             if not mission.advance(self.simulator, self.policy, self.worker):
                 return False
             self.step_once = False
-            success = mission.goal and self.simulator.achieved(mission.goal)
+            mission.goal_status = criteria.evaluate(mission.goal, self.simulator.measure)
         except Exception:
             self._finish("error")
             raise
-        if success:
+        if mission.goal_status and mission.goal_status["met"]:
             self._finish("success", "predicate")
         elif len(mission.steps) == mission.limit:
             self._finish("timeout", "predicate" if mission.goal else None)
@@ -320,10 +331,15 @@ class Session:
             if self.mission:
                 item = next(o for o in self.simulator.scene()["objects"] if o["id"] == self.selected)
                 self.mission.moved(item)
+                self.mission.goal_status = criteria.evaluate(self.mission.goal, self.simulator.measure)
             else:
                 self._save("Update object")
         elif self.phase == "EDIT":
-            if op == "video.configure":
+            if op == "goal.set":
+                if "goal" not in message:
+                    raise ValueError("Provide criteria or null for operator verdict.")
+                self.goal = criteria.validate(message["goal"], self.simulator.goal_options())
+            elif op == "video.configure":
                 self.records.configure_video(message.get("fps"))
             elif op == "model.select":
                 self._select(message.get("id"))
@@ -374,6 +390,8 @@ class Session:
         elif op == "mission.stop":
             self._finish("stopped")
         elif op == "mission.verdict" and type(message.get("success")) is bool:
+            if self.mission.goal:
+                raise ValueError("Choose Operator verdict before starting a manually scored mission.")
             self._finish("success" if message["success"] else "failure", "operator")
         elif op == "mission.update_instruction":
             if not self.identity["dynamic"]:

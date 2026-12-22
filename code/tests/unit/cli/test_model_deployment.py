@@ -29,6 +29,7 @@ class Docker:
         self.commands = []
         self.created = False
         self.running = True
+        self.health = "healthy"
         self.plan = None
         self.labels = {}
 
@@ -43,7 +44,7 @@ class Docker:
                 "Id": "container-1", "Image": "image-1",
                 "Config": {"Labels": self.labels},
                 "State": {"Running": self.running, "Status": "running" if self.running else "created",
-                          "Health": {"Status": "healthy"}},
+                          "Health": {"Status": self.health}},
                 "HostConfig": {"PortBindings": {f"{plan.container_port}/tcp": [{"HostIp": plan.host, "HostPort": str(plan.port)}]}},
             }])
         elif command[:3] == ["docker", "image", "inspect"]:
@@ -167,8 +168,14 @@ def test_playground_distinguishes_running_yaml_from_plugin_port_collision(deploy
     assert launcher.attach("playground-oft") == discovered[0]
     with pytest.raises(ValueError, match="no longer available"):
         launcher.attach("other")
-    docker.running = False
+    docker.health = "unhealthy"
+    bound = {"tcp-8000": "container-1"}
     assert not launcher.discover()
+    assert not launcher.discover(connected={"tcp-8000": "different"})
+    assert launcher.discover(connected=bound) == discovered
+    docker.running = False
+    assert not launcher.discover(connected=bound)
+    docker.health = "healthy"
     docker.running = True
     docker.commands.clear()
     with pytest.raises(DeploymentPortInUse, match="--deploy-port 8002"):

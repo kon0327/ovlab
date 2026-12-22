@@ -93,6 +93,58 @@ def check_gizmo(page):
     expect(page.locator("#toolPanel #moveTool")).to_be_visible()
 
 
+def check_criteria(page):
+    page.select_option("#snapshot", "s000")
+    page.click("#restore")
+    expect(page.locator("#snapshotInfo")).to_contain_text("s000")
+    # Restoring s000 removed the first additions. Their IDs must stay reserved.
+    for asset, name, z in (("plate", "plate_3", None), ("akita_black_bowl", "akita_black_bowl_3", "1.05")):
+        page.click(f'#assets [data-asset="{asset}"]')
+        expect(page.locator(f'#objects [data-id="{name}"]')).to_be_visible(timeout=30000)
+        page.fill("#posX", "0.29")
+        page.fill("#posY", "0")
+        if z:
+            page.fill("#posZ", z)
+        page.click("#move")
+        expect(page.locator("#busy")).to_be_hidden()
+        expect(page.locator("#error")).to_be_hidden()
+    page.click("#editGoal")
+    expect(page.locator(".subject")).to_have_value("akita_black_bowl_3")
+    expect(page.locator(".target option[value=akita_black_bowl_3]")).to_have_count(0)
+    page.select_option(".target", "plate_3")
+    page.click(".addGroup")
+    page.select_option(".nested .subject", "wooden_cabinet_1_middle_region")
+    expect(page.locator(".nested .predicate")).to_have_value("open")
+    page.click(".nested .negate")
+    page.click(".nested .addCondition")
+    page.locator(".nested .predicate").last.select_option("distance")
+    page.select_option(".nested .target", "plate_3")
+    page.fill(".threshold", "0")
+    expect(page.locator("#applyGoal")).to_be_disabled()
+    page.fill(".threshold", "5")
+    expect(page.locator("#applyGoal")).to_be_enabled()
+    page.click("#applyGoal")
+    expect(page.locator("#criterion")).to_contain_text("Unmet")
+    page.click("#fullscreen")
+    expect(page.locator("#focusGoal .measure")).to_contain_text("cm")
+    page.click("#start")
+    expect(page.locator("#result")).to_contain_text("Success", timeout=15000)
+    expect(page.locator("#criterion")).to_contain_text("Already met")
+    expect(page.locator("#finalCriteria summary")).to_contain_text("All · Met")
+    expect(page.locator("#finalChecks")).to_contain_text("Plate 3")
+    page.click("#fullscreen")
+    page.click("#remove")
+    expect(page.locator("#criterion")).to_contain_text("valid object", timeout=30000)
+    page.click('#assets [data-asset="akita_black_bowl"]')
+    expect(page.locator('#objects [data-id="akita_black_bowl_4"]')).to_be_visible(timeout=30000)
+    expect(page.locator("#criterion")).to_contain_text("valid object")
+    expect(page.locator("#start")).to_be_disabled()
+    page.click("#editGoal")
+    page.click("#manualGoal")
+    expect(page.locator("#criterion")).to_have_text("Operator verdict")
+    expect(page.locator("#start")).to_be_enabled()
+
+
 def exercise(port, screenshot, physics=False):
     base = f"http://127.0.0.1:{port}"
     errors, rendered = [], []
@@ -226,6 +278,7 @@ def exercise(port, screenshot, physics=False):
         page.click("#restore")
         expect(page.locator("#count")).to_have_text("4", timeout=30000)
         check_gizmo(page)
+        check_criteria(page)
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         expect(page.locator("#error")).to_be_hidden()

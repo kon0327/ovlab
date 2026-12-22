@@ -13,6 +13,7 @@ const Fullscreen = (() => {
     $("fullscreen").setAttribute("aria-label",title);
     $("fullscreen").querySelector("use").setAttribute("href",enabled ? "#collapse" : "#expand");
     $(enabled ? "focusTools" : "toolPanel").append($("sceneTools"));
+    $(enabled ? "focusGoal" : "goalSlot").append($("goalPanel"));
     send("resources.watch",{enabled});
     if (enabled) {
       resources(null);

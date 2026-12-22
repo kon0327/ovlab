@@ -18,6 +18,7 @@ import numpy as np
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from . import criteria
 from .session import Session
 from .telemetry import ResourceMonitor
 
@@ -41,6 +42,7 @@ class PlaygroundServer:
                       "/app.js": (ui / "app.js", "text/javascript"),
                       "/gizmo.js": (ui / "gizmo.js", "text/javascript"),
                       "/connector.js": (ui / "connector.js", "text/javascript"),
+                      "/criteria.js": (ui / "criteria.js", "text/javascript"),
                       "/fullscreen.js": (ui / "fullscreen.js", "text/javascript"),
                       "/styles.css": (ui / "styles.css", "text/css")}
         self.connected = False
@@ -109,7 +111,7 @@ class PlaygroundServer:
         return response
 
     async def discover(self):
-        self.services = await asyncio.to_thread(self.deployments.discover)
+        self.services = await asyncio.to_thread(self.deployments.discover, connected=dict(self.session.bound_containers))
         self.session.sync_services(self.services)
 
     async def prepare_model(self, message):
@@ -239,6 +241,15 @@ class PlaygroundServer:
                             continue
                         if self.launch:
                             raise ValueError("Wait for model startup to finish.")
+                        if op == "goal.preview" and session.phase == "EDIT":
+                            try:
+                                goal = criteria.validate(message.get("goal"), session.simulator.goal_options())
+                                status = criteria.evaluate(goal, session.simulator.measure)
+                            except ValueError as exc:
+                                status = {"error": str(exc)}
+                            await socket.send(json.dumps({"type": "goal.preview", "revision": message.get("revision"),
+                                                          "status": status}, allow_nan=False))
+                            continue
                         if op == "scene.preview":
                             try:
                                 frame, position = session.preview(message)
@@ -267,7 +278,7 @@ class PlaygroundServer:
                             self.steps.clear()
                             next_frame = next_step = time.monotonic()
                             next_sensors = next_frame + 1
-                        redraw = op not in ("pick", "session.set", "live.set", "engine.speed", "video.configure", "snapshot.save", "model.select",
+                        redraw = op not in ("pick", "session.set", "live.set", "goal.set", "engine.speed", "video.configure", "snapshot.save", "model.select",
                                             "model.connect", "mission.resume")
                 except ConnectionClosed:
                     raise

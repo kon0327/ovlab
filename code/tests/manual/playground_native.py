@@ -9,6 +9,7 @@ import numpy as np
 from ovlab_benchctl.extensions import ExtensionCatalog
 from ovlab_benchmarks import BenchmarkPlugin
 from ovlab_core.contracts import StepId
+from ovlab_playground import criteria
 from ovlab_playground.libero_goal import LiberoGoal
 from ovlab_playground.mission import task_instruction, user_instruction
 
@@ -100,14 +101,47 @@ def check_transforms(sim, snapshot):
     print("Gizmo preview, rotation, height, collision checks and rollback passed")
 
 
-def check_task(sim, snapshot):
-    assert not any(sim.achieved(goal) for goal in sim.goals)
-    sim.data.joint("wooden_cabinet_1_top_level").qpos[:] = -0.15
-    mj.mj_forward(sim.model, sim.data)
-    assert sim.achieved("Top drawer open")
-    sim.restore(snapshot)
-    assert not sim.achieved("Top drawer open")
+def check_criteria(sim, snapshot):
+    def met(subject, predicate, **fields):
+        condition = {"object": subject, "predicate": predicate, **fields}
+        goal = criteria.validate({"match": "all", "conditions": [condition]}, sim.goal_options())
+        return criteria.evaluate(goal, sim.measure)["met"]
 
+    drawers = sim.goal_options()["drawers"]
+    assert len(drawers) == 3
+    for drawer in drawers:
+        assert not met(drawer, "open")
+        joint = sim.env.env.object_sites_dict[drawer].joints[0]
+        sim.data.joint(joint).qpos[:] = -0.15
+        mj.mj_forward(sim.model, sim.data)
+        assert met(drawer, "open")
+        sim.restore(snapshot)
+        assert not met(drawer, "open")
+
+    plate = sim.edit("scene.add", {"asset": "plate", "x": .29, "y": 0})
+    bowl = sim.edit("scene.add", {"asset": "akita_black_bowl", "x": .29, "y": 0, "z": 1.05})
+    assert not met(bowl, "on", target=plate)
+    assert met(bowl, "lifted", cm=12)
+    assert not met(bowl, "distance", target=plate, cm=5)
+    for _ in range(20):
+        sim.advance(np.zeros(7, np.float32))
+    assert met(bowl, "on", target=plate)
+    assert not met(bowl, "on", target="plate_1")
+    assert met(bowl, "touching", target=plate)
+    assert met(bowl, "distance", target=plate, cm=5)
+    assert not met(plate, "inside", target=bowl)
+    sphere = sim.edit("scene.add", {"asset": "sphere", "x": .29, "y": 0, "z": 1.06})
+    assert not met(sphere, "inside", target=bowl)
+    for _ in range(15):
+        sim.advance(np.zeros(7, np.float32))
+    assert met(sphere, "inside", target=bowl)
+    assert not any(met(bowl, "on", target=site) for site in sim.goal_options()["surfaces"])
+    sim.restore(snapshot)
+    assert bowl not in sim.goal_options()["objects"] and bowl not in sim.goal_options()["containers"]
+    print("Scene criteria on composed assets and all drawer joints passed")
+
+
+def check_task(sim, snapshot):
     instruction = task_instruction(user_instruction("probe", "Move the gripper"))
     sim.advance(np.array([0.1, 0, 0, 0, 0, 0, -1], dtype=np.float32))
     observation = sim.observe(StepId("probe:step:1"), instruction, instruction.timestamp_ns)
@@ -146,5 +180,6 @@ if __name__ == "__main__":
         check_recompile(simulator, initial)
         check_editor(simulator, initial)
         check_transforms(simulator, initial)
+        check_criteria(simulator, initial)
         check_task(simulator, initial)
         check_arms(simulator, initial)

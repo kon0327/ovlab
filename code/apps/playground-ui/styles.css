@@ -135,8 +135,8 @@ figcaption { margin-bottom:6px; font-size:13px; font-weight:600; color:var(--ink
 #explain { line-height:1.35; margin-top:7px }
 #position { grid-template-columns:repeat(3,1fr); gap:5px; margin:9px 0 }
 #position dd { font-size:14px; font-family:ui-monospace,monospace }
-#setup,#summary,#snapshotInfo,#verdict,#criterion { margin:0 0 10px }
-#summary,#snapshotInfo,#verdict { margin:10px 0 0 }
+#setup { margin-bottom:10px }
+#summary,#snapshotInfo { margin:10px 0 0 }
 #summary { justify-content:space-between; font-size:12px; flex-wrap:wrap }
 .recordControls { display:flex; align-items:center; justify-content:space-between; gap:5px; flex-wrap:wrap }
 .recordControls select { width:auto; padding:4px 6px }
@@ -309,6 +309,63 @@ body.fullscreen { height:100dvh; overflow:hidden; background:#202931 }
 .meter output { margin-left:auto; font-variant-numeric:tabular-nums; font-weight:600 }
 .meter progress { height:6px; --accent:#19856e }
 #usageNote { margin-top:14px; font-size:11px }
+
+/* Scene criteria use the same panel in the editor and fullscreen. */
+#goalPanel { padding:10px 0 12px; margin:0 0 11px; gap:5px; border-block:1px solid var(--line); font-size:12px }
+#focusGoal #goalPanel { margin:14px 0 0; border-bottom:0; padding-bottom:0 }
+.goalTitle,.matchBar,.ruleGuide,.ruleActions,.addRules,.goalFooter > div { display:flex; align-items:center; gap:8px }
+.goalTitle,.ruleGuide { justify-content:space-between }
+#finalCriteria { margin-top:10px; font-size:12px }
+#finalCriteria summary { cursor:pointer; font-weight:550; color:var(--accent) }
+#finalChecks { padding-top:6px }
+#editGoal { font-size:12px; padding:3px 10px; color:var(--accent); font-weight:600 }
+#criterion.invalid { color:var(--danger) }
+#verdict { margin-top:3px }
+#verdict #success { color:#14745f }
+#verdict #failure { color:var(--danger) }
+.goalList { display:grid; gap:6px; list-style:none; padding:0; margin:2px 0; overflow-wrap:anywhere }
+.goalList li { display:grid; grid-template-columns:14px 1fr auto; gap:4px; align-items:baseline }
+.goalList .goalList { grid-column:2/-1; margin:3px 0; padding-left:6px; border-left:2px solid var(--line) }
+.checkMark,.measure { color:var(--muted); font-variant-numeric:tabular-nums }
+.checkMark { font-weight:700 }
+.measure { font-size:11px }
+.met > .checkMark,.ruleReading.met { color:#127158 }
+#goalBuilder { width:min(94vw,790px); max-height:90dvh; padding:0 22px; scrollbar-width:thin }
+#goalBuilder h2 { font-size:18px; margin:20px 0 4px }
+#goalBuilder > p { font-size:13px }
+#goalBuilder label { margin:0; font-size:12px; color:var(--muted) }
+.matchBar { padding-block:5px 10px }
+.matchBar select { width:auto; font-size:12px; font-weight:600; color:var(--accent); padding:5px 8px }
+.ruleGroup.nested { margin:10px 0; padding:10px 12px; background:var(--panel); border-left:3px solid #9dbbd1 }
+.condition { padding:12px 0; border-top:1px solid var(--line) }
+.ruleInputs { display:flex; gap:8px; align-items:end }
+.ruleInputs label { flex:1 1 0 }
+.ruleInputs label:has(.threshold) { flex:0 0 72px }
+.ruleInputs select,.ruleInputs input { height:34px }
+.ruleActions { gap:3px }
+.ruleActions button { height:34px; padding:4px 8px }
+.negate { font-size:11px; font-weight:600; color:var(--muted) }
+.negate[aria-pressed=true] { background:var(--soft); border-color:var(--accent); color:var(--accent) }
+.removeRule,.removeGroup { background:transparent; color:var(--muted); border-color:transparent }
+.removeRule { font-size:19px }
+.removeGroup { margin-left:auto; font-size:12px }
+.ruleGuide { color:var(--muted); margin:6px 0 0; font-size:12px }
+.ruleReading { flex-shrink:0; font-variant-numeric:tabular-nums }
+.addRules { padding:10px 0; border-top:1px solid var(--line) }
+.addRules button { color:var(--accent); font-size:12px }
+.goalFooter { position:sticky; bottom:0; background:white; border-top:1px solid var(--line); margin-top:10px; padding:12px 0 18px }
+.goalFooter > div { justify-content:flex-end; flex-wrap:wrap }
+#goalPreview { margin:0 0 10px; color:var(--accent) }
+#manualGoal { margin-right:auto }
+@media(max-width:740px) {
+  #goalBuilder { padding:0 12px }
+  .ruleInputs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .ruleActions { justify-content:end; grid-column:2 }
+  .ruleGuide { flex-wrap:wrap }
+  .ruleGroup.nested { padding:6px 8px }
+  .matchBar { flex-wrap:wrap }
+  .goalFooter button { font-size:12px; padding-inline:8px }
+}
 @media(max-width:760px) and (min-height:571px), (max-width:570px) {
   .fullscreen main { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto }
   .fullscreen article { order:0 }

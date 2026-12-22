@@ -105,6 +105,15 @@ def test_health_is_ready_only_after_initialization_and_does_not_consume_service(
     assert not thread.is_alive() and not socket.exists()
 
 
+def test_docker_probe_accepts_active_episode_without_reporting_idle(monkeypatch):
+    from ovlab_remote_policy import TcpPolicyClient
+
+    monkeypatch.setattr(TcpPolicyClient, "connect", lambda self: None)
+    monkeypatch.setattr(TcpPolicyClient, "health", lambda self: {"state": "episode_active"})
+    status = OvlabApplication.service_health(port=8000)
+    assert status["state"] == "episode_active" and status["ready"] is False
+
+
 def test_service_factory_failure_occurs_before_socket_readiness(tmp_path):
     profile = _profile(tmp_path)
     app = OvlabApplication(REPOSITORY, environment={**os.environ, "OVLAB_LOCAL_PROFILE": str(profile)})

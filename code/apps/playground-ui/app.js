@@ -237,10 +237,8 @@ function update(message) {
     $("robot").replaceChildren(...state.robots.map(name => new Option(name, name)));
 
     library();
-    for (const goal of state.goals) $("goal").add(new Option(goal, goal));
     if (state.live) {
       $("instruction").value = state.instruction;
-      $("goal").value = state.goal || "";
       $("limit").value = state.live.max_steps;
     }
   }
@@ -268,8 +266,9 @@ function update(message) {
   $("phase").textContent = $("phase").dataset.phase = state.phase;
   $("after").value = state.after_mission;
   $("start").hidden = !edit;
-  $("active").hidden = $("verdict").hidden = edit;
-  $("criterion").textContent = "Success criterion · " + (state.goal || "Operator verdict");
+  $("active").hidden = edit;
+  if (typeof Criteria !== "undefined" && state.goal_options) Criteria.update();
+  else $("criterion").textContent = "Restart Playground to load the criterion builder.";
   $("pause").textContent = paused ? "Resume" : "Pause";
   $("step").disabled = !paused || state.stepping;
   $("instruction").disabled = !edit && !state.policy.dynamic;
@@ -301,6 +300,7 @@ function update(message) {
 socket.onmessage = event => {
   if (typeof event.data === "string") {
     const message = JSON.parse(event.data);
+    if (message.type === "goal.preview") return Criteria.preview(message);
     if (message.type === "preview") {
       const owner = previewOwner;
       previewOwner = null;
@@ -333,6 +333,7 @@ socket.onmessage = event => {
 socket.onclose = event => {
   cancelDrag();
   $("endpoint").close();
+  $("goalBuilder").close();
   $("connection").textContent = "Offline";
   $("connection").className = "";
   for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
@@ -354,6 +355,7 @@ $("liveMode").onchange = () => {
 };
 $("speed").onchange = () => send("engine.speed", {speed:$("speed").value});
 if (typeof Connector !== "undefined") Connector.init();
+if (typeof Criteria !== "undefined") Criteria.init();
 if (typeof Fullscreen !== "undefined") Fullscreen.init();
 for (const button of $("jog").children) {
   button.onclick = () => send("robot.jog", {axis:Number(button.dataset.axis), direction:Number(button.dataset.direction)});
@@ -433,8 +435,7 @@ $("replay").onclose = () => {
   $("player").removeAttribute("src");
   $("player").load();
 };
-$("start").onclick = () => send("mission.start", {text:$("instruction").value, max_steps:$("limit").valueAsNumber,
-                                                   goal:$("goal").value || null});
+$("start").onclick = () => send("mission.start", {text:$("instruction").value, max_steps:$("limit").valueAsNumber});
 $("revise").onclick = () => send("mission.update_instruction", {text:$("instruction").value, flush:$("flush").checked});
 $("pause").onclick = () => send(state.phase === "PAUSED" ? "mission.resume" : "mission.pause");
 $("step").onclick = () => send("mission.step");

@@ -89,8 +89,8 @@ class PlaygroundModels:
                 "build": plan.build, "offline": self.offline, "image": plan.image, "repo": spec.repo_id,
                 "suite": plugin.get("capabilities", {}).get("checkpoints", {}).get("adaptation_suite"), **weights}
 
-    def discover(self):
-        """List healthy loopback deployments, including ones whose source YAML moved."""
+    def discover(self, *, connected=None):
+        """List healthy deployments and keep the session's verified, running bindings."""
         services = []
         for path in sorted(self.owner.state_root.glob("*/deployment.json")):
             name = path.parent.name
@@ -112,7 +112,12 @@ class PlaygroundModels:
                     continue
                 checked = self.owner._inspect_record(record, container)
                 binding = {f"{record['container_port']}/tcp": [{"HostIp": record["host"], "HostPort": str(record["port"])}]}
-                if (not checked["state"].get("Running") or checked["state"].get("Health", {}).get("Status") != "healthy"
+                state = checked["state"]
+                # Older Docker probes report episode_active as unhealthy until
+                # the next idle probe. Only a previously bound client may keep it.
+                bound = (connected or {}).get(f"tcp-{record['port']}") == container["Id"]
+                if (not state.get("Running") or state.get("Restarting") or state.get("Paused")
+                        or (not bound and state.get("Health", {}).get("Status") != "healthy")
                         or container["Image"] != record["image_id"] or container["HostConfig"].get("PortBindings") != binding):
                     continue
                 services.append({"id": name, "project": project, "port": record["port"],

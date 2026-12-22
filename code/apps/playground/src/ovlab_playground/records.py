@@ -186,6 +186,17 @@ def lite_report(summary, policy):
     def row(*cells):
         return "<tr>" + "".join(f"<td>{show(cell)}</td>" for cell in cells) + "</tr>"
 
+    def conditions(status):
+        met = "Met" if status["met"] else "Unmet"
+        if "conditions" in status:
+            match = "All" if status["match"] == "all" else "Any"
+            items = "".join(f"<li>{conditions(child)}</li>" for child in status["conditions"])
+            return f"<strong>{match} · {met}</strong><ul>{items}</ul>"
+        reading = f" · {show(status['cm'])} cm" if "cm" in status else ""
+        return f"{show(status['label'])}{reading} · {met}"
+
+    checks = metrics.get("goal_status")
+    criterion = conditions(checks) if checks else "Operator verdict"
     timeline = "".join(row(event["requested_step"], event["effective_step"] if event["effective_step"]
                            is not None else "Unused", event["text"]) for event in summary["instruction_events"])
     edits = "".join(row(event["step"], event["id"], *(event["pose"][:3])) for event in summary.get("scene_edits", ()))
@@ -206,7 +217,7 @@ table{{width:100%;border-collapse:collapse;font-size:.9rem;overflow-wrap:anywher
 <p>OVLAB / Playground · Exploratory session</p>
 <h1>{show(summary["id"])} · {show(metrics["outcome"])}</h1>
 <p>{show(summary["robot"])} · {show(policy["name"])} · {show(policy.get("checkpoint") or "No checkpoint")}</p>
-<p>Success criterion · {show(summary["goal"] or "Operator verdict")}</p>
+<h2>Success criterion</h2>{criterion}
 <p>{metrics["steps"]} steps · {metrics["duration_s"]:.2f} s · {metrics["predictions"]} predictions ·
 Verdict source {show(metrics["success_source"] or "unscored")}</p>
 <p>Snapshots {show(summary["start_snapshot"])} → {show(summary["end_snapshot"])}</p>

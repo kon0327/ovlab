@@ -34,7 +34,6 @@ class Table:
     identity = {"workspace": "test", "robot": "simulated"}
     robots = ("simulated", "Mounted Panda", "Sawyer")
     assets = ("block",)
-    goals = ("done",)
 
     def __init__(self):
         self.capabilities = MockBenchmark().initialize(RunContext(RunId("test"), 0, "test", 0))
@@ -59,7 +58,13 @@ class Table:
     def scene(self):
         return {"position": self.position}
 
-    def achieved(self, goal):
+    def goal_options(self):
+        return {"objects": ["block", "plate"], "drawers": ["drawer"],
+                "containers": ["drawer"], "surfaces": ["rack"]}
+
+    def measure(self, rule):
+        if rule["predicate"] in ("lifted", "distance"):
+            return self.position
         return self.position >= 2
 
     def orbit(self, azimuth, elevation, distance):
@@ -166,7 +171,8 @@ def test_snapshot_branching_and_verdict(tmp_path):
     app.command({"type": "mission.stop"})
     assert app.last["metrics"]["success"] is None
     app.command({"type": "snapshot.restore", "id": "s000"})
-    app.command({"type": "mission.start", "goal": "done", "text": "finish"})
+    goal = {"match": "all", "conditions": [{"object": "block", "predicate": "on", "target": "plate"}]}
+    app.command({"type": "mission.start", "goal": goal, "text": "finish"})
     app.advance()
     app.advance()
     assert app.last["metrics"]["success_source"] == "predicate"
@@ -177,6 +183,80 @@ def test_snapshot_branching_and_verdict(tmp_path):
     (app.records.root / "snapshots/s000.npz").write_bytes(b"edited")
     with pytest.raises(ValueError, match="checksum"):
         app.command({"type": "snapshot.restore", "id": "s000"})
+
+
+def test_nested_scene_conditions_live_and_final_readings(tmp_path):
+    app = session(tmp_path)
+    goal = {"match": "all", "conditions": [
+        {"predicate": "lifted", "object": "block", "cm": 1},
+        {"match": "any", "conditions": [
+            {"predicate": "distance", "object": "block", "target": "plate", "cm": 2, "not": True},
+            {"predicate": "open", "object": "drawer", "not": True}
+        ]}
+    ]}
+    app.command({"type": "goal.set", "goal": goal})
+    assert not app.state()["goal_status"]["met"]
+    app.command({"type": "mission.start", "text": "lift"})
+    with pytest.raises(ValueError):
+        app.command({"type": "goal.set", "goal": None})
+    with pytest.raises(ValueError):
+        app.command({"type": "mission.verdict", "success": True})
+    app.advance()
+    checks = app.state()["goal_status"]["conditions"]
+    assert checks[0]["cm"] == 1 and not checks[0]["met"]
+    assert checks[1]["met"] and [c["met"] for c in checks[1]["conditions"]] == [False, True]
+    app.advance()
+    assert app.phase == "EDIT" and app.last["metrics"]["success"]
+    assert not app.state()["goal_status"]["met"]  # Scene was reset.
+    final = app.last["metrics"]["goal_status"]
+    assert final["met"] and [c["met"] for c in final["conditions"][1]["conditions"]] == [True, False]
+    record = json.loads((app.records.root / "missions/m001/mission.json").read_text())
+    assert app.state()["goal"] == record["goal"] == goal
+    assert record["metrics"]["goal_status"] == final
+    report = (app.records.reports / "m001.html").read_text()
+    assert "Any · Met" in report and "2 cm" in report and "NOT" in report
+    app.command({"type": "mission.start", "text": "again", "max_steps": 1})
+    app.advance()
+    assert app.last["metrics"]["success"] is False
+    app.command({"type": "goal.set", "goal": None})
+    assert app.state()["goal_status"] is None
+
+
+def test_missing_goal_object_requires_repair_before_run(tmp_path):
+    app = session(tmp_path)
+    rule = {"predicate": "inside", "object": "block", "target": "drawer", "not": True}
+    app.command({"type": "goal.set", "goal": {"match": "any", "conditions": [rule]}})
+    app.simulator.goal_options = lambda: {"objects": ["plate"], "drawers": [], "containers": [], "surfaces": []}
+    assert "error" in app.state()["goal_status"]
+    with pytest.raises(ValueError, match="object"):
+        app.command({"type": "mission.start", "text": "lift"})
+    assert app.phase == "EDIT"
+    app.command({"type": "goal.set", "goal": None})
+    app.command({"type": "mission.start", "text": "manual"})
+    app.command({"type": "mission.verdict", "success": True})
+    assert app.last["metrics"]["success_source"] == "operator"
+
+
+@pytest.mark.parametrize("rule", [
+    {"predicate": "on", "object": "block", "target": "block"},
+    {"predicate": "touching", "object": "block", "target": "missing", "not": True},
+    {"predicate": "inside", "object": "block", "target": "plate"},
+    {"predicate": "open", "object": "block"},
+    {"predicate": "open", "object": "drawer", "not": 1},
+    {"predicate": "open", "object": "drawer", "target": "block"},
+    {"predicate": "lifted", "object": "block", "cm": True},
+    {"predicate": "lifted", "object": "block", "cm": float("nan")},
+    {"predicate": "distance", "object": "block", "target": "plate", "cm": 0},
+    {"predicate": "distance", "object": "block", "target": "plate", "cm": 301},
+    {"match": "any", "conditions": []},
+    {"match": "all", "conditions": [{"match": "all", "conditions": [{"object": "drawer", "predicate": "open"}]}]},
+    "Bowl on plate (original pair)",
+])
+def test_invalid_criteria_rejected_before_episode(tmp_path, rule):
+    app = session(tmp_path)
+    with pytest.raises(ValueError):
+        app.command({"type": "mission.start", "goal": {"match": "all", "conditions": [rule]}, "text": "move"})
+    assert app.phase == "EDIT" and app.mission is None
 
 
 def test_incompatible_policy_rejected_before_recording(tmp_path):
@@ -334,8 +414,15 @@ def test_model_connection_respects_compatibility_and_saved_identity(tmp_path):
             app.command({"type": "model.connect", "port": invalid})
     app.command({"type": "model.connect", "project": "example", "port": 8000})
     assert app.identity["checkpoint"] == "test-model"
-    app.command({"type": "mission.start", "text": "move", "max_steps": 1})
-    app.advance()
+    attached = app.policy
+    services = [{"port": 8000, "container_id": "first"}]
+    app.sync_services(services)
+    for text in ("move", "move again"):
+        app.command({"type": "mission.start", "text": text, "max_steps": 1})
+        app.advance()
+        app.sync_services(services)
+        assert app.policy is attached and app.state()["policy"]["id"] == "tcp-8000"
+    assert len(attached.received) == 2
     app.command({"type": "robot.select", "name": "Sawyer"})
     assert app.identity["id"] == "physics"
     with pytest.raises(ValueError, match="Panda"):

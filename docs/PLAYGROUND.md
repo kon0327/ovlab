@@ -17,6 +17,8 @@ or **Start locally** to launch a plugin or deployment YAML with automatic
 port selection. The CLI equivalent is `./ovlab playground --deploy openvla-oft`.
 [Fullscreen and Live mode](../code/apps/playground/README.md#fullscreen-and-live-mode)
 provide task controls, hardware counters and object transforms during missions.
+The [Success Criterion Builder](../code/apps/playground/README.md#success-criterion-builder)
+evaluates conditions on the objects and fixtures currently in the scene.
 Enable **Run settings → Record video** or pass `--video-fps 10` to
 [record the main camera](../code/apps/playground/README.md#record-a-mission).
 Each recorded mission is available under **Recordings** for playback and download.
@@ -176,8 +178,11 @@ objects:
   - { id: cube_1, primitive: box, size: [0.04, 0.04, 0.04], rgba: [1, 0, 0, 1], mass: 0.1 }
 fixtures:
   - { id: cabinet, asset: libero://wooden_cabinet, pose: [...], joints: { top_drawer: 0.0 } }
-goals:   # optional; enables automatic success detection
-  - { predicate: on, args: [bowl_1, plate_1] }
+goal:   # optional automatic success detection
+  match: all
+  conditions:
+    - { object: cube_1, predicate: distance, target: bowl_1, cm: 10 }
+    - { object: cube_1, predicate: touching, target: bowl_1, not: true }
 ```
 
 Asset URIs are resolved through the asset libraries that providers register.
@@ -203,9 +208,9 @@ EDIT ──start──▶ RUNNING ⇄ PAUSED ──▶ FINISHED(success | failur
   allows a second wording or another connected model from the same state.
   The POC supports `reset_to_snapshot` and `keep_state`. Robot-only reset is
   a future option.
-- **Success detection** for free-form missions comes from one of: goal
-  predicates (the UI suggests them from scene objects), an operator verdict
-  (✓/✗), or later a VLM judge. Every success result records its source.
+- **Success detection.** Use an operator verdict or build a rule tree from the
+  current scene. Evaluate all branches after each control step, including
+  during single stepping. Record the source and final readings before reset.
 - **Editing.** Live mode allows pose changes in RUNNING and PAUSED. Each
   change invalidates pending and buffered actions and records the step,
   object and pose. Structural changes and snapshot operations require EDIT.
@@ -229,8 +234,8 @@ The proposed contract declares channels as `{id, kind: text | token_dist | scala
 
 The POC shows steps, elapsed wall time and inference p50/p95. At mission end
 `MetricEvaluator` runs the registered episode methods on an in-memory trace.
-Only a native predicate supplies `benchmark.task_success`. Operator verdicts
-remain separate. No score is inferred from stopping an unjudged mission.
+Custom conditions and operator verdicts are recorded separately from
+`benchmark.task_success`. Stopping an unjudged mission leaves it unscored.
 
 A future module (working name `modules/metrics-lite`) would reuse
 the method definitions of `metrics-standard` on the in-memory trace, so no
@@ -320,10 +325,26 @@ mission. Each JSON command has a `type` and a maximum size of 8 KiB.
 | `scene.add`, `scene.update`, `scene.remove` | Add with `asset`, update or remove by `id`. Add and update take `x,y` in metres or normalized viewport `u,v`. Optional `z` sets joint height. Omitting it places the object on the table. Use `axis` (x, y, z) and `degrees` for relative world rotation. Add and remove require EDIT. |
 | `scene.preview` | Preview a `scene.update`. The server returns a temporary viewport JPEG (first byte 3) and a `preview` message with the projected object's world center, or an error. The preview creates no snapshot. |
 | `camera.orbit`, `pick` | Camera `azimuth,elevation,distance` or object selection by normalized `x,y` or `id` in EDIT or Live mode. A null ID clears the selection. |
-| `mission.start`, `mission.update_instruction` | Start with `text`, optional `max_steps` and `goal`. Update with `text` and optional boolean `flush`. |
+| `goal.preview`, `goal.set` | In EDIT, preview a `goal` with a `revision` echoed in the response or apply the goal for subsequent missions. Set `goal` to null for an operator verdict. |
+| `mission.start`, `mission.update_instruction` | Start with `text` and optional `max_steps`. An explicit `goal` replaces the current rules. Update with `text` and optional boolean `flush`. |
 | `mission.pause`, `mission.resume`, `mission.step`, `mission.stop` | No fields. Single stepping requires PAUSED. |
-| `mission.verdict`, `session.set` | Boolean `success` or the `after_mission` reset mode |
+| `mission.verdict`, `session.set` | Boolean `success` in operator mode or the `after_mission` reset mode |
 | `snapshot.save`, `snapshot.restore` | Save the current scene or restore a known session `id` |
+
+Use IDs from `state.goal_options`. The current `goal` and its measured
+`goal_status` travel with the session. A group has `match` set to `all` or
+`any` and an array of `conditions`. A condition specifies `object`, `predicate`
+and optional boolean `not`. The predicates `on`, `inside`, `touching` and
+`distance` take a `target`. The predicates `distance` and `lifted` take `cm`.
+Use `open` with a drawer ID. The following goal requires two added shapes
+to be less than 10 cm apart without touching.
+
+```json
+{"type":"goal.set","goal":{"match":"all","conditions":[
+  {"object":"box_1","predicate":"distance","target":"sphere_1","cm":10},
+  {"object":"box_1","predicate":"touching","target":"sphere_1","not":true}
+]}}
+```
 
 Each refresh sends a JSON `state` including the scene, policy, last prediction,
 projected trajectory, counters and last report link. In EDIT or Live mode, `view` includes
@@ -368,23 +389,26 @@ simulation time. The `native_oft` profile supplies two 256 × 256 RGB views
 and eight proprioceptive values. The ten LIBERO assets and three primitives
 (box, cylinder, sphere) share the table with the original objects. Adding or
 removing a body transfers joint positions and velocities by name. Moving an
-object only updates its pose. The two optional predicates track the original
-bowl/plate pair and the cabinet's top drawer.
+object only updates its pose. Success conditions can refer to any compatible
+objects, including newly added instances and individual fixture regions.
 
 ### Acceptance scenario
 
 1. Open the printed local URL and wait for the LIBERO-Goal scene.
-2. Add a bowl and a plate, then move the plate.
-3. Mission "put the bowl on the plate": the robot moves, and the live view and
-   the chunk overlay update.
+2. Add a bowl and a plate, then move the plate. In **Success criterion → Build**,
+   select the added bowl, **On** and the added plate. Apply the criteria.
+3. Start "put the bowl on the plate". Check that the robot moves and the
+   live view, checklist and chunk overlay update.
 4. Change the instruction to "open the top drawer of the cabinet". Check
    which prediction receives the new text. Physical success on the new goal
    needs an independent verdict. Changing the instruction preserves the
    selected scoring predicate.
-5. After the mission, a metrics card is shown and the record is written under
-   `runs/playground/`, with a lite report under `exports/playground/`.
-6. With `keep_state`, the next mission continues from the final state; with
-   `reset_to_snapshot`, the scene returns to the snapshot.
+5. After the mission, inspect **Final conditions** and the metrics card.
+   The record appears under `runs/playground/`, with a Lite report under
+   `exports/playground/`.
+6. With `keep_state`, the next mission continues from the final state. With
+   `reset_to_snapshot`, the scene returns to the snapshot. Start another
+   mission and confirm that the same running model remains selected.
 
 ### Local checks on 2026-12-18
 
@@ -438,7 +462,7 @@ default available and separately identified.
 | --- | --- | --- |
 | P0 · feasibility | EGL and shared-GPU test complete. Initial `MjSpec` transfer checked. Keep A while developing B independently. | Require all three comparisons in section 4 before replacing A. |
 | P1 · interactive loop | Local prototype delivered on A. The OFT-Goal dependency in section 10 is the next model task. | Repeat the browser scenario with verified Goal weights and keep instruction delivery and task success as separate observations. |
-| P2 · scene editor | In-session branches, asset palette, table drag, overlap rejection and two predicates are available. Next add a placement preview, settling check, cross-session import, editable predicates and a tree view. | Round-trip a scene, reject unknown assets, restore failed placements and branch twice without changing the parent. |
+| P2 · scene editor | In-session branches, asset palette, transform previews, overlap rejection and editable criteria are available. Next add a settling check, cross-session import and a tree view. | Round-trip a scene, reject unknown assets, restore failed placements and branch twice without changing the parent. |
 | P3a · providers | Reconfirm K1, K4 and K5, extract the provider protocol, publish a versioned scene schema and move A behind a catalog entry. | Discover a second test provider without editing the UI. Reject incompatible robot, controller and sensor combinations with explicit reasons. |
 | P3b · RPC | Reconfirm K2 and K3. Negotiate update modes and bounded introspection channels. | Exercise 2.0 fallback and the new handshake, reject oversized payloads and keep undeclared channels disabled. |
 | P3c · modules | Reconfirm K6–K8 and extract `metrics-lite` and `reports-lite` using the existing module catalog and managed layout. | Compare streamed and batch results for shared methods. Verify classic reports cannot consume exploratory records. |

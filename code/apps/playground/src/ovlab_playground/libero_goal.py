@@ -15,6 +15,8 @@ from robosuite.robots import ROBOT_CLASS_MAPPING
 from .simulator import coordinate
 
 _WIDTH, _HEIGHT = 800, 500
+_TABLE_HEIGHT = 0.9
+_CONTAINERS = {"akita_black_bowl", "white_bowl", "red_coffee_mug", "porcelain_mug"}
 _ASSETS = {
     "stable_scanned_objects": ("akita_black_bowl", "plate", "white_bowl"),
     "stable_hope_objects": ("cream_cheese", "butter", "chocolate_pudding"),
@@ -49,8 +51,6 @@ def _viewport_xml(xml):
 
 
 class LiberoGoal:
-    goals = ("Bowl on plate (original pair)", "Top drawer open")
-
     def __init__(self, plugin, seed: int, state_index: int):
         # Resolve the selected project's own codecs and backend alongside its
         # validated entry point. No external/ path or second registry.
@@ -85,6 +85,9 @@ class LiberoGoal:
         self.assets = tuple(name for name, file in self.files.items() if file.is_file()) + tuple(_SHAPES)
         self.camera = (231., -35., 1.65)
         self.extra = {}
+        # A rule can outlive a deletion or snapshot restore. Never recycle
+        # an instance ID for a different object in the same session.
+        self._next_instance = {}
         self.env = backend.create_environment(task, self.settings)
         try:
             self._actions.validate_runtime_action_spec(self.env.env.action_spec, self.capabilities.action_spec)
@@ -148,12 +151,90 @@ class LiberoGoal:
             for name in self.settings.camera_names:
                 self.env.env.modify_observable(f"{name}_image", "enabled", True)
 
-    def achieved(self, goal):
-        if goal == self.goals[0]:
-            return bool(self.env.check_success())
-        if goal == self.goals[1]:
-            return bool(self.env.env._eval_predicate(["open", "wooden_cabinet_1_top_region"]))
-        raise ValueError("Unknown goal")
+    def goal_options(self):
+        objects = self.base | self.extra
+        native = self.env.env
+        drawers, surfaces = [], []
+        for name, site in native.object_sites_dict.items():
+            fixture = native.fixtures_dict.get(site.parent_name)
+            if fixture is None or site.site_type != "box":
+                continue
+            if site.joints and callable(getattr(fixture, "is_open", None)):
+                drawers.append(name)
+            elif not site.joints:
+                surfaces.append(name)
+        return {"objects": list(objects), "drawers": drawers, "surfaces": surfaces,
+                "containers": [name for name, asset in objects.items() if asset in _CONTAINERS] + drawers}
+
+    def _touching(self, first, second):
+        for contact in self.data.contact:
+            a, b = self.model.geom_bodyid[contact.geom]
+            if contact.dist <= 0 and ((first == a and second == b) or (first == b and second == a)):
+                return True
+        return False
+
+    def _bounds(self, body, origin=0., rotation=None):
+        # Use the collision envelope because scanned assets have offset origins.
+        indices = np.flatnonzero((self.model.geom_bodyid == body) & (self.model.geom_contype != 0))
+        boxes = self.model.geom_aabb[indices]
+        local = self.data.geom_xmat[indices].reshape(-1, 3, 3)
+        centers = self.data.geom_xpos[indices] - origin
+        if rotation is not None:
+            local = rotation.T @ local
+            centers = centers @ rotation
+        centers += (local @ boxes[:, :3, None]).squeeze(-1)
+        radii = (abs(local) @ boxes[:, 3:, None]).squeeze(-1)
+        # A rotating sphere has constant extent. Rotating its enclosing box
+        # would move its apparent bottom through the table or vessel floor.
+        types = self.model.geom_type[indices]
+        spheres = types == mj.mjtGeom.mjGEOM_SPHERE
+        radii[spheres] = self.model.geom_size[indices[spheres], :1]
+        cylinders = types == mj.mjtGeom.mjGEOM_CYLINDER
+        if cylinders.any():
+            axis = abs(local[cylinders, :, 2])
+            sizes = self.model.geom_size[indices[cylinders]]
+            radii[cylinders] = sizes[:, :1] * np.sqrt(np.maximum(0., 1 - axis**2)) + sizes[:, 1:2] * axis
+        return (centers - radii).min(axis=0), (centers + radii).max(axis=0)
+
+    def _inside_vessel(self, subject, body):
+        # Approximate the opening in vessel coordinates, including when tilted.
+        # A supporting plate can have its center above the bowl's bottom.
+        origin, rotation = self.data.xpos[body], self.data.xmat[body].reshape(3, 3)
+        low, high = self._bounds(body, origin, rotation)
+        base, _ = self._bounds(subject, origin, rotation)
+        point = (self.data.xipos[subject] - origin) @ rotation
+        offset = (point - (high + low) / 2) / ((high - low) / 2)
+        return bool(base[2] > low[2] and abs(offset[2]) < 1 and np.linalg.norm(offset[:2]) < 1)
+
+    def measure(self, rule):
+        predicate, name = rule["predicate"], rule["object"]
+        if predicate == "open":
+            return bool(self.env.env._eval_predicate(["open", name]))
+        body = self._body(name)
+        if predicate == "lifted":
+            return max(0., self._bottom(body) - _TABLE_HEIGHT) * 100
+        center = self.data.xipos[body]
+        target = rule["target"]
+        if target in self.env.env.object_sites_dict:
+            site = self.model.site(target)
+            position = (center - self.data.site_xpos[site.id]) @ self.data.site_xmat[site.id].reshape(3, 3)
+            if predicate == "inside":
+                return bool(np.all(abs(position) < site.size))
+            return (self._touching(body, self.model.site_bodyid[site.id])
+                    and position[2] > 0 and np.all(abs(position[:2]) < site.size[:2]))
+        other = self._body(target)
+        if predicate == "inside":
+            return self._inside_vessel(body, other)
+        if predicate == "distance":
+            return float(np.linalg.norm(center - self.data.xipos[other]) * 100)
+        if predicate == "touching":
+            return self._touching(body, other)
+        if predicate == "on":
+            # Apply LIBERO's contact and 3 cm alignment test to any pair,
+            # including composed bodies absent from the BDDL object registry.
+            delta = self.data.xpos[body] - self.data.xpos[other]
+            return delta[2] >= 0 and np.linalg.norm(delta[:2]) < .03 and self._touching(body, other)
+        raise ValueError("Unknown scene condition")
 
     def scene(self):
         objects = []
@@ -284,12 +365,8 @@ class LiberoGoal:
         return self.model.joint(name + "_joint0").bodyid[0]
 
     def _bottom(self, body_id):
-        # Lowest corner of the oriented collision boxes in world coordinates.
-        indices = np.flatnonzero((self.model.geom_bodyid == body_id) & (self.model.geom_contype != 0))
-        boxes = self.model.geom_aabb[indices]
-        z = self.data.geom_xmat[indices, 6:]
-        bottom = self.data.geom_xpos[indices, 2] + (z * boxes[:, :3] - abs(z) * boxes[:, 3:]).sum(axis=1)
-        return float(bottom.min())
+        low, _ = self._bounds(body_id)
+        return float(low[2])
 
     def _coordinates(self, command):
         if "u" in command:
@@ -323,7 +400,7 @@ class LiberoGoal:
         joint.qpos[:3] = position
         joint.qvel[:] = 0
         mj.mj_forward(self.model, self.data)
-        lift = 0.901 - self._bottom(body_id)
+        lift = _TABLE_HEIGHT + .001 - self._bottom(body_id)
         if "z" not in command or lift > 0:
             joint.qpos[2] += lift
         coordinate(float(joint.qpos[2]), 0.7, 1.65)
@@ -353,7 +430,10 @@ class LiberoGoal:
             asset = command.get("asset")
             if asset not in self.assets or len(extra) >= 12:
                 raise ValueError("Select an available asset (up to 12 additions)")
-            name = next(f"{asset}_{i}" for i in range(1, 15) if f"{asset}_{i}" not in (self.base | extra))
+            index = self._next_instance.get(asset, 1)
+            while f"{asset}_{index}" in self.base or f"{asset}_{index}" in extra:
+                index += 1
+            name = f"{asset}_{index}"
             extra[name] = asset
         elif not isinstance(name, str) or name not in (self.base | extra):
             raise ValueError("Select a scene object")
@@ -374,6 +454,8 @@ class LiberoGoal:
         except Exception:
             self.restore(before)
             raise
+        if operation == "scene.add":
+            self._next_instance[asset] = index + 1
         return None if operation == "scene.remove" else name
 
     def orbit(self, azimuth, elevation, distance):

@@ -102,6 +102,10 @@ The three indicators track **Handshake / config**, **Create** and **Connect**.
 Playground checks the configuration, starts or verifies the selected service,
 then connects to its port and negotiates policy capabilities. A successful
 connection selects the model and keeps it available between missions.
+Long runs and pauses can temporarily make older images report an unhealthy
+Docker status. Playground keeps the established connection while the same
+verified container is running on its original port. Stopping or replacing
+that container retires the connection.
 
 ### Start a model from the CLI
 
@@ -181,8 +185,8 @@ a valid prediction. You can still orbit, pause, edit instructions or stop.
    [transform controls](#move-and-rotate-objects). **Orbit** rotates the
    camera even when dragging over an object. Original task objects stay
    present. Added objects can be removed.
-3. Choose an operator verdict or a native predicate. The bowl predicate refers
-   to the original pair. The drawer predicate refers to the top drawer.
+3. Use **Operator verdict** for manual scoring or
+   [build conditions](#success-criterion-builder) for automatic completion.
    Editing the instruction leaves the selected goal unchanged.
 4. Enter a **Task instruction** above the scene. Choose **Reset to start** or
    **Keep final state**. Start the run with the button or Ctrl+Enter, pause,
@@ -198,6 +202,39 @@ a valid prediction. You can still orbit, pause, edit instructions or stop.
 6. Each change in Edit mode and each mission end makes a snapshot. Restore a previous snapshot to
    try another instruction from the same state during this session. Snapshots
    include the robot, native integration state, gripper control, time and scene additions.
+
+## Success Criterion Builder
+
+Select an object, then click **Run settings → Success criterion → Build**.
+Choose an object or drawer, a condition and any target or threshold it needs.
+The list includes objects added from Assets. Each row previews the current
+result. Click **Apply criteria** to use the rules for subsequent missions.
+**Edit → Use operator verdict** restores manual Success and Failure buttons.
+The builder and the live checklist also work in fullscreen.
+
+| Condition | How Playground checks it |
+| --- | --- |
+| On | For movable pairs, the first object contacts the second from above with their body origins less than 3 cm apart horizontally. For a fixture surface such as the wine rack, it checks contact and the projected center within the surface. |
+| Inside | The object's center of mass is inside the drawer region. For bowls and mugs, Playground estimates an elliptical opening from the collision bounds and also checks the object's base. This approximation does not require the entire object to fit below the rim. |
+| Touching | MuJoCo reports contact between the two objects. |
+| Distance less than | The straight-line distance between centers of mass is below the threshold in cm. |
+| Lifted above table | The object's lowest collision point is above the specified height in cm relative to the tabletop. |
+| Is open | The selected drawer satisfies the fixture's native open predicate. |
+
+Use **All · AND** or **Any · OR**, **NOT** on individual conditions and
+**+ Group** for one level of subgroups. The builder accepts up to 12 conditions.
+For example, require a second bowl on a second plate and either an open top
+drawer or a lifted box. All requirements must hold on the same control step.
+The first matching step ends the mission, including step one if the goal is
+already met. A timeout counts as a missed goal. A manual stop stays unscored.
+
+During a mission, Live mode can change the measured scene. Rules stay fixed.
+Removing a referenced object in Edit or restoring a scene without it blocks
+the next run until you repair the criteria or return to manual scoring.
+Adding another copy of the same asset gives it a new ID. Restoring a
+snapshot with the original instance makes the rule available again.
+**Final conditions** and the Lite report preserve the last readings even
+when the scene resets to its starting snapshot.
 
 ## Fullscreen and Live mode
 
@@ -278,8 +315,9 @@ the selected runs root. Each output goes under `playground/pg-<uuid>/`.
 - **Lite report** opens a per-mission HTML file under exports. Keep the adjacent
   `<mission-id>.mp4` with the HTML file when copying a recorded mission.
   The original video is in `missions/<mission-id>/video.mp4` under the session's runs directory.
-- Unscored stops and timeouts have no operator verdict. Only native predicates
-  supply a benchmark success signal. The standard episode methods report
+- `mission.json` stores the rule tree in `goal` and final checks in
+  `metrics.goal_status`. Custom conditions and operator verdicts are
+  exploratory and leave `benchmark.task_success` unset. The standard episode methods report
   unavailable or insufficient data explicitly. Elapsed time includes pauses.
 
 These are exploratory files. The app creates no canonical run, evidence seal,
@@ -299,7 +337,7 @@ The opt-in [native probe](../../tests/manual/playground_native.py) checks one
 the native runtime described above and uses no policy service.
 
 ```bash
-PYTHONPATH="$(printf '%s:' "$PWD"/code/{packages,apps}/*/src)" MUJOCO_GL=egl \
+PYTHONPATH="$(printf '%s:' "$PWD"/code/{packages,apps}/*/src)" MUJOCO_GL=egl LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
   .ovlab-env/playground/bin/python code/tests/manual/playground_native.py
 ```
 
@@ -307,8 +345,8 @@ For the opt-in [Chromium test](../../tests/manual/playground_browser.py), start
 a **fresh test session** with `--demo --video` or the OFT endpoint and `--video`.
 Use a temporary data root to keep the test output separate. Run the following
 in the [browser environment](../../../deploy/environments/ovlab-tester/README.md#report-browser-tests)
-with the port printed by Playground. The test edits the scene, runs two missions,
-checks video playback and exercises the transform handles.
+with the port printed by Playground. The test edits the scene, checks video
+playback, exercises the transform handles and scores a newly added pair.
 
 ```bash
 python code/tests/manual/playground_browser.py --port PORT

@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/gizmo.js"></script>
   <script defer src="/connector.js"></script>
+  <script defer src="/criteria.js"></script>
   <script defer src="/fullscreen.js"></script>
   <script defer src="/app.js"></script>
 </head>
@@ -70,6 +71,19 @@
     <p id="modelProgress" role="status"></p>
     <p id="connectError" role="alert"></p>
     <div class="row"><button id="cancelConnect">Cancel</button><button class="primary" id="connect">Connect</button></div>
+  </dialog>
+  <dialog id="goalBuilder" aria-labelledby="goalTitle">
+    <h2 id="goalTitle">Success Criterion Builder</h2>
+    <p>Choose conditions from this scene. The mission ends on the first step that satisfies your rules.</p>
+    <div id="goalRules"></div>
+    <div class="goalFooter">
+      <p id="goalPreview" role="status"></p>
+      <div>
+        <button id="manualGoal">Use operator verdict</button>
+        <button id="cancelGoal">Cancel</button>
+        <button id="applyGoal" class="primary" disabled>Apply criteria</button>
+      </div>
+    </div>
   </dialog>
   <dialog id="replay" aria-labelledby="replayTitle">
     <div class="taskTitle"><h2 id="replayTitle">Mission video</h2><button id="closeReplay">Close</button></div>
@@ -172,9 +186,16 @@
     <aside class="inspector">
       <section id="runSettings">
         <h2>Run settings</h2>
+        <div id="goalSlot">
+          <fieldset id="goalPanel" disabled>
+            <div class="goalTitle"><strong>Success criterion</strong><button id="editGoal">Build</button></div>
+            <p id="criterion">Operator verdict</p>
+            <div id="goalChecks" hidden></div>
+            <div id="verdict" class="row" hidden><button id="success">Success</button><button id="failure">Failure</button></div>
+          </fieldset>
+        </div>
         <fieldset id="setup" disabled>
           <label id="previewOption" class="inline"><input id="previewMode" type="checkbox">Motion preview</label>
-          <label>Success criterion<select id="goal"><option value="">Operator verdict</option></select></label>
           <label>Step limit<input id="limit" type="number" value="280" min="1" max="2000"></label>
           <div class="recordControls">
             <label class="inline"><input id="recordVideo" type="checkbox">Record video</label>
@@ -186,7 +207,6 @@
         </fieldset>
         <p id="videoError" role="alert" hidden></p>
         <label>After run<select id="after" disabled><option value="reset_to_snapshot">Reset to start</option><option value="keep_state">Keep final state</option></select></label>
-        <div id="verdict" hidden><p id="criterion"></p><div class="row"><button id="success">Success</button><button id="failure">Failure</button></div></div>
       </section>
       <section class="focusOnly" id="focusIdentity">
         <h2>OVLAB <span>Playground</span></h2>
@@ -205,8 +225,13 @@
           <div class="focusOnly"><dt>Predictions</dt><dd id="predictions">0</dd></div>
           <div class="focusOnly"><dt>Live edits</dt><dd id="interventions">0</dd></div>
         </dl>
+        <div id="focusGoal"></div>
         <div class="focusOnly" id="priorRun" hidden><strong id="priorTitle"></strong><p id="priorStats"></p></div>
         <div id="summary" hidden><strong id="result"></strong><a id="report" target="_blank" rel="noopener">Lite report ↗</a></div>
+        <details id="finalCriteria" hidden>
+          <summary>Final conditions</summary>
+          <div id="finalChecks"></div>
+        </details>
         <div id="recordings" hidden>
           <label>Recordings<select id="clip"></select></label>
           <div class="row"><button id="playVideo">Play video</button><a id="downloadVideo" download>Download MP4</a></div>
