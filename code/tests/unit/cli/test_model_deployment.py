@@ -3,6 +3,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
+from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ from ovlab_benchctl.config_paths import resolve_config_path
 from ovlab_benchctl.errors import ConfigCompatibilityError, ConfigSchemaError
 from ovlab_benchctl.image_metadata import IMAGE_CONTRACT_LABEL
 from ovlab_benchctl.plugin_identity import PLUGIN_BUILD_LABEL, plugin_build_identity
-from ovlab_benchctl.model_deployment import ModelDeployment, resolve_policy_service
+from ovlab_benchctl.model_deployment import DeploymentPortInUse, ModelDeployment, resolve_policy_service
 from ovlab_benchctl.playground_models import PlaygroundModels
 from ovlab_benchctl.playground_runtime import playground_deployment, stop
 from ovlab_benchctl.strict_yaml import load
@@ -41,7 +42,8 @@ class Docker:
             value = json.dumps([{
                 "Id": "container-1", "Image": "image-1",
                 "Config": {"Labels": self.labels},
-                "State": {"Running": self.running, "Health": {"Status": "healthy"}},
+                "State": {"Running": self.running, "Status": "running" if self.running else "created",
+                          "Health": {"Status": "healthy"}},
                 "HostConfig": {"PortBindings": {f"{plan.container_port}/tcp": [{"HostIp": plan.host, "HostPort": str(plan.port)}]}},
             }])
         elif command[:3] == ["docker", "image", "inspect"]:
@@ -104,7 +106,8 @@ def test_model_deployment_dry_run_has_no_docker_or_disk_side_effects(deployment)
     assert offline["build_command"][-2:] == ["openvla/policy-openvla", "--offline"]
 
 
-def test_playground_deploys_registered_yaml_and_reuses_only_verified_settings(deployment):
+def test_playground_deploys_registered_yaml_and_reuses_only_verified_settings(deployment, monkeypatch):
+    monkeypatch.setattr("ovlab_benchctl.playground_models._available", lambda port: True)
     owner, docker = deployment
     owner.managed_by = playground_deployment(ROOT, environment=owner.environment).managed_by
     launcher = PlaygroundModels(ROOT, ["openvla-oft"], offline=True)
@@ -134,6 +137,65 @@ def test_playground_deploys_registered_yaml_and_reuses_only_verified_settings(de
     assert stop(owner) == {"sessions": 0, "models": ["openvla-oft"]}
     assert not docker.created
     assert stop(owner) == {"sessions": 0, "models": []}
+
+
+@pytest.fixture
+def oft_yaml():
+    directory = ROOT / "configs/deploy"
+    directory.mkdir(exist_ok=True)
+    with NamedTemporaryFile("w", dir=directory, suffix=".yaml") as file:
+        file.write("schema_version: ovlab.deployment/v1\nkind: deployment\nid: playground-oft\n"
+                   "extends: plugin://openvla-oft/deploy/default.yaml\nbuild: false\n")
+        file.flush()
+        yield str(Path(file.name).relative_to(ROOT))
+
+
+def test_playground_distinguishes_running_yaml_from_plugin_port_collision(deployment, monkeypatch, oft_yaml):
+    owner, docker = deployment
+    launcher = PlaygroundModels(ROOT, ["openvla-oft"], offline=True)
+    launcher.owner = owner
+    monkeypatch.setattr("ovlab_benchctl.playground_models._available", lambda port: port not in (8000, 8001))
+    docker.plan = launcher._plan(oft_yaml, offline=True, quantization="4bit")
+    owner.run(docker.plan)
+    rows = {r["id"]: r for r in launcher.catalog() if "id" in r}
+    plugin, yaml = rows["openvla-oft"], rows["playground-oft"]
+    assert plugin["alternative"] == 8002 and plugin["quantization"] == "none"
+    assert plugin["occupied_by"] == yaml["running"]
+    assert yaml["running"]["quantization"] == "4bit" and yaml["running"]["port"] == 8000
+    docker.commands.clear()
+    with pytest.raises(DeploymentPortInUse, match="--deploy-port 8002"):
+        launcher.start_cli(SimpleNamespace(deploy="openvla-oft", deploy_port=8000, port=0,
+                                          no_build=False, quantization=None))
+    assert not docker.commands
+    message = dict(port=8000, quantization="4bit", download=False, build=False, target=yaml["target"])
+    assert launcher.launch(message) == (8000, "openvla-oft")
+    assert any(cmd[:2] == ["docker", "exec"] for cmd in docker.commands)
+    docker.created = False
+    with pytest.raises(ValueError, match="no longer running"):
+        launcher.launch(message)
+    assert not any(cmd[:2] == ["docker", "run"] for cmd in docker.commands)
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_failed_port_binding_only_removes_own_created_container(deployment, replaced):
+    owner, docker = deployment
+    docker.plan = owner.plan("configs/.tests/deploy/openvla.yaml")
+    docker.running = False
+
+    def failed_run(command, **kwargs):
+        result = docker(command, **kwargs)
+        if command[:2] == ["docker", "run"]:
+            if replaced:
+                docker.labels["ovlab.start-id"] = "another-attempt"
+            return SimpleNamespace(returncode=1, stderr="Bind for 127.0.0.1:8000 failed: port is already allocated")
+        return result
+
+    owner.runner = failed_run
+    with pytest.raises(DeploymentPortInUse, match="already in use"):
+        owner.run(docker.plan)
+    assert docker.created is replaced
+    removals = [cmd for cmd in docker.commands if cmd[:3] == ["docker", "container", "rm"]]
+    assert removals == ([] if replaced else [["docker", "container", "rm", "container-1"]])
 
 
 def test_playground_stop_preserves_external_services_and_replacements(deployment):

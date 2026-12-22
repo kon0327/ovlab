@@ -169,7 +169,17 @@ dialog p,dialog label { margin-bottom:13px }
 #endpoint input[type=checkbox] { width:15px; height:15px; margin:0; flex:none; accent-color:var(--accent) }
 #endpoint .inline { align-items:start; gap:8px; white-space:normal }
 #endpoint .row button { white-space:normal }
+#endpoint > .row { position:sticky; bottom:-20px; padding:10px 0 16px; margin:-10px 0 -16px; background:white }
 #serviceInfo { padding-top:10px; border-top:1px solid var(--line) }
+#portNotice { padding:10px; margin-bottom:13px; border-radius:5px; background:var(--soft) }
+#portNotice p { margin:0; color:#104d7a }
+#useRunning { margin-top:8px; white-space:normal }
+@media(max-height:740px) {
+  #endpoint label,#endpoint p,#weights,#modelModes { margin-bottom:8px }
+  #endpoint #portHint,#endpoint #weights p { margin-bottom:0 }
+  #endpoint h2 { margin-bottom:7px }
+  #portNotice { margin-bottom:8px }
+}
 @media(max-width:1100px){
   header { gap:14px; flex-wrap:wrap }
   #configuration { gap:8px }

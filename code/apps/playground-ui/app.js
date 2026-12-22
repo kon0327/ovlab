@@ -381,6 +381,7 @@ $("model").onchange = () => {
 };
 $("speed").onchange = () => send("engine.speed", {speed:$("speed").value});
 let recipes = [], launching = false, modelPending = false;
+const precisionName = value => value === "none" ? "Unquantized" : value;
 function modelBusy(message) {
   modelPending = !!message;
   $("modelProgress").textContent = message;
@@ -392,13 +393,40 @@ function showRecipe() {
   $("modelProgress").textContent = "";
   $("connectError").textContent = row?.error || (row ? "" : "No deployment YAML found in configs/deploy/.");
   const blocked = !row || !!row.error;
+  $("portNotice").hidden = true;
+  $("policyPort").readOnly = false;
+  $("connect").textContent = "Start & connect";
   $("connect").disabled = $("weights").hidden = $("launchOptions").hidden = $("precisionField").hidden = blocked;
   $("policyPort").disabled = blocked;
   if (blocked) return;
-  $("precision").replaceChildren(...row.precisions.map(q => new Option(q === "none" ? "Unquantized" : q, q)));
-  $("precision").value = row.quantization;
-  $("precision").disabled = row.precisions.length === 1;
-  $("policyPort").value = row.port;
+  const active = row.running;
+  $("precision").replaceChildren(...row.precisions.map(q => new Option(precisionName(q), q)));
+  $("precision").value = active?.quantization || row.quantization;
+  $("precision").disabled = !!active || row.precisions.length === 1;
+  $("policyPort").value = active?.port || row.alternative || row.port;
+  $("useRunning").hidden = true;
+  if (active) {
+    $("portNotice").hidden = false;
+    $("portHint").textContent = active.id + " is running on port " + active.port + " · " +
+      precisionName(active.quantization) + ". Stop it before changing its settings.";
+    $("policyPort").readOnly = true;
+    $("connect").textContent = "Verify & connect";
+  } else if (row.alternative) {
+    const service = row.occupied_by;
+    const owner = service ? " by " + service.id + " (" + precisionName(service.quantization) + ")" : "";
+    $("portNotice").hidden = false;
+    $("portHint").textContent = "Port " + row.port + " is in use" + owner +
+      ". Port " + row.alternative + " is available for a separate model.";
+    const existing = service && recipes.find(r => r.running?.id === service.id && r.project === row.project);
+    if (existing) {
+      $("useRunning").hidden = false;
+      $("useRunning").textContent = "Use running " + precisionName(service.quantization) + " service";
+      $("useRunning").onclick = () => {
+        $("recipe").value = existing.target;
+        showRecipe();
+      };
+    }
+  }
   $("weightRepo").textContent = row.repo;
   $("weightSource").textContent = [row.source, row.bytes && (row.bytes / 1e9).toFixed(1) + " GB",
     row.revision.length === 40 ? row.revision.slice(0, 10) : row.revision].filter(Boolean).join(" · ");
@@ -406,18 +434,24 @@ function showRecipe() {
   $("weightSuite").textContent = row.suite && row.suite !== "LIBERO-Goal"
     ? "Tuned for " + row.suite + ". This scene uses LIBERO-Goal." : "";
   $("downloads").checked = false;
-  $("downloads").disabled = row.offline;
+  for (const option of $("launchOptions").querySelectorAll("label")) option.hidden = !!active;
+  $("downloads").disabled = !!active || row.offline;
   $("buildImage").checked = false;
-  $("buildImage").disabled = !row.build;
-  $("serviceInfo").textContent = row.image + " stays running after Playground closes. Stop with ./ovlab deploy stop " + row.id;
+  $("buildImage").disabled = !!active || !row.build;
+  $("serviceInfo").textContent = "The model stays running after Playground closes. Stop with ./ovlab deploy stop " + row.id;
+  $("serviceInfo").title = row.image;
 }
 function modelMode(local) {
+  const row = recipes.find(item => item.target === $("recipe").value);
+  if (!local && row) $("policyPort").value = row.running?.port || row.port || 8000;
   launching = local;
   $("launchMode").setAttribute("aria-pressed", local);
   $("attachMode").setAttribute("aria-pressed", !local);
   $("launchSettings").hidden = $("launchOptions").hidden = !local;
   $("registered").hidden = local;
   $("connectError").textContent = "";
+  $("portNotice").hidden = true;
+  $("policyPort").readOnly = false;
   $("policyPort").disabled = false;
   $("connect").textContent = local ? "Start & connect" : "Connect";
   $("connect").disabled = local;

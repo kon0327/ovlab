@@ -75,6 +75,11 @@ the page header says **OVLAB Playground**.
   precision and local port, then click **Start & connect**. The first launch
   requires Docker, a suitable GPU for GPU policies and a compatible image.
   Enable the image build if the image is missing or outdated.
+- If another service occupies the default port, Playground suggests a free
+  port for a separate model. A second model needs additional GPU memory.
+  When the same plugin is running under a different deployment, choose
+  **Use running … service** to review its precision, then **Verify & connect**.
+  This keeps the existing model and its settings.
 - **Existing service** connects directly to a running OVLAB policy port.
   The handshake checks actions and selects a compatible observation profile.
   Connected models stay available between missions.
@@ -109,6 +114,10 @@ connect to an existing endpoint.
 ```
 
 `--deploy-port` and `--quantization` override YAML settings for one deployment.
+If port 8000 is occupied, use `--policy-port 8000` to connect to the running
+OVLAB policy or `--deploy openvla-oft --deploy-port 8001` for a separate
+deployment when 8001 is free. The CLI checks the requested port before building
+an image or resolving weights and reports conflicts without switching ports.
 The UI port is set separately with `--port`. A matching running deployment is
 verified and reused. The Docker service stays available after Playground exits.
 Use `./ovlab deploy stop my-oft` to release GPU memory for the example above.

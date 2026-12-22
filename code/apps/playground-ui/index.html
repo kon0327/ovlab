@@ -49,6 +49,10 @@
       </div>
       <p id="registered"></p>
       <label>Local policy port<input id="policyPort" type="number" min="1" max="65535" value="8000" required></label>
+      <div id="portNotice" hidden>
+        <p id="portHint"></p>
+        <button id="useRunning" hidden></button>
+      </div>
       <div id="launchOptions">
         <label class="inline"><input id="downloads" type="checkbox">Allow missing weights to download from Hugging Face</label>
         <label class="inline"><input id="buildImage" type="checkbox">Build Docker image before starting</label>

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 from .source_checks import planning_sources, preview_sources
 from .registry import with_registry
@@ -26,6 +27,10 @@ from ovlab_core.artifact_identity import atomic_json
 
 
 _CONTRACT = "policy-rpc-v2-config-bundle-v3"
+
+
+class DeploymentPortInUse(ConfigCompatibilityError):
+    """Docker could not publish the requested service port."""
 
 
 def _hash(document):
@@ -280,11 +285,22 @@ class ModelDeployment:
         if self.managed_by:
             manifest["managed_by"] = self.managed_by
         atomic_json(state / "deployment.json", manifest, exclusive=False, mode=0o644)
+        # Docker can create the container and still return an error while binding
+        # its published port. Tag this attempt so cleanup never targets a namesake.
+        attempt = uuid4().hex
         created = False
         try:
             loading = f"Loading {plan.deployment_id} on port {plan.port}…"
             self.progress(loading)
-            self._checked(self._command(plan, checkpoint, mounts=mounts, image_id=image["Id"]))
+            command = self._command(plan, checkpoint, mounts=mounts, image_id=image["Id"])
+            command[3:3] = ["--label", f"ovlab.start-id={attempt}"]
+            result = self._exec(command)
+            if result.returncode:
+                reason = result.stderr or ""
+                if plan.port and any(text in reason.lower() for text in
+                                     ("port is already allocated", "address already in use")):
+                    raise DeploymentPortInUse(f"Port {plan.port} is already in use on {plan.host}.")
+                raise RuntimeError(f"deployment command failed ({command[:3]}): {reason}")
             created = True
             deadline = time.monotonic() + plan.readiness_timeout_s
             while True:
@@ -303,14 +319,15 @@ class ModelDeployment:
         except BaseException:
             manifest["status"] = "failed"
             atomic_json(state / "deployment.json", manifest, exclusive=False, mode=0o644)
-            if created:
-                try:
-                    cleaned = self._exec(["docker", "container", "rm", "--force", plan.container_name])
-                    if cleaned.returncode:
-                        raise RuntimeError(cleaned.stderr or "container removal failed")
-                except (OSError, RuntimeError, subprocess.TimeoutExpired) as cleanup:
-                    manifest["cleanup_error"] = str(cleanup)
-                    atomic_json(state / "deployment.json", manifest, exclusive=False, mode=0o644)
+            try:
+                failed = self._container(plan.container_name, required=False)
+                if failed and (failed["Config"].get("Labels") or {}).get("ovlab.start-id") == attempt:
+                    if created or failed["State"].get("Status") == "created":
+                        force = ["--force"] if created else []
+                        self._checked(["docker", "container", "rm", *force, failed["Id"]])
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as cleanup:
+                manifest["cleanup_error"] = str(cleanup)
+                atomic_json(state / "deployment.json", manifest, exclusive=False, mode=0o644)
             raise
         return {**manifest, "side_effects_performed": True}
 

@@ -1,13 +1,41 @@
 """Local deployment choices shared by Playground CLI and browser sessions."""
 from dataclasses import replace
 from pathlib import Path
+import socket
 
 from .checkpointing import LatestCheckpointSelection, _hf_snapshot
 from .config_bundle import ConfigBundleBuilder
+from .model_deployment import DeploymentPortInUse
 from .playground_runtime import playground_deployment
 from .policy_plugins import plugin_for_type
 from .registry import registry_scope
 from .source_checks import planning_sources
+
+
+def _available(port):
+    # Never probe a possibly unrelated application with a policy RPC.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def _alternative(port):
+    for candidate in range(port + 1, min(port + 33, 65536)):
+        if _available(candidate):
+            return candidate
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _port_conflict(port):
+    alternative = _alternative(port)
+    return DeploymentPortInUse(
+        f"Port {port} is already in use. Choose {alternative} for a new model "
+        f"(--deploy-port {alternative}) or connect to a running OVLAB policy via Existing service.")
 
 
 class PlaygroundModels:
@@ -73,6 +101,27 @@ class PlaygroundModels:
                 except Exception as exc:
                     row = {"project": project, "target": target, "error": str(exc)[:400]}
                 rows.append(row)
+        # A local YAML and its plugin default can share a port while describing
+        # different precision, checkpoint or image settings. Keep them distinct.
+        running = {}
+        for plan, row in choices.values():
+            if not (Path(plan.state_directory) / "deployment.json").is_file():
+                continue
+            try:
+                service = self.owner.inspect(plan.target)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if (service["state"].get("Running") and service["state"].get("Health", {}).get("Status") == "healthy"
+                    and service["host"] == "127.0.0.1" and service["port"] and service["role"] == plan.role):
+                running[service["port"]] = {"id": plan.deployment_id, "project": row["project"],
+                                            "quantization": service["quantization"], "port": service["port"]}
+        for plan, row in choices.values():
+            current = next((s for s in running.values() if s["id"] == plan.deployment_id), None)
+            if current:
+                row["running"] = current
+            elif plan.port in running or not _available(plan.port):
+                row["alternative"] = _alternative(plan.port)
+                row["occupied_by"] = running.get(plan.port)
         self.choices = choices
         return rows
 
@@ -93,16 +142,18 @@ class PlaygroundModels:
                 raise ValueError("Deployment YAML changed. Reopen the model list.")
             plan = self._plan(target, offline=not download, port=port,
                               quantization=precision if precision != original.quantization else None)
-        return self.start(plan if build else replace(plan, build=False)), row["project"]
+        return self.start(plan if build else replace(plan, build=False), reuse_only=bool(row.get("running"))), row["project"]
 
     def start_cli(self, args):
         target = args.deploy
         if target in self.projects:
             target = f"plugin://{target}/deploy/default.yaml"
         plan = self._plan(target, offline=self.offline, port=args.deploy_port, quantization=args.quantization)
+        if plan.port == args.port:
+            raise ValueError("Choose different ports for the Playground UI (--port) and model (--deploy-port).")
         return self.start(replace(plan, build=False) if args.no_build else plan)
 
-    def start(self, plan):
+    def start(self, plan, *, reuse_only=False):
         owner = self.owner
         record = Path(plan.state_directory) / "deployment.json"
         if record.is_file() and owner._container(plan.container_name, required=False) is not None:
@@ -112,8 +163,16 @@ class PlaygroundModels:
                 raise ValueError(f"{plan.deployment_id} is already deployed with different settings. "
                                  "Connect to it or stop it before redeploying.")
         else:
+            if reuse_only:
+                raise ValueError(f"{plan.deployment_id} is no longer running. Reopen the model list.")
+            if not _available(plan.port):
+                raise _port_conflict(plan.port)
             print(f"Starting {plan.deployment_id} on 127.0.0.1:{plan.port}…", flush=True)
-            owner.run(plan)
+            try:
+                owner.run(plan)
+            except DeploymentPortInUse as exc:
+                # Another process can claim a port while the image is building.
+                raise _port_conflict(plan.port) from exc
         self._progress("Verifying the service and its model port…")
         endpoint = owner.connection_endpoint(plan.target)
         if endpoint != {"host": plan.host, "port": plan.port}:
