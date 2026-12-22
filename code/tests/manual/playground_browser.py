@@ -7,6 +7,62 @@ import time
 from playwright.sync_api import expect, sync_playwright
 
 
+def check_gizmo(page):
+    def center(selector):
+        bounds = page.locator(selector).bounding_box()
+        return bounds["x"] + bounds["width"]/2, bounds["y"] + bounds["height"]/2
+
+    def drag(axis, dx, dy):
+        x, y = center(f'#gizmo [data-handle="{axis}"] text')
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=6)
+        expect(page.locator("#frame3")).to_be_visible()
+
+    page.click('#objects [data-id="cream_cheese_1"]')
+    hub = '#gizmo [data-handle="xy"]'
+    expect(page.locator(hub)).to_be_visible()
+    x, y = center(hub)
+    page.keyboard.press("Escape")
+    expect(page.locator(hub)).to_be_hidden()
+    page.mouse.click(x, y)
+    expect(page.locator(hub)).to_be_visible()
+    expect(page.locator("#poseInfo")).to_have_text("Cream cheese 1")
+    count = page.locator("#snapshot option").count()
+    z = float(page.input_value("#posZ"))
+    drag("z", 0, -40)
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(page.locator("#frame3")).to_be_hidden()
+    expect(page.locator("#snapshot option")).to_have_count(count)
+    assert float(page.input_value("#posZ")) == z
+    drag("z", 0, -45)
+    page.mouse.up()
+    expect(page.locator("#snapshot option")).to_have_count(count + 1)
+    assert float(page.input_value("#posZ")) > z + .05
+    x = float(page.input_value("#posX"))
+    y = page.input_value("#posY")
+    drag("x", -30, 18)
+    page.mouse.up()
+    expect(page.locator("#snapshot option")).to_have_count(count + 2)
+    assert float(page.input_value("#posX")) > x and page.input_value("#posY") == y
+    page.keyboard.press("e")
+    expect(page.locator("#rotateTool")).to_have_attribute("aria-pressed", "true")
+    page.keyboard.down("Shift")
+    drag("z", -35, 40)
+    expect(page.locator("#poseInfo")).to_contain_text("°")
+    page.mouse.up()
+    page.keyboard.up("Shift")
+    expect(page.locator("#snapshot option")).to_have_count(count + 3)
+    page.click("#ground")
+    expect(page.locator("#snapshot option")).to_have_count(count + 4)
+    assert abs(float(page.input_value("#posZ")) - z) < .005
+    page.click("#orbitTool")
+    expect(page.locator(hub)).to_be_hidden()
+    page.keyboard.press("w")
+    expect(page.locator(hub)).to_be_visible()
+
+
 def exercise(port, screenshot, physics=False):
     base = f"http://127.0.0.1:{port}"
     errors, rendered = [], []
@@ -136,6 +192,7 @@ def exercise(port, screenshot, physics=False):
         page.select_option("#snapshot", "s000")
         page.click("#restore")
         expect(page.locator("#count")).to_have_text("4", timeout=30000)
+        check_gizmo(page)
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         expect(page.locator("#error")).to_be_hidden()

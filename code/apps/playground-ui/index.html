@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OVLAB Playground · Robotics workspace</title>
   <link rel="stylesheet" href="/styles.css">
+  <script defer src="/gizmo.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
@@ -68,9 +69,10 @@
     <aside class="library">
       <section>
         <h2>Tools</h2>
-        <div class="row tools">
-          <button id="moveTool" aria-pressed="true"><svg><use href="#move-icon"/></svg>Move</button>
-          <button id="orbitTool" aria-pressed="false"><svg><use href="#orbit-icon"/></svg>Orbit</button>
+        <div class="row tools" id="sceneTools">
+          <button id="moveTool" aria-pressed="true" title="Move object (W)"><svg><use href="#move-icon"/></svg>Move</button>
+          <button id="rotateTool" aria-pressed="false" title="Rotate object (E)" hidden><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>Rotate</button>
+          <button id="orbitTool" aria-pressed="false" title="Orbit camera"><svg><use href="#orbit-icon"/></svg>Orbit</button>
         </div>
       </section>
       <section class="palette">
@@ -83,11 +85,18 @@
         <h2>Scene objects <span id="count"></span></h2>
         <fieldset id="editor" disabled>
           <div id="objects" aria-label="Scene objects"></div>
-          <div class="row">
+          <div class="coordinates">
             <label>X (m)<input id="posX" type="number" step=".001" min="-.42" max=".42"></label>
             <label>Y (m)<input id="posY" type="number" step=".001" min="-.5" max=".5"></label>
+            <label id="heightField" hidden>Z (m)<input id="posZ" type="number" step=".001" min=".7" max="1.65"></label>
           </div>
-          <div class="row"><button id="move">Set position</button><button id="remove" class="danger">Remove</button></div>
+          <div class="row"><button id="move">Set position</button><button id="ground" title="Place on the tabletop" hidden>On table</button></div>
+          <div id="rotationFields" hidden>
+            <label>Axis<select id="axis"><option>X</option><option>Y</option><option selected>Z</option></select></label>
+            <label>Angle (°)<input id="degrees" type="number" value="15" min="-360" max="360" step="1"></label>
+            <button id="rotate">Rotate</button>
+          </div>
+          <button id="remove" class="danger">Remove</button>
         </fieldset>
       </section>
     </aside>
@@ -119,7 +128,10 @@
       <div class="viewport">
         <div id="stage">
           <img id="frame0" alt="Free camera of the LIBERO tabletop">
+          <img id="frame3" alt="" hidden>
           <svg id="path" viewBox="0 0 800 500" aria-hidden="true"></svg>
+          <svg id="gizmo" aria-hidden="true"></svg>
+          <span id="poseInfo" hidden></span>
           <span id="recording" role="status" hidden></span>
           <span id="busy" role="status">Loading scene…</span>
         </div>

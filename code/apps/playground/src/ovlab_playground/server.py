@@ -36,6 +36,7 @@ class PlaygroundServer:
         self.launch = None
         self.files = {"/": (ui / "index.html", "text/html"),
                       "/app.js": (ui / "app.js", "text/javascript"),
+                      "/gizmo.js": (ui / "gizmo.js", "text/javascript"),
                       "/styles.css": (ui / "styles.css", "text/css")}
         self.connected = False
         self.sent_sensors = None
@@ -102,10 +103,13 @@ class PlaygroundServer:
         )
         return response
 
-    async def publish(self, socket, *, redraw=True):
+    async def publish(self, socket, *, redraw=True, picked=False):
         if redraw:
             frames, self.trajectory = self.session.render()
         state = self.session.state()
+        if self.session.phase == "EDIT":
+            state["view"] = self.session.simulator.view()
+            state["picked"] = picked
         state["can_deploy"] = self.deployments is not None
         state["deploying"] = (self.deployments.progress or "Starting model…") if self.launch else None
         now = time.monotonic()
@@ -140,7 +144,7 @@ class PlaygroundServer:
                 timeout = max(0.0001, next_step - time.monotonic()) if running else None
                 if self.launch:
                     timeout = 0.25
-                redraw = True
+                redraw, picked = True, False
                 try:
                     try:
                         data = await asyncio.wait_for(socket.recv(), timeout)
@@ -183,6 +187,14 @@ class PlaygroundServer:
                         op = message.get("type") if isinstance(message, dict) else None
                         if self.launch:
                             raise ValueError("Wait for model startup to finish.")
+                        if op == "scene.preview":
+                            try:
+                                frame, position = session.preview(message)
+                                await socket.send(_frame(3, frame))
+                                await socket.send(json.dumps({"type": "preview", "position": position}))
+                            except ValueError as exc:
+                                await socket.send(json.dumps({"type": "preview", "error": str(exc)}))
+                            continue
                         if op in ("model.catalog", "model.launch"):
                             if not self.deployments or session.phase != "EDIT" or session.simulator.identity["robot"] != "Mounted Panda":
                                 raise ValueError("Select Mounted Panda in Edit mode to start a model.")
@@ -197,11 +209,12 @@ class PlaygroundServer:
                             await self.publish(socket, redraw=False)
                             continue
                         session.command(message)
+                        picked = op == "pick" and "id" not in message
                         if op in ("mission.start", "mission.resume", "engine.speed"):
                             self.steps.clear()
                             next_frame = next_step = time.monotonic()
                             next_sensors = next_frame + 1
-                        redraw = op not in ("session.set", "engine.speed", "video.configure", "snapshot.save", "model.select",
+                        redraw = op not in ("pick", "session.set", "engine.speed", "video.configure", "snapshot.save", "model.select",
                                             "model.connect", "mission.resume")
                 except ConnectionClosed:
                     raise
@@ -216,7 +229,7 @@ class PlaygroundServer:
                     if session.phase != "RUNNING" or (session.speed != "max" and time.monotonic() >= next_sensors):
                         session.simulator.sample_sensors()
                         next_sensors = time.monotonic() + 1
-                await self.publish(socket, redraw=redraw)
+                await self.publish(socket, redraw=redraw, picked=picked)
         except ConnectionClosed:
             pass
         finally:

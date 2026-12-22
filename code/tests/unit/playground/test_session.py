@@ -344,6 +344,35 @@ def test_model_connection_respects_compatibility_and_saved_identity(tmp_path):
     assert summary["robot"] == "Mounted Panda" and summary["policy"]["checkpoint"] == "test-model"
 
 
+def test_gizmo_selection_and_preview_are_edit_only(tmp_path):
+    app = session(tmp_path)
+    app.simulator.scene = lambda: {"objects": [{"id": "block"}]}
+    app.simulator.preview = lambda command: ("frame", [command["x"], 0, 1])
+    app.simulator.pick = lambda x, y: "block" if x < .5 else None
+    app.command({"type": "pick", "x": .3, "y": .4})
+    assert app.selected == "block"
+    app.command({"type": "pick", "id": None})
+    assert app.selected is None
+    with pytest.raises(ValueError):
+        app.command({"type": "pick", "id": "robot"})
+    app.command({"type": "pick", "id": "block"})
+    change = {"id": "block", "x": .15, "y": 0, "axis": "z", "degrees": 45}
+    assert app.preview(change) == ("frame", [.15, 0, 1])
+    assert len(app.state()["snapshots"]) == 1
+    app.command({"type": "scene.update", **change})
+    assert len(app.state()["snapshots"]) == 2
+    app.command({"type": "mission.start", "text": "move"})
+    for phase in ("RUNNING", "PAUSED"):
+        if phase == "PAUSED":
+            app.command({"type": "mission.pause"})
+        with pytest.raises(ValueError, match="edit mode"):
+            app.preview(change)
+        with pytest.raises(ValueError, match=phase):
+            app.command({"type": "scene.update", **change})
+        with pytest.raises(ValueError, match=phase):
+            app.command({"type": "pick", "id": "block"})
+
+
 def test_video_samples_simulation_steps_and_final_frame(tmp_path, monkeypatch):
     samples = []
 

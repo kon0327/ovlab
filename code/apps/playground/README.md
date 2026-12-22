@@ -149,10 +149,10 @@ a valid prediction. You can still orbit, pause, edit instructions or stop.
    `put_the_bowl_on_the_plate` and ten settling steps. The camera can orbit
    and zoom independently of the two policy sensors.
 2. Search **Assets** and click an entry or drop it directly onto the tabletop.
-   Choose **Move** and drag an object or enter X and Y in metres and click
-   **Set position**. **Orbit** rotates the camera even when dragging over an
-   object. Original task objects stay present. Added objects can be
-   removed. A failed placement restores the preceding state.
+   Click a movable object in the viewport or **Scene objects** to show its
+   [transform controls](#move-and-rotate-objects). **Orbit** rotates the
+   camera even when dragging over an object. Original task objects stay
+   present. Added objects can be removed.
 3. Choose an operator verdict or a native predicate. The bowl predicate refers
    to the original pair. The drawer predicate refers to the top drawer.
    Editing the instruction leaves the selected goal unchanged.
@@ -170,6 +170,28 @@ a valid prediction. You can still orbit, pause, edit instructions or stop.
 6. Each edit and mission end makes a snapshot. Restore a previous snapshot to
    try another instruction from the same state during this session. Snapshots
    include the robot, native integration state, gripper control, time and scene additions.
+
+## Move and rotate objects
+
+Select an object in **Edit** mode. The handles follow the camera and mark the
+world axes. Red is X, green is Y and blue is Z.
+
+| Control | Action |
+| --- | --- |
+| **Move** (W) | Drag an arrow to move along one axis. Drag the white center or the object to move in the XY plane. |
+| **Rotate** (E) | Drag a ring to turn the object around its center of mass. |
+| Shift while dragging | Snap coordinates to 1 cm or rotations to 15° increments. |
+| Esc | Cancel the current drag or clear the selection. |
+| **On table** | Lower the object to the tabletop in its current orientation. |
+
+For precise changes, enter X, Y and Z in metres and click **Set position**.
+These are the object's joint coordinates. Use **Axis** and **Angle (°)** to
+apply a relative rotation. The table limits downward motion. Raised objects
+are subject to gravity when simulation resumes.
+
+The main camera previews a drag. Releasing it saves one snapshot. If the
+placement overlaps another body, Playground keeps the previous pose. Select
+a previous snapshot and choose **Restore** to undo a completed change.
 
 ## Record a mission
 
@@ -223,7 +245,7 @@ bash deploy/scripts/test.sh code/tests/unit/playground code/tests/unit/test_arch
 ```
 
 The opt-in [native probe](../../tests/manual/playground_native.py) checks one
-`MjSpec` transfer, arm switching, the asset library, rollback, predicates and camera inputs. It needs
+`MjSpec` transfer, arm switching, the asset library, transform previews, rollback, predicates and camera inputs. It needs
 the native runtime described above and uses no policy service.
 
 ```bash
@@ -235,7 +257,8 @@ For the opt-in [Chromium test](../../tests/manual/playground_browser.py), start
 a **fresh test session** with `--demo --video` or the OFT endpoint and `--video`.
 Use a temporary data root to keep the test output separate. Run the following
 in the [browser environment](../../../deploy/environments/ovlab-tester/README.md#report-browser-tests)
-with the port printed by Playground. The test edits the scene and runs one mission.
+with the port printed by Playground. The test edits the scene, runs two missions,
+checks video playback and exercises the transform handles.
 
 ```bash
 python code/tests/manual/playground_browser.py --port PORT

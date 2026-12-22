@@ -52,6 +52,13 @@ aside section:last-child { border-bottom:0 }
 .tools button + button { border-radius:0; margin-left:-1px }
 .tools button:last-child { border-radius:0 3px 3px 0 }
 .tools button[aria-pressed=true] { border-color:var(--accent); color:#104d7a; background:var(--soft); z-index:1; font-weight:600 }
+#sceneTools button { flex-direction:column; gap:4px; padding:7px 3px; font-size:12px }
+.coordinates,#rotationFields { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); align-items:end; gap:5px }
+#rotationFields { grid-template-columns:1fr 1.15fr auto }
+#editor input,#editor select,#editor button { padding-inline:5px }
+#editor input[type=number] { appearance:textfield }
+#editor input::-webkit-inner-spin-button { appearance:none }
+#editor .row { flex-wrap:wrap }
 #objects,#assets { display:grid; gap:1px; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin }
 #assets { max-height:clamp(160px,30vh,440px); margin:7px -4px 8px }
 #objects { max-height:clamp(104px,17vh,200px); margin:0 -4px }
@@ -92,7 +99,23 @@ input[type=checkbox] { width:14px; height:14px; margin:0; accent-color:var(--acc
 #stage.orbit { cursor:grab }
 #stage:active { cursor:grabbing }
 #stage.over { outline:3px solid #71c7fb; outline-offset:-3px }
-#stage > img,#path { display:block; height:100%; width:100%; pointer-events:none; position:absolute; inset:0 }
+#stage > img,#path,#gizmo { display:block; height:100%; width:100%; pointer-events:none; position:absolute; inset:0 }
+#gizmo { stroke:none; fill:none; filter:drop-shadow(0 1px 2px #0009) }
+#gizmo [data-handle=x] { color:#ff655e }
+#gizmo [data-handle=y] { color:#50e19c }
+#gizmo [data-handle=z] { color:#55abff }
+#gizmo [data-handle] { cursor:grab; pointer-events:visiblePainted }
+#gizmo .hit { stroke:transparent; stroke-width:16; pointer-events:stroke }
+#gizmo .line { stroke:currentColor; stroke-width:3; stroke-linecap:round }
+#gizmo .head,#gizmo circle { fill:currentColor }
+#gizmo text { font:bold 11px system-ui; fill:#102033 }
+#gizmo [data-handle=xy] { color:white; cursor:move }
+#gizmo .pin { fill:#263b52 }
+#gizmo [data-handle]:hover,#gizmo .active { color:#ffdc62 }
+#gizmo [data-handle]:hover .line,#gizmo .active .line { stroke-width:5 }
+#poseInfo { position:absolute; left:10px; top:10px; max-width:calc(100% - 20px); border-radius:4px;
+  padding:5px 9px; font-size:12px; color:white; background:#152637eb; pointer-events:none; font-variant-numeric:tabular-nums }
+#poseInfo.invalid { background:#862934 }
 #path { stroke:#71ffe8; stroke-width:3; filter:drop-shadow(0 1px 2px #15152c) }
 #path circle { fill:#71ffe8; stroke-width:1 }
 #busy,#error { position:absolute; left:50%; transform:translateX(-50%); background:#263340f5; color:white; padding:9px 14px; border-radius:3px }

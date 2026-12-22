@@ -309,15 +309,18 @@ mission. Each JSON command has a `type` and a maximum size of 8 KiB.
 | `model.catalog`, `model.launch` | List plugin defaults and local deployment YAML files. Start or reuse a listed `target` with `port`, `quantization`, `build` and `download` on Mounted Panda in EDIT. The server reports progress and connects after verification. |
 | `engine.speed` | `speed` is one of the strings `1`, `2`, `max`. The control timestep remains fixed. |
 | `video.configure` | Set integer `fps` to 5, 10 or 20 in EDIT. Use 0 to disable recording. |
-| `scene.add`, `scene.update`, `scene.remove` | Add with `asset`, update or remove by `id`. Add and update take `x,y` in metres or normalized viewport `u,v`. Changes apply immediately in EDIT. |
-| `camera.orbit`, `pick` | `azimuth,elevation,distance` or normalized `x,y` |
+| `scene.add`, `scene.update`, `scene.remove` | Add with `asset`, update or remove by `id`. Add and update take `x,y` in metres or normalized viewport `u,v`. Optional `z` sets joint height. Omitting it places the object on the table. Use `axis` (x, y, z) and `degrees` for relative world rotation. Changes require EDIT. |
+| `scene.preview` | Preview a `scene.update` in EDIT. The server returns a temporary viewport JPEG (first byte 3) and a `preview` message with the projected object's world center, or an error. The preview creates no snapshot. |
+| `camera.orbit`, `pick` | Camera `azimuth,elevation,distance` or object selection by normalized `x,y` or `id` in EDIT. A null ID clears the selection. |
 | `mission.start`, `mission.update_instruction` | Start with `text`, optional `max_steps` and `goal`. Update with `text` and optional boolean `flush`. |
 | `mission.pause`, `mission.resume`, `mission.step`, `mission.stop` | No fields. Single stepping requires PAUSED. |
 | `mission.verdict`, `session.set` | Boolean `success` or the `after_mission` reset mode |
 | `snapshot.save`, `snapshot.restore` | Save the current scene or restore a known session `id` |
 
 Each refresh sends a JSON `state` including the scene, policy, last prediction,
-projected trajectory, counters and last report link. A redraw includes a
+projected trajectory, counters and last report link. In EDIT, `view` includes
+the camera basis and centers of mass for the [transform controls](../code/apps/playground/README.md#move-and-rotate-objects).
+A redraw includes a
 binary JPEG for the viewport (first byte 0). The agent view (1) and wrist
 view (2) follow on first connection and when new sensor samples arrive.
 Policy views refresh at prediction time. Invalid commands return `error`.

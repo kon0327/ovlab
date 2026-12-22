@@ -4,7 +4,8 @@ const $ = id => document.getElementById(id);
 const svg = "http://www.w3.org/2000/svg";
 const socket = new WebSocket("ws://" + location.host + "/session");
 socket.binaryType = "arraybuffer";
-let state, selected, drag, errorTimer, lastChunk, lastSnapshot, orbitOnly = false;
+let state, selected, drag, errorTimer, lastChunk, lastSnapshot, previewOwner;
+let tool = "move";
 const initialCamera = {azimuth:231, elevation:-35, distance:1.65};
 let camera = {...initialCamera};
 const slots = [[.18,.18],[.30,0],[.32,-.25],[.25,.36],[.30,-.42],[.37,.22],
@@ -109,11 +110,12 @@ function selectObject(id) {
   for (const button of $("objects").children) {
     button.setAttribute("aria-pressed", String(button.dataset.id === selected));
   }
-  $("move").disabled = $("posX").disabled = $("posY").disabled = !item;
+  for (const field of ["move","posX","posY","posZ","ground","rotate","axis","degrees"]) $(field).disabled = !item;
   $("remove").disabled = !item?.removable;
   $("remove").title = item?.removable ? "Remove object" : "Original task objects can be moved";
   $("posX").value = item ? item.pose[0].toFixed(3) : "";
   $("posY").value = item ? item.pose[1].toFixed(3) : "";
+  $("posZ").value = item ? item.pose[2].toFixed(3) : "";
 }
 
 function sceneControls() {
@@ -123,10 +125,14 @@ function sceneControls() {
     const button = document.createElement("button");
     button.dataset.id = item.id;
     button.append(objectIcon(item.asset), label(item.id));
-    button.onclick = () => selectObject(item.id);
+    button.onclick = () => {
+      if (tool === "orbit") chooseTool("move");
+      if (state.view) send("pick", {id:item.id});
+      else selectObject(item.id);
+    };
     return button;
   }));
-  selectObject(state.selected || objects.find(o => o.id === selected)?.id || objects[0]?.id);
+  selectObject(state.selected);
   $("snapshot").replaceChildren(...state.snapshots.map(snap => {
     const branch = snap.parent ? snap.id + " ← " + snap.parent : snap.id;
     return new Option(branch + " · " + snap.label, snap.id);
@@ -231,7 +237,14 @@ function update(message) {
   const previous = state;
   state = message;
   const edit = state.phase === "EDIT";
+  if (state.view && !drag) {
+    const {azimuth,elevation,distance} = state.view;
+    camera = {azimuth,elevation,distance};
+  }
   const paused = state.phase === "PAUSED";
+  if (edit && (first || previous.phase !== "EDIT")) {
+    for (const id of ["rotateTool","heightField","ground","rotationFields"]) $(id).hidden = !state.view;
+  }
   if (first) {
     $("connection").textContent = "Local session";
     $("connection").className = "on";
@@ -266,7 +279,7 @@ function update(message) {
   updateVideo(previous);
   $("speed").value = state.speed;
   $("rate").textContent = state.phase === "RUNNING" ? state.step_hz.toFixed(1) + " steps/s" : "";
-  $("moveTool").disabled = !edit;
+  $("moveTool").disabled = $("rotateTool").disabled = !edit;
   updateTools();
   $("phase").textContent = $("phase").dataset.phase = state.phase;
   $("after").value = state.after_mission;
@@ -290,16 +303,27 @@ function update(message) {
     $("report").href = state.last.report;
   }
   chunk(state);
-  if (drag?.waiting) {
+  if (drag?.waiting && (state.picked || !state.view)) {
     drag.waiting = false;
     drag.object = state.selected;
     if (drag.released) finishDrag();
+    else applyDrag(false);
   }
 }
 
 socket.onmessage = event => {
   if (typeof event.data === "string") {
     const message = JSON.parse(event.data);
+    if (message.type === "preview") {
+      const owner = previewOwner;
+      previewOwner = null;
+      if (owner?.hint && owner === drag) {
+        $("frame3").hidden = !!message.error;
+        drawGizmo(message.position, message.error);
+      }
+      flushPreview();
+      return;
+    }
     if (message.type === "model.catalog") {
       recipes = message.rows;
       $("recipe").replaceChildren(...recipes.map(row => new Option(
@@ -314,6 +338,8 @@ socket.onmessage = event => {
       $("modelProgress").textContent = "";
     }
     else if (message.type === "error") {
+      previewOwner = null;
+      cancelDrag();
       error(message.message);
       if (state) configure();
     }
@@ -321,6 +347,7 @@ socket.onmessage = event => {
     return;
   }
   const index = new Uint8Array(event.data, 0, 1)[0];
+  if (index === 3 && (!drag || previewOwner !== drag)) return;
   const img = $("frame" + index);
   const old = img.src;
   img.src = URL.createObjectURL(new Blob([event.data.slice(1)], {type:"image/jpeg"}));
@@ -328,6 +355,7 @@ socket.onmessage = event => {
   if (index === 0) $("busy").hidden = true;
 };
 socket.onclose = event => {
+  cancelDrag();
   $("endpoint").close();
   $("connection").textContent = "Offline";
   $("connection").className = "";
@@ -430,22 +458,61 @@ $("connect").onclick = () => {
 for (const button of $("jog").children) {
   button.onclick = () => send("robot.jog", {axis:Number(button.dataset.axis), direction:Number(button.dataset.direction)});
 }
-function updateTools() {
-  const orbit = orbitOnly || state?.phase !== "EDIT";
-  $("moveTool").setAttribute("aria-pressed", String(!orbit));
-  $("orbitTool").setAttribute("aria-pressed", String(orbit));
-  $("stage").classList.toggle("orbit", orbit);
-  $("hint").textContent = orbit ? "Drag to orbit · Scroll to zoom" : "Drag objects to move · Drag background to orbit · Scroll to zoom";
+function drawGizmo(position, warning) {
+  const view = state?.view;
+  const center = tool !== "orbit" && view?.centers[selected];
+  const info = $("poseInfo");
+  info.hidden = !center;
+  if (!center) {
+    if ($("gizmo").childElementCount) $("gizmo").replaceChildren();
+    return;
+  }
+  Gizmo.draw($("gizmo"),view,position || center,tool === "rotate",drag?.handle);
+  info.classList.toggle("invalid",!!warning);
+  info.textContent = warning || drag?.hint || label(selected);
 }
-$("moveTool").onclick = () => { orbitOnly = false; updateTools(); };
-$("orbitTool").onclick = () => { orbitOnly = true; updateTools(); };
+function updateTools() {
+  const mode = state?.phase === "EDIT" ? tool : "orbit";
+  for (const name of ["move","rotate","orbit"]) $(name+"Tool").setAttribute("aria-pressed",String(name === mode));
+  $("stage").classList.toggle("orbit", mode === "orbit");
+  $("hint").textContent = mode === "orbit" ? "Drag to orbit · Scroll to zoom"
+    : !selected || !state.view ? "Select an object · Drag background to orbit · Scroll to zoom"
+    : mode === "rotate" ? "Drag a ring to rotate · Shift snaps to 15° · W to move"
+    : "Drag arrows or center · Shift snaps to 1 cm · E to rotate";
+  drawGizmo();
+}
+function chooseTool(name) {
+  if (drag || state?.phase !== "EDIT") return;
+  tool = name;
+  updateTools();
+}
+for (const name of ["move","rotate","orbit"]) $(name+"Tool").onclick = () => chooseTool(name);
+document.addEventListener("keydown", event => {
+  if (event.ctrlKey || event.altKey || event.metaKey || document.querySelector("dialog[open]")) return;
+  if (event.key === "Escape" && drag) return cancelDrag();
+  if (!state?.view || event.target.matches("input,textarea,select")) return;
+  if (event.key === "Escape") send("pick",{id:null});
+  if (event.key.toLowerCase() === "w") chooseTool("move");
+  if (event.key.toLowerCase() === "e") chooseTool("rotate");
+});
 $("instruction").onkeydown = event => {
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     $(state.phase === "EDIT" ? "start" : "revise").click();
   }
 };
-$("move").onclick = () => send("scene.update", {id:selected, x:$("posX").valueAsNumber, y:$("posY").valueAsNumber});
+function selectedItem() { return state.scene.objects.find(item => item.id === selected); }
+$("move").onclick = () => send("scene.update", {id:selected, x:$("posX").valueAsNumber, y:$("posY").valueAsNumber,
+                                                z:state.view ? $("posZ").valueAsNumber : undefined});
+$("ground").onclick = () => {
+  const [x,y] = selectedItem().pose;
+  send("scene.update",{id:selected,x,y});
+};
+$("rotate").onclick = () => {
+  const [x,y,z] = selectedItem().pose;
+  send("scene.update",{id:selected,x,y,z:state.view.grounded.includes(selected) ? undefined : z,
+                       axis:$("axis").value.toLowerCase(),degrees:$("degrees").valueAsNumber});
+};
 $("remove").onclick = () => send("scene.remove", {id:selected});
 $("save").onclick = () => send("snapshot.save");
 $("restore").onclick = () => send("snapshot.restore", {id:$("snapshot").value});
@@ -476,6 +543,7 @@ $("success").onclick = () => send("mission.verdict", {success:true});
 $("failure").onclick = () => send("mission.verdict", {success:false});
 
 const stage = $("stage");
+new ResizeObserver(() => drawGizmo()).observe(stage);
 stage.ondragover = event => {
   if (state?.phase !== "EDIT" || !event.dataTransfer.types.includes("application/x-ovlab-asset")) return;
   event.preventDefault();
@@ -505,19 +573,47 @@ function zoom(delta) { camera.distance += delta; orbit(); }
 $("zoomIn").onclick = () => zoom(-.16);
 $("zoomOut").onclick = () => zoom(.16);
 $("resetView").onclick = () => { camera = {...initialCamera}; orbit(); };
-stage.onwheel = e => { e.preventDefault(); zoom(Math.sign(e.deltaY) * .09); };
+stage.onwheel = e => { e.preventDefault(); if (!drag) zoom(Math.sign(e.deltaY) * .09); };
 stage.onpointerdown = e => {
-  if (!state || e.target !== stage || e.button !== 0 || drag) return;
+  if (!state || e.button !== 0 || drag || !$("busy").hidden) return;
+  const handle = e.target.closest("[data-handle]")?.dataset.handle;
   stage.setPointerCapture(e.pointerId);
   const start = point(e);
-  drag = {start, end:start, camera:{...camera}, waiting:state.phase === "EDIT" && !orbitOnly, last:0};
+  drag = {start, end:start, camera:{...camera}, pointer:e.pointerId, handle,
+          object:handle ? selected : null, waiting:!handle && state.phase === "EDIT" && tool !== "orbit", last:0};
+  if (handle && handle !== "xy") $("axis").value = handle.toUpperCase();
   if (drag.waiting) send("pick", start);
 };
+function flushPreview() {
+  if (previewOwner || !drag?.preview) return;
+  previewOwner = drag;
+  send("scene.preview",drag.preview);
+  drag.preview = null;
+}
 function applyDrag(final) {
   const dx = drag.end.x - drag.start.x, dy = drag.end.y - drag.start.y;
-  if (drag.waiting || Math.hypot(dx, dy) < .008) return;
+  if (drag.waiting) return;
+  if (Math.hypot(dx, dy) < .004) {
+    if (drag.hint) {
+      drag.preview = drag.hint = null;
+      $("frame3").hidden = true;
+      drawGizmo();
+    }
+    return;
+  }
   if (drag.object) {
-    if (final) send("scene.update", {id:drag.object, u:drag.end.x, v:drag.end.y});
+    if (!state.view) {
+      if (final) send("scene.update", {id:drag.object, u:drag.end.x, v:drag.end.y});
+      return;
+    }
+    const {command,hint} = Gizmo.transform(state.view,selectedItem(),drag.handle || "xy",tool === "rotate",
+                                           drag.start,drag.end,drag.snap);
+    if (final) send("scene.update",command);
+    else {
+      drag.hint = hint;
+      drag.preview = command;
+      flushPreview();
+    }
   } else if (final || performance.now() - drag.last > 100) {
     camera.azimuth = drag.camera.azimuth - dx * 200;
     camera.elevation = drag.camera.elevation + dy * 95;
@@ -525,12 +621,24 @@ function applyDrag(final) {
     orbit();
   }
 }
-function finishDrag() { applyDrag(true); drag = null; }
-stage.onpointermove = e => { if (drag) { drag.end = point(e); applyDrag(false); } };
-stage.onpointerup = e => {
-  if (!drag) return;
+function cancelDrag() {
+  drag = null;
+  $("frame3").hidden = true;
+  drawGizmo();
+}
+function finishDrag() { applyDrag(true); cancelDrag(); }
+stage.onpointermove = e => {
+  if (drag?.pointer !== e.pointerId || drag.released) return;
   drag.end = point(e);
+  drag.snap = e.shiftKey;
+  applyDrag(false);
+};
+stage.onpointerup = e => {
+  if (drag?.pointer !== e.pointerId) return;
+  drag.end = point(e);
+  drag.snap = e.shiftKey;
   drag.released = true;
   if (!drag.waiting) finishDrag();
 };
-stage.onpointercancel = () => { drag = null; };
+stage.onpointercancel = cancelDrag;
+window.addEventListener("blur",cancelDrag);

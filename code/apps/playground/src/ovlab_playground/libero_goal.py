@@ -280,22 +280,71 @@ class LiberoGoal:
         self.data.time, self.data.ctrl[:] = time, ctrl
         self._apply_joints(joints)
 
-    def _position(self, name, x, y):
-        joint = self.data.joint(name + "_joint0")
-        joint.qpos[:3] = [x, y, 0.90]
-        joint.qvel[:] = 0
-        mj.mj_forward(self.model, self.data)
-        body_id = self.model.joint(name + "_joint0").bodyid[0]
-        # Align the lowest collision surface to the native tabletop, using
-        # each geom's oriented bounding box instead of a shared object radius.
+    def _body(self, name):
+        return self.model.joint(name + "_joint0").bodyid[0]
+
+    def _bottom(self, body_id):
+        # Lowest corner of the oriented collision boxes in world coordinates.
         indices = np.flatnonzero((self.model.geom_bodyid == body_id) & (self.model.geom_contype != 0))
         boxes = self.model.geom_aabb[indices]
         z = self.data.geom_xmat[indices, 6:]
         bottom = self.data.geom_xpos[indices, 2] + (z * boxes[:, :3] - abs(z) * boxes[:, 3:]).sum(axis=1)
-        joint.qpos[2] += 0.901 - bottom.min()
+        return float(bottom.min())
+
+    def _coordinates(self, command):
+        if "u" in command:
+            x, y = self._table_point(coordinate(command["u"], 0, 1), coordinate(command.get("v"), 0, 1))
+        else:
+            x, y = command.get("x"), command.get("y")
+        x, y = coordinate(x, -0.42, 0.42), coordinate(y, -0.50, 0.50)
+        # Some scanned objects have their joint origin below the first collision surface.
+        z = coordinate(command["z"], 0.7, 1.65) if "z" in command else 0.90
+        return np.array([x, y, z])
+
+    def _position(self, name, command, position):
+        body_id = self._body(name)
+        joint = self.data.joint(name + "_joint0")
+        if "axis" in command or "degrees" in command:
+            axis = command.get("axis")
+            if axis not in ("x", "y", "z"):
+                raise ValueError("Choose a rotation axis X, Y or Z")
+            angle = np.deg2rad(coordinate(command.get("degrees"), -360, 360))
+            delta = np.empty(4)
+            mj.mju_axisAngle2Quat(delta, np.eye(3)["xyz".index(axis)], angle)
+            # Keep the center of mass fixed even for assets with an off-center joint.
+            offset = self.data.xipos[body_id] - joint.qpos[:3]
+            mj.mju_mulQuat(joint.qpos[3:], delta, joint.qpos[3:].copy())
+            mj.mju_normalize4(joint.qpos[3:])
+            rotated = np.empty(3)
+            mj.mju_rotVecQuat(rotated, self.model.body_ipos[body_id], joint.qpos[3:])
+            position += offset - rotated
+            coordinate(float(position[0]), -0.42, 0.42)
+            coordinate(float(position[1]), -0.50, 0.50)
+        joint.qpos[:3] = position
+        joint.qvel[:] = 0
+        mj.mj_forward(self.model, self.data)
+        lift = 0.901 - self._bottom(body_id)
+        if "z" not in command or lift > 0:
+            joint.qpos[2] += lift
+        coordinate(float(joint.qpos[2]), 0.7, 1.65)
         mj.mj_forward(self.model, self.data)
         if any(c.dist < -0.001 and body_id in self.model.geom_bodyid[c.geom] for c in self.data.contact):
             raise ValueError("Object overlaps another body. Choose a free spot on the table.")
+
+    def preview(self, command):
+        """Render a temporary pose without touching sensors, snapshots or the controller."""
+        name = command.get("id")
+        if not isinstance(name, str) or name not in (self.base | self.extra):
+            raise ValueError("Select a scene object")
+        before = np.empty(mj.mj_stateSize(self.model, _STATE))
+        mj.mj_getState(self.model, self.data, before, _STATE)
+        try:
+            self._position(name, command, self._coordinates(command))
+            frames, _ = self.render(())
+            return frames[0], self.data.xipos[self._body(name)].tolist()
+        finally:
+            mj.mj_setState(self.model, self.data, before, _STATE)
+            mj.mj_forward(self.model, self.data)
 
     def edit(self, operation, command):
         name = command.get("id")
@@ -312,18 +361,15 @@ class LiberoGoal:
             if name not in extra:
                 raise ValueError("The original LIBERO task requires this object")
             del extra[name]
+        # A rebuild replaces the render context. Resolve the drop ray in the old view.
         if operation != "scene.remove":
-            if "u" in command:
-                x, y = self._table_point(coordinate(command["u"], 0, 1), coordinate(command.get("v"), 0, 1))
-            else:
-                x, y = command.get("x"), command.get("y")
-            x, y = coordinate(x, -0.42, 0.42), coordinate(y, -0.50, 0.50)
+            position = self._coordinates(command)
         before = self.capture()
         try:
             if extra != self.extra:
                 self._rebuild(extra)
             if operation != "scene.remove":
-                self._position(name, x, y)
+                self._position(name, command, position)
             self._refresh(int(before["timestep"]), before["gripper"])
         except Exception:
             self.restore(before)
@@ -350,6 +396,14 @@ class LiberoGoal:
         scale = (cam.frustum_top - cam.frustum_bottom) / cam.frustum_near
         return (cam.pos.copy(), cam.forward.copy(), np.cross(cam.forward, cam.up) * scale * _WIDTH / _HEIGHT,
                 cam.up * scale)
+
+    def view(self):
+        eye, forward, right, up = self._basis()
+        bodies = {name: self._body(name) for name in (self.base | self.extra)}
+        return {"eye": eye.tolist(), "forward": forward.tolist(), "right": right.tolist(), "up": up.tolist(),
+                "centers": {name: self.data.xipos[body].tolist() for name, body in bodies.items()},
+                "grounded": [name for name, body in bodies.items() if self._bottom(body) <= 0.904],
+                "azimuth": self.camera[0], "elevation": self.camera[1], "distance": self.camera[2]}
 
     def _table_point(self, x, y):
         eye, forward, right, up = self._basis()

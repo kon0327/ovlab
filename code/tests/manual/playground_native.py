@@ -63,6 +63,43 @@ def check_editor(sim, snapshot):
     print("Asset compilation, restore, collision rollback and rendering passed")
 
 
+def check_transforms(sim, snapshot):
+    item = next(o for o in sim.scene()["objects"] if o["asset"] == "wine_bottle")
+    name = item["id"]
+    x, y = .2, .28
+    offset = np.array(sim.view()["centers"][name]) - item["pose"][:3]
+    command = {"id": name, "x": x, "y": y, "z": 1.15, "axis": "x", "degrees": 90}
+    sensors = sim.images
+    before = sim.capture()
+    frame, center = sim.preview(command)
+    assert frame.shape == (500, 800, 3) and sim.images is sensors
+    np.testing.assert_array_equal(sim.capture()["integration"], before["integration"])
+    np.testing.assert_allclose(center, [x, y, 1.15] + offset, atol=1e-8)
+    sim.edit("scene.update", command)
+    np.testing.assert_allclose(sim.view()["centers"][name], center, atol=1e-8)
+    assert name not in sim.view()["grounded"]
+    for axis in ("y", "z"):
+        q = sim.data.joint(name + "_joint0").qpos.copy()
+        sim.edit("scene.update", {"id": name, "x": q[0].item(), "y": q[1].item(), "z": q[2].item(),
+                                  "axis": axis, "degrees": -45})
+        actual = sim.data.joint(name + "_joint0").qpos
+        assert not np.allclose(q[3:], actual[3:])
+        np.testing.assert_allclose(np.linalg.norm(actual[3:]), 1, atol=1e-12)
+        np.testing.assert_allclose(sim.view()["centers"][name], center, atol=1e-8)
+    sim.restore(snapshot)
+    other = next(o for o in sim.scene()["objects"] if o["asset"] == "akita_black_bowl")
+    for overrides in ({"degrees": float("nan")}, {"axis": "w"}, {"z": 2.5},
+                      {"x": other["pose"][0], "y": other["pose"][1], "degrees": 0, "z": .9}):
+        try:
+            sim.preview({**command, **overrides})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Invalid transform accepted {overrides}")
+        np.testing.assert_array_equal(sim.capture()["integration"], snapshot["integration"])
+    print("Gizmo preview, rotation, height, collision checks and rollback passed")
+
+
 def check_task(sim, snapshot):
     assert not any(sim.achieved(goal) for goal in sim.goals)
     sim.data.joint("wooden_cabinet_1_top_level").qpos[:] = -0.15
@@ -108,5 +145,6 @@ if __name__ == "__main__":
         initial = simulator.capture()
         check_recompile(simulator, initial)
         check_editor(simulator, initial)
+        check_transforms(simulator, initial)
         check_task(simulator, initial)
         check_arms(simulator, initial)

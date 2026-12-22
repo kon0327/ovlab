@@ -237,6 +237,11 @@ class Session:
             self._finish("timeout", "predicate" if mission.goal else None)
         return True
 
+    def preview(self, message):
+        if self.phase != "EDIT":
+            raise ValueError("Preview requires edit mode")
+        return self.simulator.preview(message)
+
     def command(self, message):
         if not isinstance(message, dict) or not isinstance(message.get("type"), str):
             raise ValueError("Expected a Playground command")
@@ -245,9 +250,6 @@ class Session:
             self.simulator.orbit(coordinate(message.get("azimuth"), -360, 360),
                                  coordinate(message.get("elevation"), -88, -8),
                                  coordinate(message.get("distance"), 0.6, 3.2))
-        elif op == "pick":
-            self.selected = self.simulator.pick(coordinate(message.get("x"), 0, 1),
-                                                coordinate(message.get("y"), 0, 1))
         elif op == "engine.speed":
             if message.get("speed") not in ("1", "2", "max"):
                 raise ValueError("Choose 1×, 2× or maximum speed")
@@ -257,7 +259,16 @@ class Session:
                 raise ValueError("Unknown reset mode")
             self.after = message["after_mission"]
         elif self.phase == "EDIT":
-            if op == "video.configure":
+            if op == "pick":
+                if "id" in message:
+                    name = message["id"]
+                    if name is not None and name not in [item["id"] for item in self.simulator.scene()["objects"]]:
+                        raise ValueError("Select a scene object")
+                    self.selected = name
+                else:
+                    self.selected = self.simulator.pick(coordinate(message.get("x"), 0, 1),
+                                                        coordinate(message.get("y"), 0, 1))
+            elif op == "video.configure":
                 self.records.configure_video(message.get("fps"))
             elif op == "model.select":
                 self._select(message.get("id"))
