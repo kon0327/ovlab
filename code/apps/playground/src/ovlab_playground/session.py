@@ -24,8 +24,10 @@ class Session:
         self.evaluate = evaluate
         self.worker = worker
         self.connect_port = connect_port
+        self.bound_containers = {}
         self.closing = {}
         self.step_once = False
+        self.live_mode = False
         self.speed = "1"
         self.run = RunContext(RunId("pg-" + uuid4().hex), time.time_ns(), "Playground", seed)
         self.models = {"physics": (None, {"id": "physics", "name": "No model · Physics only",
@@ -103,7 +105,8 @@ class Session:
         if self.simulator.identity["robot"] != "Mounted Panda":
             raise ValueError("Select Mounted Panda for LIBERO policy endpoints")
         key = f"tcp-{port}"
-        if key not in self.models:
+        fresh = key not in self.models
+        if fresh:
             policy = self.connect_port(port)
             try:
                 self._register(key, policy)
@@ -117,8 +120,39 @@ class Session:
             identity = self.models[key][1]
             family = identity["family"] or identity["name"].removeprefix("ovlab-")
             if family.replace("-", "_") not in projects[project]:
-                raise ValueError(f"Port {port} serves {identity['name']}. Choose its entry in Model to use it.")
+                if fresh:
+                    self.models.pop(key)[0].close()
+                raise ValueError(f"Port {port} serves {identity['name']}. Check the deployment family.")
         self._select(key)
+
+    def sync_services(self, services):
+        """Retire adapters when a previously identified container stops or is replaced."""
+        if self.mission:
+            return
+        active = {f"tcp-{row['port']}": row["container_id"] for row in services}
+        for key, (policy, identity, _) in list(self.models.items()):
+            if not identity["remote"] or not key.startswith("tcp-"):
+                continue
+            previous = self.bound_containers.get(key)
+            if previous and previous != active.get(key):
+                if policy is self.policy:
+                    self._select("physics")
+                self.models.pop(key)
+                self.bound_containers.pop(key, None)
+                closing = self.closing.pop(policy, None)
+                if closing and not closing.done():
+                    closing.add_done_callback(lambda _, adapter=policy: self._retire(adapter))
+                else:
+                    self._retire(policy)
+            elif key in active:
+                self.bound_containers[key] = active[key]
+
+    @staticmethod
+    def _retire(policy):
+        try:
+            policy.close()
+        except (RuntimeError, OSError):
+            pass
 
     def _robot_changed(self):
         # A snapshot can restore a robot outside the attached model's profile.
@@ -130,7 +164,7 @@ class Session:
         return {"type": "state", "phase": self.phase, "session": str(self.run.run_id),
                 "scene": self.simulator.scene(), "assets": self.simulator.assets, "goals": self.simulator.goals,
                 "robots": self.simulator.robots, "speed": self.speed, "can_connect": self.connect_port is not None,
-                "registered": list(self.records.document["providers"].get("policies", {})),
+                "live_mode": self.live_mode, "mission_id": str(mission.context.episode_id) if mission else None,
                 "models": [entry[1] for entry in self.models.values()],
                 "waiting": bool(mission and mission.pending), "stepping": self.step_once,
                 "selected": self.selected, "policy": self.identity, "after_mission": self.after,
@@ -143,7 +177,9 @@ class Session:
                 "instruction": mission.instructions[-1].text if mission else None,
                 "pending": bool(mission and self.policy and mission.changes[-1]["effective_step"] is None),
                 "remaining": len(mission.remaining) if mission else 0,
-                "prediction": mission.chunks[-1] if mission and mission.chunks else None, "last": self.last}
+                "prediction": mission.chunks[-1] if mission and mission.chunks and (
+                    not mission.interventions or mission.chunks[-1]["step"] >= mission.interventions[-1]["step"]) else None,
+                "last": self.last}
 
     def render(self):
         frames, trajectory = self.simulator.render(self.mission.remaining if self.mission else np.empty((0, 0)))
@@ -237,9 +273,15 @@ class Session:
             self._finish("timeout", "predicate" if mission.goal else None)
         return True
 
+    def _check_transform(self, message):
+        if self.mission:
+            if not self.live_mode or message.get("mission_id") != str(self.mission.context.episode_id):
+                raise ValueError(f"Command unavailable in {self.phase}. Use Live mode to move objects outside edit mode.")
+        elif message.get("mission_id") is not None:
+            raise ValueError("That mission has already ended.")
+
     def preview(self, message):
-        if self.phase != "EDIT":
-            raise ValueError("Preview requires edit mode")
+        self._check_transform(message)
         return self.simulator.preview(message)
 
     def command(self, message):
@@ -258,17 +300,30 @@ class Session:
             if message.get("after_mission") not in ("reset_to_snapshot", "keep_state"):
                 raise ValueError("Unknown reset mode")
             self.after = message["after_mission"]
+        elif op == "live.set":
+            if type(message.get("enabled")) is not bool:
+                raise ValueError("Choose whether to enable Live mode")
+            self.live_mode = message["enabled"]
+        elif op == "pick":
+            self._check_transform(message)
+            if "id" in message:
+                name = message["id"]
+                if name is not None and name not in [item["id"] for item in self.simulator.scene()["objects"]]:
+                    raise ValueError("Select a scene object")
+                self.selected = name
+            else:
+                self.selected = self.simulator.pick(coordinate(message.get("x"), 0, 1),
+                                                    coordinate(message.get("y"), 0, 1))
+        elif op == "scene.update":
+            self._check_transform(message)
+            self.selected = self.simulator.edit(op, message)
+            if self.mission:
+                item = next(o for o in self.simulator.scene()["objects"] if o["id"] == self.selected)
+                self.mission.moved(item)
+            else:
+                self._save("Update object")
         elif self.phase == "EDIT":
-            if op == "pick":
-                if "id" in message:
-                    name = message["id"]
-                    if name is not None and name not in [item["id"] for item in self.simulator.scene()["objects"]]:
-                        raise ValueError("Select a scene object")
-                    self.selected = name
-                else:
-                    self.selected = self.simulator.pick(coordinate(message.get("x"), 0, 1),
-                                                        coordinate(message.get("y"), 0, 1))
-            elif op == "video.configure":
+            if op == "video.configure":
                 self.records.configure_video(message.get("fps"))
             elif op == "model.select":
                 self._select(message.get("id"))
@@ -298,7 +353,7 @@ class Session:
                     self.simulator.restore(before)
                     raise
                 self._save("Gripper" if axis == 6 else "Jog " + "XYZ"[axis])
-            elif op in ("scene.add", "scene.update", "scene.remove"):
+            elif op in ("scene.add", "scene.remove"):
                 self.selected = self.simulator.edit(op, message)
                 self._save(op.split(".")[1].capitalize() + " object")
             elif op == "snapshot.save":

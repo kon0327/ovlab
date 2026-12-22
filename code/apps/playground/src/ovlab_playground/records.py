@@ -150,7 +150,8 @@ class Recorder:
         summary = {"schema_version": "ovlab.playground-mission/v1", "exploratory": True,
                    "id": name, "start_snapshot": mission.start_snapshot, "end_snapshot": end_snapshot,
                    "policy": self.document["policy"], "rpc": self.document["rpc"], "robot": self.document["simulator"]["robot"],
-                   "goal": mission.goal, "instruction_events": events, "metrics": metrics, "video": video,
+                   "goal": mission.goal, "instruction_events": events, "scene_edits": mission.interventions,
+                   "metrics": metrics, "video": video,
                    "video_fps": self.video_fps if video else None, "video_error": self.video_error}
         _write(directory / "mission.json", summary)
         _write(directory / "scene.json", mission.scene)
@@ -187,6 +188,10 @@ def lite_report(summary, policy):
 
     timeline = "".join(row(event["requested_step"], event["effective_step"] if event["effective_step"]
                            is not None else "Unused", event["text"]) for event in summary["instruction_events"])
+    edits = "".join(row(event["step"], event["id"], *(event["pose"][:3])) for event in summary.get("scene_edits", ()))
+    if edits:
+        edits = ("<h2>Live edits</h2><section><table><tr><th>Step</th><th>Object</th>"
+                 f"<th>X (m)</th><th>Y (m)</th><th>Z (m)</th></tr>{edits}</table></section>")
     values = "".join(row(key, result["value"] if result["value"] is not None else result["status"],
                          result["unit"], result["reason"] or "") for key, result in metrics["episode"].items())
     video = (f'<video controls muted playsinline style="width:100%" src="{show(summary["video"])}"></video>'
@@ -208,5 +213,6 @@ Verdict source {show(metrics["success_source"] or "unscored")}</p>
 {video}
 <h2>Instruction timeline</h2><section><table><tr><th>Requested</th><th>Applied</th><th>Instruction</th></tr>
 {timeline}</table></section>
+{edits}
 <h2>Episode metrics</h2><section><table><tr><th>Method</th><th>Value</th><th>Unit</th><th>Notes</th></tr>
 {values}</table></section></html>"""

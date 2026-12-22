@@ -52,6 +52,7 @@ class Mission:
     executed: list[ExecutedAction] = field(default_factory=list)
     chunks: list[dict] = field(default_factory=list)
     held_commands: list[np.ndarray] = field(default_factory=list)
+    interventions: list[dict] = field(default_factory=list)
     pending: tuple[Future, StepContext, Instruction] | None = None
     cursor: int = 0
 
@@ -74,13 +75,20 @@ class Mission:
         if flush and self.predictions:
             self.cursor = self.predictions[-1].horizon
 
+    def moved(self, item):
+        self.interventions.append({"step": len(self.steps), "timestamp_ns": time.time_ns(),
+                                   "id": item["id"], "pose": item["pose"]})
+        if self.predictions:
+            self.cursor = self.predictions[-1].horizon
+
     def advance(self, simulator: Simulator, policy: PolicyAdapter | None, worker: Executor | None = None):
         """Return False while waiting for inference. Physics stays on the owner thread."""
         context = self.context
         index = len(self.steps)
         # A revision can supersede an in-flight request without advancing
         # physics. RPC 2.0 requires a fresh ID even at the same control index.
-        request_id = StepId(f"{context.episode_id}:step:{index}:revision:{len(self.instructions)}")
+        revision = len(self.instructions) + len(self.interventions)
+        request_id = StepId(f"{context.episode_id}:step:{index}:revision:{revision}")
         step = StepContext(context.run_id, context.task_id, context.episode_id, request_id, index, time.time_ns())
         if policy is None:
             # Zero OSC delta holds the current target. No image sampling,
@@ -99,8 +107,8 @@ class Mission:
                     return False
                 self.pending = None
                 prediction = future.result()
-                if requested != event:
-                    # The operator revised the instruction during inference.
+                if requested != event or request_step.step_id != request_id:
+                    # The operator changed the task or the scene during inference.
                     # Don't count or execute an obsolete chunk.
                     return False
                 step = request_step
@@ -147,6 +155,7 @@ class Mission:
         times = [chunk["inference_ms"] for chunk in self.chunks]
         median, p95 = np.percentile(times, [50, 95]).tolist() if times else (None, None)
         return {"steps": len(self.executed) + len(self.held_commands), "max_steps": self.limit, "predictions": len(times),
+                "interventions": len(self.interventions),
                 "instruction_changes": len(self.changes) - 1, "latency_p50_ms": median, "latency_p95_ms": p95,
                 "duration_s": (time.time_ns() - self.instructions[0].timestamp_ns) / 1e9}
 

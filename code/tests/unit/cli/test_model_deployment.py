@@ -162,6 +162,14 @@ def test_playground_distinguishes_running_yaml_from_plugin_port_collision(deploy
     assert plugin["alternative"] == 8002 and plugin["quantization"] == "none"
     assert plugin["occupied_by"] == yaml["running"]
     assert yaml["running"]["quantization"] == "4bit" and yaml["running"]["port"] == 8000
+    discovered = launcher.discover()
+    assert [row["id"] for row in discovered] == ["playground-oft"]
+    assert launcher.attach("playground-oft") == discovered[0]
+    with pytest.raises(ValueError, match="no longer available"):
+        launcher.attach("other")
+    docker.running = False
+    assert not launcher.discover()
+    docker.running = True
     docker.commands.clear()
     with pytest.raises(DeploymentPortInUse, match="--deploy-port 8002"):
         launcher.start_cli(SimpleNamespace(deploy="openvla-oft", deploy_port=8000, port=0,
@@ -174,6 +182,32 @@ def test_playground_distinguishes_running_yaml_from_plugin_port_collision(deploy
     with pytest.raises(ValueError, match="no longer running"):
         launcher.launch(message)
     assert not any(cmd[:2] == ["docker", "run"] for cmd in docker.commands)
+
+
+def test_connector_pairs_port_at_launch_when_catalog_is_stale(deployment, monkeypatch):
+    owner, docker = deployment
+    launcher = PlaygroundModels(ROOT, ["openvla-oft"], offline=True)
+    launcher.owner = owner
+    busy = set()
+    monkeypatch.setattr("ovlab_benchctl.playground_models._available", lambda port: port not in busy)
+    row = launcher.catalog()[0]
+    busy.update([row["port"], row["port"] + 1])
+    expected = row["port"] + 3
+    docker.plan = launcher._plan(row["target"], port=expected, quantization="4bit", offline=True)
+    attempts = []
+    start = owner.run
+
+    def run(plan):
+        attempts.append(plan.port)
+        if len(attempts) == 1:
+            raise DeploymentPortInUse("Port already allocated by Docker")
+        return start(plan)
+
+    monkeypatch.setattr(owner, "run", run)
+    result = launcher.launch(dict(target=row["target"], quantization="4bit", download=False, build=False))
+    assert result == (expected, "openvla-oft")
+    assert attempts == [expected - 1, expected]
+    assert launcher.discover()[0]["port"] == expected
 
 
 @pytest.mark.parametrize("replaced", [False, True])

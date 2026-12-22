@@ -6,6 +6,8 @@
   <title>OVLAB Playground · Robotics workspace</title>
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/gizmo.js"></script>
+  <script defer src="/connector.js"></script>
+  <script defer src="/fullscreen.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
@@ -13,6 +15,8 @@
     <symbol id="move-icon" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3m4 4 3 3-3 3M5 9l-3 3 3 3m4 4 3 3 3-3"/></symbol>
     <symbol id="orbit-icon" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="5" transform="rotate(-32 12 12)"/><circle cx="12" cy="12" r="2"/><path d="m3 13 1 5 5-1"/></symbol>
     <symbol id="focus" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></symbol>
+    <symbol id="collapse" viewBox="0 0 24 24"><path d="M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6"/></symbol>
     <symbol id="cube" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/></symbol>
     <symbol id="bowl" viewBox="0 0 24 24"><ellipse cx="12" cy="8" rx="10" ry="3"/><path d="M2 8q2 11 10 11T22 8M9 19h6"/></symbol>
     <symbol id="plate" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="5"/><ellipse cx="12" cy="12" rx="6" ry="2.5"/></symbol>
@@ -25,20 +29,29 @@
   <header>
     <h1><b>OVLAB</b> Playground</h1>
     <fieldset id="configuration" disabled>
-      <label>Robot<select id="robot"></select></label>
       <label>Model<select id="model"></select></label>
-      <button id="attach" title="Start or connect a local policy service">Connect model</button>
+      <button id="attach" title="Start or connect a local policy service" disabled>Connect model</button>
     </fieldset>
     <span id="connection" role="status">Connecting…</span>
   </header>
   <div id="error" role="alert" hidden></div>
   <dialog id="endpoint" aria-labelledby="connectTitle">
-    <h2 id="connectTitle">Connect a model</h2>
+    <h2 id="connectTitle">Connect model</h2>
+    <ol id="connectSteps" aria-label="Connection progress">
+      <li><span>1</span>Handshake / config</li>
+      <li><span>2</span>Create</li>
+      <li><span>3</span>Connect</li>
+    </ol>
     <fieldset id="modelSetup">
       <div class="row tools" id="modelModes">
-        <button id="launchMode">Start locally</button><button id="attachMode">Existing service</button>
+        <button id="launchMode">Start locally</button><button id="attachMode">Existing</button>
       </div>
-      <div id="launchSettings">
+      <div id="existingSettings">
+        <div class="taskTitle"><h3>Running deployments</h3><button id="refreshServices">Refresh</button></div>
+        <div id="services" aria-label="Running deployments"></div>
+        <p id="discoveryNote" role="status"></p>
+      </div>
+      <div id="launchSettings" hidden>
         <label>Plugin or deployment YAML<select id="recipe"></select></label>
         <div id="weights">
           <strong id="weightRepo"></strong>
@@ -46,17 +59,12 @@
           <p id="weightSuite"></p>
         </div>
         <label id="precisionField">Inference precision<select id="precision"></select></label>
-      </div>
-      <p id="registered"></p>
-      <label>Local policy port<input id="policyPort" type="number" min="1" max="65535" value="8000" required></label>
-      <div id="portNotice" hidden>
-        <p id="portHint"></p>
-        <button id="useRunning" hidden></button>
-      </div>
-      <div id="launchOptions">
-        <label class="inline"><input id="downloads" type="checkbox">Allow missing weights to download from Hugging Face</label>
-        <label class="inline"><input id="buildImage" type="checkbox">Build Docker image before starting</label>
-        <p id="serviceInfo"></p>
+        <div id="launchOptions">
+          <label class="inline"><input id="downloads" type="checkbox">Allow missing weights to download from Hugging Face</label>
+          <label class="inline"><input id="buildImage" type="checkbox">Build Docker image before starting</label>
+          <p id="portHint">Automatic port selection</p>
+          <p id="serviceInfo"></p>
+        </div>
       </div>
     </fieldset>
     <p id="modelProgress" role="status"></p>
@@ -71,7 +79,7 @@
   </dialog>
   <main>
     <aside class="library">
-      <section>
+      <section id="toolPanel">
         <h2>Tools</h2>
         <div class="row tools" id="sceneTools">
           <button id="moveTool" aria-pressed="true" title="Move object (W)"><svg><use href="#move-icon"/></svg>Move</button>
@@ -81,6 +89,7 @@
       </section>
       <section class="palette">
         <h2>Assets <span id="assetCount"></span></h2>
+        <label class="robotField">Robot<select id="robot" disabled></select></label>
         <input id="filter" type="search" placeholder="Search assets" aria-label="Search assets">
         <fieldset id="assets" aria-label="Asset library" disabled></fieldset>
         <p>Click to add or drag onto the table.</p>
@@ -123,11 +132,15 @@
       <div class="viewbar">
         <h2>LIBERO-Goal <span>Tabletop</span></h2>
         <span id="rate"></span>
+        <label id="liveSwitch" class="inline" title="Move and rotate scene objects while a task is running">
+          <input id="liveMode" type="checkbox" role="switch" disabled>Live mode
+        </label>
         <label>Speed<select id="speed" disabled><option value="1">1×</option><option value="2">2×</option><option value="max">Max</option></select></label>
         <div class="tools">
           <button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button>
           <button id="resetView" aria-label="Reset camera" title="Reset camera"><svg><use href="#focus"/></svg></button>
         </div>
+        <button id="fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen"><svg><use href="#expand"/></svg></button>
       </div>
       <div class="viewport">
         <div id="stage">
@@ -157,9 +170,10 @@
       </section>
     </article>
     <aside class="inspector">
-      <section>
+      <section id="runSettings">
         <h2>Run settings</h2>
         <fieldset id="setup" disabled>
+          <label id="previewOption" class="inline"><input id="previewMode" type="checkbox">Motion preview</label>
           <label>Success criterion<select id="goal"><option value="">Operator verdict</option></select></label>
           <label>Step limit<input id="limit" type="number" value="280" min="1" max="2000"></label>
           <div class="recordControls">
@@ -174,19 +188,37 @@
         <label>After run<select id="after" disabled><option value="reset_to_snapshot">Reset to start</option><option value="keep_state">Keep final state</option></select></label>
         <div id="verdict" hidden><p id="criterion"></p><div class="row"><button id="success">Success</button><button id="failure">Failure</button></div></div>
       </section>
+      <section class="focusOnly" id="focusIdentity">
+        <h2>OVLAB <span>Playground</span></h2>
+        <strong id="activeModel"></strong>
+        <p id="activeRobot"></p>
+        <div id="focusTools"></div>
+      </section>
       <section class="metrics">
         <h2 id="metricTitle">Run metrics</h2>
+        <progress id="stepProgress" value="0" max="1" aria-label="Task steps"></progress>
         <dl>
           <div><dt>Steps</dt><dd id="steps">0</dd></div>
           <div><dt>Elapsed</dt><dd id="elapsed">0.0 s</dd></div>
           <div><dt>Inference p50</dt><dd id="p50">—</dd></div>
           <div><dt>Inference p95</dt><dd id="p95">—</dd></div>
+          <div class="focusOnly"><dt>Predictions</dt><dd id="predictions">0</dd></div>
+          <div class="focusOnly"><dt>Live edits</dt><dd id="interventions">0</dd></div>
         </dl>
+        <div class="focusOnly" id="priorRun" hidden><strong id="priorTitle"></strong><p id="priorStats"></p></div>
         <div id="summary" hidden><strong id="result"></strong><a id="report" target="_blank" rel="noopener">Lite report ↗</a></div>
         <div id="recordings" hidden>
           <label>Recordings<select id="clip"></select></label>
           <div class="row"><button id="playVideo">Play video</button><a id="downloadVideo" download>Download MP4</a></div>
         </div>
+      </section>
+      <section class="focusOnly" id="resources">
+        <h2>Resource use</h2>
+        <p id="device"></p>
+        <div class="meter"><div><strong>VRAM</strong><small id="vramScope"></small><output id="vramUse">—</output></div><progress id="vramBar" aria-label="VRAM use" max="100"></progress></div>
+        <div class="meter"><div><strong>GPU</strong><small id="gpuScope"></small><output id="gpuUse">—</output></div><progress id="gpuBar" aria-label="GPU use" max="100"></progress></div>
+        <div class="meter"><div><strong>CPU</strong><small id="cpuScope"></small><output id="cpuUse">—</output></div><progress id="cpuBar" aria-label="CPU use" max="100"></progress></div>
+        <p id="usageNote">CPU usage is per core.</p>
       </section>
       <section>
         <h2>Snapshots</h2>

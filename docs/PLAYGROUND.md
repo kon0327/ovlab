@@ -11,8 +11,12 @@ Start with the [runtime and controls guide](../code/apps/playground/README.md).
 With the native environment ready, run `./ovlab playground` for physics alone,
 `./ovlab playground --demo` for scripted
 motion or `./ovlab playground --policy-port 8000 --video` for an existing RPC
-service. Choose **Start locally** to launch a plugin or deployment YAML from
-the editor, or use `./ovlab playground --deploy openvla-oft` from the CLI.
+service. Choose the robot under **Assets**. **Model** lists available
+deployments. Use **Connect model → Existing** to discover local services
+or **Start locally** to launch a plugin or deployment YAML with automatic
+port selection. The CLI equivalent is `./ovlab playground --deploy openvla-oft`.
+[Fullscreen and Live mode](../code/apps/playground/README.md#fullscreen-and-live-mode)
+provide task controls, hardware counters and object transforms during missions.
 Enable **Run settings → Record video** or pass `--video-fps 10` to
 [record the main camera](../code/apps/playground/README.md#record-a-mission).
 Each recorded mission is available under **Recordings** for playback and download.
@@ -202,8 +206,9 @@ EDIT ──start──▶ RUNNING ⇄ PAUSED ──▶ FINISHED(success | failur
 - **Success detection** for free-form missions comes from one of: goal
   predicates (the UI suggests them from scene objects), an operator verdict
   (✓/✗), or later a VLM judge. Every success result records its source.
-- **Editing.** Scene edits happen in EDIT. Editing while PAUSED (perturbation
-  experiments) is a later feature.
+- **Editing.** Live mode allows pose changes in RUNNING and PAUSED. Each
+  change invalidates pending and buffered actions and records the step,
+  object and pose. Structural changes and snapshot operations require EDIT.
 
 ### 5.4 Introspection
 
@@ -276,7 +281,7 @@ record into canonical evidence.
 │   ├── session.json                  # composition: providers, versions, checkpoint identity
 │   ├── snapshots/<snapshot-id>.npz
 │   └── missions/<mission-id>/
-│       ├── mission.json              # snapshot IDs, instruction_events and metrics
+│       ├── mission.json              # snapshot IDs, instruction_events, scene_edits and metrics
 │       ├── scene.json
 │       ├── instructions.jsonl
 │       ├── trace_lite.npz
@@ -306,19 +311,22 @@ mission. Each JSON command has a `type` and a maximum size of 8 KiB.
 | --- | --- |
 | `robot.select`, `robot.jog` | Choose an available arm by `name`, or jog an `axis` (0, 1, 2, 6) with `direction` −1 or 1. Both require EDIT. |
 | `model.select`, `model.connect` | Select a local mode or connected model by `id`, or attach a running loopback service by `port` and optional catalog `project` in EDIT. |
-| `model.catalog`, `model.launch` | List plugin defaults and local deployment YAML files. Start or reuse a listed `target` with `port`, `quantization`, `build` and `download` on Mounted Panda in EDIT. The server reports progress and connects after verification. |
+| `model.discover`, `model.attach` | Refresh healthy managed loopback deployments in `state.services`, then attach by deployment `id` in EDIT. The server verifies the container and pairs the port. |
+| `model.catalog`, `model.launch` | List plugin defaults and local deployment YAML files. Start a listed `target` with `quantization`, `build` and `download` on Mounted Panda in EDIT. Omit `port` for automatic selection. Both launch and attach report configuration, creation or reuse, then connection. |
+| `resources.watch` | Set boolean `enabled` to subscribe to periodic `resources` messages with CPU, GPU and VRAM readings and their measurement scopes. |
+| `live.set` | Set boolean `enabled` to allow `pick`, `scene.preview` and `scene.update` during a mission. Include the current `mission_id` on these three commands when RUNNING or PAUSED. |
 | `engine.speed` | `speed` is one of the strings `1`, `2`, `max`. The control timestep remains fixed. |
 | `video.configure` | Set integer `fps` to 5, 10 or 20 in EDIT. Use 0 to disable recording. |
-| `scene.add`, `scene.update`, `scene.remove` | Add with `asset`, update or remove by `id`. Add and update take `x,y` in metres or normalized viewport `u,v`. Optional `z` sets joint height. Omitting it places the object on the table. Use `axis` (x, y, z) and `degrees` for relative world rotation. Changes require EDIT. |
-| `scene.preview` | Preview a `scene.update` in EDIT. The server returns a temporary viewport JPEG (first byte 3) and a `preview` message with the projected object's world center, or an error. The preview creates no snapshot. |
-| `camera.orbit`, `pick` | Camera `azimuth,elevation,distance` or object selection by normalized `x,y` or `id` in EDIT. A null ID clears the selection. |
+| `scene.add`, `scene.update`, `scene.remove` | Add with `asset`, update or remove by `id`. Add and update take `x,y` in metres or normalized viewport `u,v`. Optional `z` sets joint height. Omitting it places the object on the table. Use `axis` (x, y, z) and `degrees` for relative world rotation. Add and remove require EDIT. |
+| `scene.preview` | Preview a `scene.update`. The server returns a temporary viewport JPEG (first byte 3) and a `preview` message with the projected object's world center, or an error. The preview creates no snapshot. |
+| `camera.orbit`, `pick` | Camera `azimuth,elevation,distance` or object selection by normalized `x,y` or `id` in EDIT or Live mode. A null ID clears the selection. |
 | `mission.start`, `mission.update_instruction` | Start with `text`, optional `max_steps` and `goal`. Update with `text` and optional boolean `flush`. |
 | `mission.pause`, `mission.resume`, `mission.step`, `mission.stop` | No fields. Single stepping requires PAUSED. |
 | `mission.verdict`, `session.set` | Boolean `success` or the `after_mission` reset mode |
 | `snapshot.save`, `snapshot.restore` | Save the current scene or restore a known session `id` |
 
 Each refresh sends a JSON `state` including the scene, policy, last prediction,
-projected trajectory, counters and last report link. In EDIT, `view` includes
+projected trajectory, counters and last report link. In EDIT or Live mode, `view` includes
 the camera basis and centers of mass for the [transform controls](../code/apps/playground/README.md#move-and-rotate-objects).
 A redraw includes a
 binary JPEG for the viewport (first byte 0). The agent view (1) and wrist

@@ -33,8 +33,8 @@ header,.row,.taskTitle,.runbar,#active,.viewbar,.footer,.tools,#summary,#configu
 header { min-height:58px; background:white; border-bottom:1px solid var(--control); padding:10px 16px; gap:28px }
 #configuration { flex:1; gap:12px }
 #configuration label,.viewbar label { font-weight:600 }
-#configuration select { width:clamp(140px,14vw,200px) }
-#configuration #model { width:clamp(185px,21vw,310px) }
+.robotField { margin-bottom:12px }
+#configuration #model { width:clamp(208px,25vw,355px) }
 #connection { white-space:nowrap; margin-left:auto }
 #connection::before { content:""; display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:#969bad }
 #connection.on::before { background:#27805d }
@@ -60,7 +60,7 @@ aside section:last-child { border-bottom:0 }
 #editor input::-webkit-inner-spin-button { appearance:none }
 #editor .row { flex-wrap:wrap }
 #objects,#assets { display:grid; gap:1px; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin }
-#assets { max-height:clamp(160px,30vh,440px); margin:7px -4px 8px }
+#assets { max-height:clamp(140px,25vh,385px); margin:7px -4px 8px }
 #objects { max-height:clamp(104px,17vh,200px); margin:0 -4px }
 #assets button,#objects button { justify-content:flex-start; font-size:13px; padding:5px 6px; background:transparent; border-color:transparent; text-align:left; gap:8px }
 #assets button::after { content:"+"; font-size:17px; line-height:1; margin-left:auto; color:var(--accent) }
@@ -171,14 +171,56 @@ dialog p,dialog label { margin-bottom:13px }
 #endpoint .row button { white-space:normal }
 #endpoint > .row { position:sticky; bottom:-20px; padding:10px 0 16px; margin:-10px 0 -16px; background:white }
 #serviceInfo { padding-top:10px; border-top:1px solid var(--line) }
-#portNotice { padding:10px; margin-bottom:13px; border-radius:5px; background:var(--soft) }
-#portNotice p { margin:0; color:#104d7a }
-#useRunning { margin-top:8px; white-space:normal }
+#portHint { color:var(--accent) }
+#endpoint { width:min(94vw,490px) }
+#endpoint.connecting #modelSetup,#endpoint.connecting > .row { display:none }
+#connectSteps { display:flex; padding:0; margin:18px 0 22px; list-style:none; font-size:12px; color:var(--muted) }
+#connectSteps li { position:relative; flex:1; text-align:center; font-weight:550; isolation:isolate }
+#connectSteps li + li::before { content:""; position:absolute; z-index:-1; right:calc(50% + 17px); top:13px;
+  width:calc(100% - 34px); height:2px; background:var(--line); transition:background .3s }
+#connectSteps li:is(.current,.done) + li:is(.current,.done)::before { background:#18836e }
+#connectSteps span { display:grid; place-items:center; width:28px; height:28px; border:1px solid var(--control);
+  background:white; border-radius:50%; margin:0 auto 8px; box-shadow:0 0 0 4px white; font-variant-numeric:tabular-nums }
+#connectSteps .current { color:var(--accent) }
+#connectSteps .current span { background:var(--accent); color:white; border-color:var(--accent);
+  animation:pairing 1.4s ease-out infinite }
+#connectSteps .done span { background:#15755e; border-color:#15755e; color:white }
+#connectSteps .failed span { color:white; background:var(--danger); border-color:var(--danger) }
+@keyframes pairing { from { box-shadow:0 0 0 2px #1675b945 } to { box-shadow:0 0 0 9px #1675b900 } }
+@media(prefers-reduced-motion:reduce) { #connectSteps .current span { animation:none } }
+#modelProgress { border-radius:5px; margin-bottom:0 }
+#connectError:not(:empty) { margin-top:10px }
+#existingSettings h3 { margin:0; font-size:13px }
+#refreshServices { font-size:12px; padding:4px 8px }
+#services { max-height:32vh; overflow-y:auto; margin:10px 0 }
+#services label { display:grid; grid-template-columns:16px minmax(0,1fr); align-items:center; gap:2px 12px;
+  padding:12px; margin-bottom:6px; border-radius:6px; border:1px solid var(--line); cursor:pointer }
+#services label:has(:checked) { background:var(--soft); border-color:var(--accent) }
+#services input { width:15px; grid-row:1/3; margin:0; accent-color:var(--accent) }
+#services small { font-size:12px; color:var(--muted) }
+#services strong { font-size:13px }
+#services strong::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%;
+  margin-right:6px; background:#18836e }
+#liveSwitch { font-size:12px; white-space:nowrap; cursor:pointer; gap:6px }
+#liveMode { appearance:none; padding:0; margin:0; background:#8797a4; border:0; border-radius:12px;
+  height:17px; width:30px; cursor:pointer }
+#liveMode::before { display:block; content:""; height:13px; width:13px; background:white;
+  border-radius:50%; margin:2px; transition:transform .15s }
+#liveMode:checked { background:#147b65 }
+#liveMode:checked::before { transform:translateX(13px) }
+#liveSwitch:has(:checked) { color:#14745f }
+#poseInfo:not([hidden]) ~ #recording { left:auto; right:10px }
+#stepProgress, .meter progress { display:block; width:100%; height:5px; appearance:none; border:none;
+  background:#e4e9ef; accent-color:var(--accent); border-radius:4px; overflow:hidden }
+progress::-webkit-progress-bar { background:#e4e9ef }
+progress::-webkit-progress-value { background:var(--accent) }
+#stepProgress { margin:0 0 12px }
+.focusOnly { display:none }
 @media(max-height:740px) {
   #endpoint label,#endpoint p,#weights,#modelModes { margin-bottom:8px }
-  #endpoint #portHint,#endpoint #weights p { margin-bottom:0 }
+  #endpoint #weights p { margin-bottom:0 }
   #endpoint h2 { margin-bottom:7px }
-  #portNotice { margin-bottom:8px }
+  #connectSteps { margin:12px 0 }
 }
 @media(max-width:1100px){
   header { gap:14px; flex-wrap:wrap }
@@ -203,9 +245,9 @@ dialog p,dialog label { margin-bottom:13px }
 }
 @media(max-width:680px){
   header { padding:10px 12px; gap:10px }
-  #configuration { display:grid; grid-template-columns:2fr 3fr; gap:6px }
+  #configuration { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:end }
   #configuration label { display:grid; gap:3px }
-  #configuration #attach { grid-column:1/3 }
+  #model { min-width:0 }
   main { display:flex; flex-direction:column }
   article { order:-1 }
   .library { display:grid; grid-template-columns:1fr 1fr; align-items:start; border-right:0; border-block:1px solid var(--line) }
@@ -226,4 +268,85 @@ dialog p,dialog label { margin-bottom:13px }
   .tools { flex-wrap:nowrap; gap:0 }
   #moveTool,#orbitTool { padding-inline:5px; gap:3px; font-size:12px }
   #jog button { font-size:12px; padding-inline:3px }
+}
+@media(max-width:440px) {
+  .viewbar h2 { display:none }
+  #rate { margin:0 auto 0 0 }
+  #connectSteps { font-size:11px }
+}
+
+/* The same controls and viewport remain mounted in both layouts. */
+.viewbar { flex-wrap:wrap }
+body.fullscreen { height:100dvh; overflow:hidden; background:#202931 }
+.fullscreen header,.fullscreen .library,.fullscreen .feeds,
+.fullscreen .inspector > section:not(.metrics,.focusOnly) { display:none }
+.fullscreen .focusOnly { display:block }
+.fullscreen main { height:100%; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) clamp(244px,20vw,310px);
+  grid-template-rows:minmax(0,1fr); align-content:stretch }
+.fullscreen article { min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto auto }
+.fullscreen .viewbar { grid-row:1; background:#fafbfd; border-bottom:1px solid var(--line); min-height:48px }
+.fullscreen .viewport { grid-row:2; min-height:0; container-type:size; background:#1b222a }
+.fullscreen #stage { width:min(100cqw,160cqh); max-height:100cqh }
+.fullscreen .footer { grid-row:3; background:var(--panel) }
+.fullscreen .command { grid-row:4; border:0 }
+.fullscreen #checkpoint { display:none }
+.fullscreen #instruction { min-height:44px; height:48px; max-height:20vh }
+.fullscreen .inspector { display:block; overflow:auto; background:#f8fafc; border-left:1px solid var(--line) }
+.fullscreen .inspector section { padding:18px; border-right:0 }
+#focusIdentity { background:white }
+#focusIdentity h2 { color:var(--accent); letter-spacing:.03em }
+#focusIdentity h2 span { color:var(--ink); letter-spacing:0 }
+#activeModel { display:block; overflow-wrap:anywhere; margin-bottom:4px }
+#focusTools { margin-top:14px }
+#focusTools button { background:var(--panel) }
+#focusTools button[aria-pressed=true] { background:var(--soft) }
+#priorRun { margin-top:12px; padding-top:12px; border-top:1px solid var(--line) }
+#priorStats { margin-top:4px }
+#resources h2 { margin-bottom:4px }
+.meter { margin-top:16px }
+.meter > div { display:flex; align-items:baseline; gap:6px; margin:0 0 6px; font-size:12px }
+.meter small { color:var(--muted); font-size:11px }
+.meter output { margin-left:auto; font-variant-numeric:tabular-nums; font-weight:600 }
+.meter progress { height:6px; --accent:#19856e }
+#usageNote { margin-top:14px; font-size:11px }
+@media(max-width:760px) and (min-height:571px), (max-width:570px) {
+  .fullscreen main { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto }
+  .fullscreen article { order:0 }
+  .fullscreen .inspector { display:grid; grid-template-columns:1fr 1fr; max-height:34dvh }
+  .fullscreen .inspector section { padding:10px }
+  .fullscreen #focusIdentity { grid-column:1/-1; display:flex; align-items:center; gap:8px }
+  .fullscreen #focusIdentity h2,.fullscreen #activeRobot,.fullscreen .footer { display:none }
+  .fullscreen #focusTools { margin:0 0 0 auto }
+  .fullscreen #focusTools button { flex-direction:row; padding:5px; font-size:11px }
+  .fullscreen #focusTools svg { display:none }
+  .fullscreen #activeModel { font-size:11px }
+  .fullscreen #resources { border-left:1px solid var(--line) }
+  .fullscreen .meter { margin-top:7px }
+  .fullscreen .meter small { font-size:10px }
+  .fullscreen .meter > div { flex-wrap:wrap; gap:2px 4px; font-size:11px }
+  .fullscreen dl { gap:6px }
+  .fullscreen dd { font-size:14px }
+  .fullscreen .command { padding:8px 10px }
+  .fullscreen .viewbar { min-height:40px }
+  .fullscreen .viewbar h2 { display:none }
+  .fullscreen #rate { margin:0 auto 0 0 }
+}
+@media(max-height:570px) {
+  .fullscreen .taskTitle,.fullscreen .footer { display:none }
+  .fullscreen .command { padding:6px 10px }
+  .fullscreen #controls { display:flex; align-items:center; gap:8px }
+  .fullscreen #instruction { flex:1; min-width:90px; font-size:13px }
+  .fullscreen #active { gap:4px }
+  .fullscreen #active button { padding:5px; font-size:12px }
+  .fullscreen .runbar { max-width:65% }
+}
+@media(min-width:571px) and (max-height:570px) {
+  .fullscreen .viewbar h2,.fullscreen #focusIdentity h2,.fullscreen #activeRobot,
+  .fullscreen #focusTools svg { display:none }
+  .fullscreen .inspector section { padding:9px 12px }
+  .fullscreen #focusTools,.fullscreen .meter,.fullscreen #usageNote { margin-top:6px }
+  .fullscreen #focusTools button { padding:4px }
+  .fullscreen #activeModel { font-size:11px }
+  .fullscreen dl { gap:5px }
+  .fullscreen dd { font-size:13px }
 }

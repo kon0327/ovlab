@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from contextlib import suppress
 from http import HTTPStatus
 from io import BytesIO
 import json
@@ -18,6 +19,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from .session import Session
+from .telemetry import ResourceMonitor
 
 SESSION_HEADER = "X-OVLAB-Playground"
 
@@ -34,9 +36,12 @@ class PlaygroundServer:
         self.session = session
         self.deployments = deployments
         self.launch = None
+        self.services = []
         self.files = {"/": (ui / "index.html", "text/html"),
                       "/app.js": (ui / "app.js", "text/javascript"),
                       "/gizmo.js": (ui / "gizmo.js", "text/javascript"),
+                      "/connector.js": (ui / "connector.js", "text/javascript"),
+                      "/fullscreen.js": (ui / "fullscreen.js", "text/javascript"),
                       "/styles.css": (ui / "styles.css", "text/css")}
         self.connected = False
         self.sent_sensors = None
@@ -103,15 +108,39 @@ class PlaygroundServer:
         )
         return response
 
-    async def publish(self, socket, *, redraw=True, picked=False):
+    async def discover(self):
+        self.services = await asyncio.to_thread(self.deployments.discover)
+        self.session.sync_services(self.services)
+
+    async def prepare_model(self, message):
+        if message["type"] == "model.attach":
+            return await asyncio.to_thread(self.deployments.attach, message.get("id"))
+        port, project = await asyncio.to_thread(self.deployments.launch, message)
+        return {"port": port, "project": project}
+
+    async def monitor(self, socket):
+        monitor = ResourceMonitor()
+        while True:
+            identity = self.session.identity
+            container = self.session.bound_containers.get(identity["id"])
+            start = time.monotonic()
+            sample = await monitor.sample(identity, container)
+            if identity is self.session.identity:
+                await socket.send(json.dumps(sample, allow_nan=False))
+            await asyncio.sleep(max(.1, 2 - (time.monotonic() - start)))
+
+    async def publish(self, socket, *, redraw=True, picked=False, discovered=False):
         if redraw:
             frames, self.trajectory = self.session.render()
         state = self.session.state()
-        if self.session.phase == "EDIT":
+        if self.session.phase == "EDIT" or self.session.live_mode:
             state["view"] = self.session.simulator.view()
             state["picked"] = picked
         state["can_deploy"] = self.deployments is not None
+        state["services"] = [{k: v for k, v in row.items() if k != "container_id"} for row in self.services]
+        state["discovered"] = discovered
         state["deploying"] = (self.deployments.progress or "Starting model…") if self.launch else None
+        state["deploy_step"] = self.deployments.step if self.launch else None
         now = time.monotonic()
         while self.steps and now - self.steps[0] > 1:
             self.steps.popleft()
@@ -135,6 +164,7 @@ class PlaygroundServer:
         self.steps.clear()
         session = self.session
         progress = ""
+        telemetry = None
         try:
             await self.publish(socket)
             next_step = next_frame = next_sensors = time.monotonic()
@@ -144,7 +174,7 @@ class PlaygroundServer:
                 timeout = max(0.0001, next_step - time.monotonic()) if running else None
                 if self.launch:
                     timeout = 0.25
-                redraw, picked = True, False
+                redraw, picked, op = True, False, None
                 try:
                     try:
                         data = await asyncio.wait_for(socket.recv(), timeout)
@@ -156,9 +186,17 @@ class PlaygroundServer:
                                     await self.publish(socket, redraw=False)
                                 continue
                             completed, self.launch = self.launch, None
-                            port, project = completed.result()
+                            expected = completed.result()
+                            port, project = expected["port"], expected["project"]
+                            await socket.send(json.dumps({"type": "model.progress", "step": 3,
+                                                          "message": f"Connecting to {project} on port {port}…"}))
+                            await self.discover()
+                            if not any(expected.items() <= row.items() for row in self.services):
+                                raise ValueError("The deployment is no longer available. Refresh the service list.")
                             session.command({"type": "model.connect", "port": port, "project": project})
+                            session.sync_services(self.services)
                             await self.publish(socket, redraw=False)
+                            await socket.send(json.dumps({"type": "model.connected", "port": port, "project": project}))
                             continue
                         started = time.monotonic()
                         waiting = bool(session.mission.pending)
@@ -185,6 +223,20 @@ class PlaygroundServer:
                             raise ValueError("Commands must be JSON text")
                         message = json.loads(data)
                         op = message.get("type") if isinstance(message, dict) else None
+                        if op == "resources.watch":
+                            if message.get("enabled") is True and telemetry is None:
+                                telemetry = asyncio.create_task(self.monitor(socket))
+                            elif message.get("enabled") is False and telemetry:
+                                telemetry.cancel()
+                                with suppress(asyncio.CancelledError, ConnectionClosed):
+                                    await telemetry
+                                telemetry = None
+                            continue
+                        if op == "model.discover":
+                            if self.deployments and not self.launch and session.phase == "EDIT":
+                                await self.discover()
+                                await self.publish(socket, redraw=False, discovered=True)
+                            continue
                         if self.launch:
                             raise ValueError("Wait for model startup to finish.")
                         if op == "scene.preview":
@@ -195,7 +247,7 @@ class PlaygroundServer:
                             except ValueError as exc:
                                 await socket.send(json.dumps({"type": "preview", "error": str(exc)}))
                             continue
-                        if op in ("model.catalog", "model.launch"):
+                        if op in ("model.catalog", "model.launch", "model.attach"):
                             if not self.deployments or session.phase != "EDIT" or session.simulator.identity["robot"] != "Mounted Panda":
                                 raise ValueError("Select Mounted Panda in Edit mode to start a model.")
                             if op == "model.catalog":
@@ -204,8 +256,9 @@ class PlaygroundServer:
                                 continue
                             if message.get("port") == socket.local_address[1]:
                                 raise ValueError("Choose a model port different from the Playground port.")
-                            progress = self.deployments.progress = "Checking deployment settings…"
-                            self.launch = asyncio.create_task(asyncio.to_thread(self.deployments.launch, message))
+                            self.deployments.step = 1
+                            progress = self.deployments.progress = "Checking deployment and configuration…"
+                            self.launch = asyncio.create_task(self.prepare_model(message))
                             await self.publish(socket, redraw=False)
                             continue
                         session.command(message)
@@ -214,12 +267,12 @@ class PlaygroundServer:
                             self.steps.clear()
                             next_frame = next_step = time.monotonic()
                             next_sensors = next_frame + 1
-                        redraw = op not in ("pick", "session.set", "engine.speed", "video.configure", "snapshot.save", "model.select",
+                        redraw = op not in ("pick", "session.set", "live.set", "engine.speed", "video.configure", "snapshot.save", "model.select",
                                             "model.connect", "mission.resume")
                 except ConnectionClosed:
                     raise
                 except Exception as exc:
-                    if session.phase == "RUNNING":
+                    if session.phase == "RUNNING" and op not in ("scene.update", "pick", "scene.preview"):
                         session.command({"type": "mission.pause"})
                     await socket.send(json.dumps({"type": "error", "message": str(exc)[:500]}))
                 if redraw and not session.identity["remote"]:
@@ -233,6 +286,10 @@ class PlaygroundServer:
         except ConnectionClosed:
             pass
         finally:
+            if telemetry:
+                telemetry.cancel()
+                with suppress(asyncio.CancelledError, ConnectionClosed):
+                    await telemetry
             if session.phase == "RUNNING":
                 session.command({"type": "mission.pause"})
             session.step_once = False

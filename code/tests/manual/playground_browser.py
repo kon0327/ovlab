@@ -62,6 +62,36 @@ def check_gizmo(page):
     page.keyboard.press("w")
     expect(page.locator(hub)).to_be_visible()
 
+    page.select_option("#speed", "1")
+    page.fill("#limit", "200")
+    page.uncheck("#recordVideo")
+    page.click("#fullscreen")
+    expect(page.locator("#resources")).to_be_visible()
+    expect(page.locator("#focusTools #moveTool")).to_be_visible()
+    expect(page.locator("#cpuScope")).to_have_text("simulation", timeout=10000)
+    page.click("#start")
+    expect(page.locator("#phase")).to_have_text("RUNNING")
+    expect(page.locator("#priorTitle")).to_contain_text("m002")
+    expect(page.locator(hub)).to_be_hidden()
+    page.check("#liveMode")
+    expect(page.locator(hub)).to_be_visible()
+    drag("z", 0, -30)
+    page.mouse.up()
+    expect(page.locator("#interventions")).to_have_text("1")
+    page.click("#pause")
+    expect(page.locator("#phase")).to_have_text("PAUSED")
+    page.fill("#instruction", "Move back to the plate")
+    page.click("#revise")
+    expect(page.locator("#pending")).to_contain_text("Queued")
+    page.click("#pause")
+    expect(page.locator("#phase")).to_have_text("RUNNING")
+    page.click("#stop")
+    expect(page.locator("#metricTitle")).to_have_text("Last run")
+    expect(page.locator("#interventions")).to_have_text("1")
+    page.click("#fullscreen")
+    expect(page.locator("#resources")).to_be_hidden()
+    expect(page.locator("#toolPanel #moveTool")).to_be_visible()
+
 
 def exercise(port, screenshot, physics=False):
     base = f"http://127.0.0.1:{port}"
@@ -77,6 +107,9 @@ def exercise(port, screenshot, physics=False):
         expect(page.locator("#busy")).to_be_hidden(timeout=30000)
         expect(page.locator("#snapshot option")).to_have_count(1)
         expect(page.locator("#phase")).to_have_text("EDIT")
+        expect(page.locator(".palette #robot")).to_be_visible()
+        expect(page.locator("#model optgroup")).to_have_count(0)
+        expect(page.locator('#model option[value="preview"]')).to_have_count(0)
         expect(page.locator("#frame0")).to_have_js_property("naturalWidth", 800)
         assert page.request.get(base + "/session", headers={"Origin": "https://example.org"}).status == 403
         assert page.request.get(base + "/reports/unknown.html").status == 404
@@ -110,7 +143,7 @@ def exercise(port, screenshot, physics=False):
             page.select_option("#snapshot", "s000")
             page.click("#restore")
             expect(page.locator("#robot")).to_have_value("Mounted Panda", timeout=30000)
-            page.select_option("#model", "preview")
+            page.check("#previewMode")
             expect(page.locator("#start")).to_have_text("Run preview")
             expect(page.locator("#error")).to_be_hidden()
             assert not errors, errors

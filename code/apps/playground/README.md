@@ -57,32 +57,41 @@ the page header says **OVLAB Playground**.
 
 ## Robot, model and speed
 
-- **Robot** switches between Mounted Panda, Sawyer and KUKA iiwa in the installed
+- **Assets → Robot** switches between Mounted Panda, Sawyer and KUKA iiwa in the installed
   robosuite runtime. The arms share the Panda gripper, tabletop and OSC controller.
   Switching preserves scene objects and uses the new robot's own starting pose.
   Only Mounted Panda accepts the current LIBERO model services. Switching to
   another arm while attached selects physics only and keeps the connection
   available for later use.
-- **Model → No model · Physics only** is the default. No policy service,
+- **No model** is the default. No policy service,
   checkpoint or inference is needed. The arm holds its pose while the scene
   evolves. Use **Robot controls** to jog X, Y, Z and operate the gripper in
   Edit. These edits also create snapshots.
-- **Model → Motion preview** or `--demo` runs scripted movement. Both local
+- **Run settings → Motion preview** or `--demo` runs scripted movement. Both local
   modes record task text without interpreting its meaning.
-- To follow text, choose **Mounted Panda** and a registered plugin under
-  **Model**. **Start locally** lists the plugin defaults and local deployment
-  files in `configs/deploy/`. Review the weights, choose a supported inference
-  precision and local port, then click **Start & connect**. The first launch
-  requires Docker, a suitable GPU for GPU policies and a compatible image.
-  Enable the image build if the image is missing or outdated.
-- If another service occupies the default port, Playground suggests a free
-  port for a separate model. A second model needs additional GPU memory.
-  When the same plugin is running under a different deployment, choose
-  **Use running … service** to review its precision, then **Verify & connect**.
-  This keeps the existing model and its settings.
-- **Existing service** connects directly to a running OVLAB policy port.
-  The handshake checks actions and selects a compatible observation profile.
-  Connected models stay available between missions.
+- For instructions interpreted by a policy, choose **Mounted Panda**.
+  **Model** lists healthy local deployments and connected policy endpoints.
+  Picking a deployment connects it directly. The list refreshes in Edit mode.
+
+### Connect a model in the browser
+
+**Connect model → Existing** looks up OVLAB Docker deployments in the current
+model data root. It checks container identity, health and the published
+`127.0.0.1` binding. Select a service and click **Connect**. Use **Refresh**
+to repeat discovery. For a manually managed RPC endpoint use the CLI options
+below. Discovery never probes unrelated ports.
+
+**Connect model → Start locally** lists plugin defaults and deployment files
+from `configs/deploy/`. Review the weights, select an inference precision,
+and choose **Start & connect**. Enable image building or missing weight
+downloads when needed. A second deployment needs its own ID and sufficient
+free memory. The connector tries the preferred port, then automatically
+selects a free one if necessary.
+
+The three indicators track **Handshake / config**, **Create** and **Connect**.
+Playground checks the configuration, starts or verifies the selected service,
+then connects to its port and negotiates policy capabilities. A successful
+connection selects the model and keeps it available between missions.
 
 ### Start a model from the CLI
 
@@ -176,13 +185,35 @@ a valid prediction. You can still orbit, pause, edit instructions or stop.
    line projects the remaining OSC translation commands from the gripper.
    It omits contact dynamics. Each heatmap column is a seven-dimensional action
    in execution order. Hover for values. RPC 2.0 carries decoded actions only.
-6. Each edit and mission end makes a snapshot. Restore a previous snapshot to
+6. Each change in Edit mode and each mission end makes a snapshot. Restore a previous snapshot to
    try another instruction from the same state during this session. Snapshots
    include the robot, native integration state, gripper control, time and scene additions.
 
+## Fullscreen and Live mode
+
+Use the fullscreen button beside the camera controls to focus on the scene.
+The same button or Esc returns to the editor. The task field, pause, step,
+resume and stop controls stay available. Policies that support changing
+instructions accept **Update instruction** during a mission. The side panel
+shows progress, elapsed time, inference latency, predictions, live edits
+and a summary of the last run.
+
+Resource counters update roughly every two seconds in fullscreen. **model**
+identifies the selected Docker container. CPU usage is its share across
+the host's logical cores. **simulation** measures the local Playground
+process in physics and preview modes. GPU activity and VRAM use come from
+`nvidia-smi`. When the driver only supplies whole-card readings, **device**
+includes other applications on the displayed GPU. A dash means unavailable.
+
+Turn on **Live mode** to select, move or rotate objects while running or
+paused. Releasing a drag records the step, object and pose in `mission.json`
+under `scene_edits`. The Lite report lists each move. Playground discards
+queued actions and stale inference results so the next prediction uses the
+changed scene. Adding or removing objects and changing the robot require Edit.
+
 ## Move and rotate objects
 
-Select an object in **Edit** mode. The handles follow the camera and mark the
+Select an object in **Edit** or **Live mode**. The handles follow the camera and mark the
 world axes. Red is X, green is Y and blue is Z.
 
 | Control | Action |
@@ -198,7 +229,7 @@ These are the object's joint coordinates. Use **Axis** and **Angle (°)** to
 apply a relative rotation. The table limits downward motion. Raised objects
 are subject to gravity when simulation resumes.
 
-The main camera previews a drag. Releasing it saves one snapshot. If the
+The main camera previews a drag. Releasing it in Edit saves one snapshot. If the
 placement overlaps another body, Playground keeps the previous pose. Select
 a previous snapshot and choose **Restore** to undo a completed change.
 

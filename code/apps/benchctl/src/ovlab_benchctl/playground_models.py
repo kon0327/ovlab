@@ -1,7 +1,10 @@
 """Local deployment choices shared by Playground CLI and browser sessions."""
 from dataclasses import replace
+import json
 from pathlib import Path
+import re
 import socket
+import subprocess
 
 from .checkpointing import LatestCheckpointSelection, _hf_snapshot
 from .config_bundle import ConfigBundleBuilder
@@ -22,9 +25,9 @@ def _available(port):
     return True
 
 
-def _alternative(port):
+def _alternative(port, reserved=()):
     for candidate in range(port + 1, min(port + 33, 65536)):
-        if _available(candidate):
+        if candidate not in reserved and _available(candidate):
             return candidate
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -35,7 +38,7 @@ def _port_conflict(port):
     alternative = _alternative(port)
     return DeploymentPortInUse(
         f"Port {port} is already in use. Choose {alternative} for a new model "
-        f"(--deploy-port {alternative}) or connect to a running OVLAB policy via Existing service.")
+        f"(--deploy-port {alternative}) or connect to a running OVLAB policy via Connect model → Existing.")
 
 
 class PlaygroundModels:
@@ -45,6 +48,7 @@ class PlaygroundModels:
         self.profile = profile
         self.offline = offline
         self.progress = ""
+        self.step = 1
         self.closing = False
         self.owner = playground_deployment(root, progress=self._progress)
         self.choices = {}
@@ -85,6 +89,50 @@ class PlaygroundModels:
                 "build": plan.build, "offline": self.offline, "image": plan.image, "repo": spec.repo_id,
                 "suite": plugin.get("capabilities", {}).get("checkpoints", {}).get("adaptation_suite"), **weights}
 
+    def discover(self):
+        """List healthy loopback deployments, including ones whose source YAML moved."""
+        services = []
+        for path in sorted(self.owner.state_root.glob("*/deployment.json")):
+            name = path.parent.name
+            if (path.is_symlink() or path.parent.is_symlink()
+                    or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", name)):
+                continue
+            try:
+                record = json.loads(path.read_text())
+                if (not isinstance(record, dict) or record.get("status") != "ready"
+                        or record["deployment_id"] != name or record["container_name"] != "ovlab-" + name
+                        or not record.get("container_id") or record["host"] != "127.0.0.1"
+                        or type(record["port"]) is not int or not 1 <= record["port"] <= 65535):
+                    continue
+                project = record["role"].split("/")[0]
+                if project not in self.projects:
+                    continue
+                container = self.owner._container(record["container_name"], required=False)
+                if not container:
+                    continue
+                checked = self.owner._inspect_record(record, container)
+                binding = {f"{record['container_port']}/tcp": [{"HostIp": record["host"], "HostPort": str(record["port"])}]}
+                if (not checked["state"].get("Running") or checked["state"].get("Health", {}).get("Status") != "healthy"
+                        or container["Image"] != record["image_id"] or container["HostConfig"].get("PortBindings") != binding):
+                    continue
+                services.append({"id": name, "project": project, "port": record["port"],
+                                 "quantization": record["quantization"], "container_id": container["Id"]})
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+                # A partially written or stale deployment must not hide other services.
+                continue
+        return services
+
+    def attach(self, identifier):
+        service = next((s for s in self.discover() if s["id"] == identifier), None)
+        if not service:
+            raise ValueError("This deployment is no longer available. Refresh the service list.")
+        self.step = 2
+        self._progress(f"Reusing {identifier} · verifying the image and service…")
+        endpoint = self.owner.connection_endpoint(identifier)
+        if endpoint != {"host": "127.0.0.1", "port": service["port"]}:
+            raise ValueError("Deployment changed during connection. Refresh the service list.")
+        return service
+
     def catalog(self):
         directory = self.root / "configs/deploy"
         targets = [(name, f"plugin://{name}/deploy/default.yaml") for name in self.projects]
@@ -103,24 +151,13 @@ class PlaygroundModels:
                 rows.append(row)
         # A local YAML and its plugin default can share a port while describing
         # different precision, checkpoint or image settings. Keep them distinct.
-        running = {}
-        for plan, row in choices.values():
-            if not (Path(plan.state_directory) / "deployment.json").is_file():
-                continue
-            try:
-                service = self.owner.inspect(plan.target)
-            except (OSError, RuntimeError, ValueError):
-                continue
-            if (service["state"].get("Running") and service["state"].get("Health", {}).get("Status") == "healthy"
-                    and service["host"] == "127.0.0.1" and service["port"] and service["role"] == plan.role):
-                running[service["port"]] = {"id": plan.deployment_id, "project": row["project"],
-                                            "quantization": service["quantization"], "port": service["port"]}
+        running = {s["port"]: {k: v for k, v in s.items() if k != "container_id"} for s in self.discover()}
         for plan, row in choices.values():
             current = next((s for s in running.values() if s["id"] == plan.deployment_id), None)
             if current:
                 row["running"] = current
             elif plan.port in running or not _available(plan.port):
-                row["alternative"] = _alternative(plan.port)
+                row["alternative"] = _alternative(plan.port, running)
                 row["occupied_by"] = running.get(plan.port)
         self.choices = choices
         return rows
@@ -132,17 +169,36 @@ class PlaygroundModels:
             raise ValueError("Choose a deployment from the model list")
         original, row = self.choices[target]
         port, precision = message.get("port"), message.get("quantization")
+        automatic = "port" not in message
+        if automatic:
+            port = row.get("running", {}).get("port", original.port)
         download, build = message.get("download"), message.get("build")
         if type(port) is not int or not 1 <= port <= 65535 or precision not in row["precisions"]:
             raise ValueError("Choose a supported precision and port")
         if type(download) is not bool or type(build) is not bool or (download and self.offline) or (build and not original.build):
             raise ValueError("Unsupported build or download option")
-        with registry_scope(self.root, offline=True), planning_sources():
-            if self._plan(target, offline=True) != original:
-                raise ValueError("Deployment YAML changed. Reopen the model list.")
-            plan = self._plan(target, offline=not download, port=port,
-                              quantization=precision if precision != original.quantization else None)
-        return self.start(plan if build else replace(plan, build=False), reuse_only=bool(row.get("running"))), row["project"]
+        reuse = bool(row.get("running"))
+        pair = automatic and not reuse
+        reserved = {s["port"] for s in self.discover()} if pair else set()
+        retries = 2 if pair else 0
+        while True:
+            if pair and (port in reserved or not _available(port)):
+                port = _alternative(port, reserved)
+            with registry_scope(self.root, offline=True), planning_sources():
+                if self._plan(target, offline=True) != original:
+                    raise ValueError("Deployment YAML changed. Reopen the model list.")
+                plan = self._plan(target, offline=not download, port=port,
+                                  quantization=precision if precision != original.quantization else None)
+            self.step = 2
+            self._progress(f"Preparing {plan.deployment_id} on port {port}…")
+            try:
+                return self.start(plan if build else replace(plan, build=False), reuse_only=reuse), row["project"]
+            except DeploymentPortInUse:
+                # The port may have been taken while Docker built the image.
+                if not retries:
+                    raise
+                retries -= 1
+                reserved.add(port)
 
     def start_cli(self, args):
         target = args.deploy

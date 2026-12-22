@@ -385,6 +385,10 @@ class LiberoGoal:
 
     def pick(self, x, y):
         context = self._context
+        # A policy sample may have just rendered a wrist view into the shared
+        # context while the operator still sees the free camera.
+        if context.cam.type != mj.mjtCamera.mjCAMERA_FREE:
+            self.render(())
         ids = [np.zeros(1, np.int32) for _ in range(3)]
         body = mj.mjv_select(self.model, self.data, context.vopt, _WIDTH / _HEIGHT, x, 1 - y,
                              context.scn, np.zeros(3), *ids)
@@ -398,7 +402,7 @@ class LiberoGoal:
                 cam.up * scale)
 
     def view(self):
-        eye, forward, right, up = self._basis()
+        eye, forward, right, up = self._viewport_basis if hasattr(self, "_viewport_basis") else self._basis()
         bodies = {name: self._body(name) for name in (self.base | self.extra)}
         return {"eye": eye.tolist(), "forward": forward.tolist(), "right": right.tolist(), "up": up.tolist(),
                 "centers": {name: self.data.xipos[body].tolist() for name, body in bodies.items()},
@@ -442,4 +446,5 @@ class LiberoGoal:
             viewport = self.env.sim.render(width=_WIDTH, height=_HEIGHT)[::-1]
         finally:
             flags[:] = saved
+        self._viewport_basis = self._basis()
         return (viewport, *self.images), self._trajectory(actions)

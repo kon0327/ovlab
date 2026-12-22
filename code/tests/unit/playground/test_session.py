@@ -342,6 +342,58 @@ def test_model_connection_respects_compatibility_and_saved_identity(tmp_path):
         app.command({"type": "model.select", "id": "tcp-8000"})
     summary = json.loads((app.records.root / "missions/m001/mission.json").read_text())
     assert summary["robot"] == "Mounted Panda" and summary["policy"]["checkpoint"] == "test-model"
+    app.command({"type": "robot.select", "name": "Mounted Panda"})
+    app.command({"type": "model.select", "id": "tcp-8000"})
+    app.sync_services([{"port": 8000, "container_id": "first"}])
+    assert app.bound_containers == {"tcp-8000": "first"}
+    app.sync_services([{"port": 8000, "container_id": "replacement"}])
+    assert app.identity["id"] == "physics" and "tcp-8000" not in app.models
+    app.command({"type": "model.connect", "project": "example", "port": 8000})
+    app.sync_services([{"port": 8000, "container_id": "replacement"}])
+    app.sync_services([])
+    assert not app.bound_containers and app.identity["id"] == "physics"
+
+
+def test_live_edit_invalidates_pending_and_buffered_predictions(tmp_path):
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        app = session(tmp_path)
+        app.worker = worker
+        app.simulator.scene = lambda: {"objects": [{"id": "block", "pose": [app.simulator.position, 0, 1]}]}
+        app.simulator.preview = lambda message: ("image", [10, 0, 1])
+        app.command({"type": "mission.start", "text": "move"})
+        update = {"type": "scene.update", "id": "block", "mission_id": app.state()["mission_id"]}
+        with pytest.raises(ValueError, match="Live mode"):
+            app.command(update)
+        app.command({"type": "live.set", "enabled": True})
+        assert not app.advance()
+        app.mission.pending[0].result(timeout=2)
+        app.command({"type": "pick", "id": "block", "mission_id": update["mission_id"]})
+        assert app.preview(update)[0] == "image"
+        app.command(update)
+        assert not app.advance() and app.simulator.position == 10
+        assert not app.advance()
+        app.mission.pending[0].result(timeout=2)
+        assert app.advance() and len(app.mission.remaining) == 7
+        app.command({"type": "mission.pause"})
+        app.command(update)
+        assert not len(app.mission.remaining)
+        assert app.state()["prediction"] is None
+        assert app.state()["live"]["interventions"] == 2
+        assert len(app.state()["snapshots"]) == 1
+        for op in ("robot.select", "scene.add", "scene.remove"):
+            with pytest.raises(ValueError):
+                app.command({"type": op})
+        app.command({"type": "mission.stop"})
+        assert app.simulator.position == 0
+        record = json.loads((app.records.root / "missions/m001/mission.json").read_text())
+        assert [event["step"] for event in record["scene_edits"]] == [0, 1]
+        assert "Live edits" in (app.records.reports / "m001.html").read_text()
+        assert record["metrics"]["instruction_changes"] == 0
+        with pytest.raises(ValueError, match="ended"):
+            app.command(update)
+        app.command({"type": "mission.start", "text": "again"})
+        with pytest.raises(ValueError):
+            app.command(update)
 
 
 def test_gizmo_selection_and_preview_are_edit_only(tmp_path):

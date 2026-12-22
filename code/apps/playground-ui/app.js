@@ -13,10 +13,13 @@ const slots = [[.18,.18],[.30,0],[.32,-.25],[.25,.36],[.30,-.42],[.37,.22],
 
 function send(type, fields = {}) {
   if (socket.readyState !== WebSocket.OPEN) return;
+  if (state?.mission_id && ["pick","scene.preview","scene.update"].includes(type)) {
+    fields = {...fields, mission_id:state.mission_id};
+  }
   if (type === "mission.start") {
     for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
   }
-  if (["scene.add", "scene.update", "scene.remove", "snapshot.restore", "robot.select", "robot.jog"].includes(type)) {
+  if (!state?.mission_id && ["scene.add", "scene.update", "scene.remove", "snapshot.restore", "robot.select", "robot.jog"].includes(type)) {
     $("busy").textContent = type === "robot.select" ? "Loading " + fields.name + "…" : "Applying scene…";
     $("busy").hidden = false;
     for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
@@ -74,25 +77,7 @@ function library() {
 
 function configure() {
   const physics = state.policy.id === "physics";
-  const panda = state.scene.robot === "Mounted Panda";
   $("robot").value = state.scene.robot;
-  $("model").replaceChildren(...state.models.map(item => {
-    const text = item.name + (item.id.startsWith("tcp-") ? " · " + item.id.slice(4) : "");
-    const option = new Option(text, item.id);
-    option.disabled = item.remote && !panda;
-    if (option.disabled) option.textContent += " (requires Panda)";
-    return option;
-  }));
-  if (state.can_connect && state.registered.length) {
-    const group = document.createElement("optgroup");
-    group.label = "Registered plugins";
-    group.disabled = !panda;
-    for (const id of state.registered) group.append(new Option(id + "…", "connect:" + id));
-    $("model").append(group);
-  }
-  $("model").value = state.policy.id;
-  $("attach").disabled = !panda || !state.can_connect;
-  $("attach").title = panda ? "Start or connect a local policy service" : "Choose Mounted Panda to connect a policy";
   $("start").textContent = physics ? "Run physics" : state.policy.remote ? "Run task" : "Run preview";
   $("checkpoint").textContent = physics
     ? "Physics only. Task text is recorded. Connect a model to follow instructions."
@@ -101,7 +86,7 @@ function configure() {
   if (state.policy.adaptation_suite && state.policy.adaptation_suite !== "LIBERO-Goal") {
     $("checkpoint").textContent += " · Cross-suite probe";
   }
-  if (!panda) $("checkpoint").textContent += " Model connections require Mounted Panda.";
+  if (state.scene.robot !== "Mounted Panda") $("checkpoint").textContent += " Model connections require Mounted Panda.";
 }
 
 function selectObject(id) {
@@ -237,12 +222,13 @@ function update(message) {
   const previous = state;
   state = message;
   const edit = state.phase === "EDIT";
+  if (drag && (previous?.mission_id !== state.mission_id || previous?.live_mode !== state.live_mode)) cancelDrag();
   if (state.view && !drag) {
     const {azimuth,elevation,distance} = state.view;
     camera = {azimuth,elevation,distance};
   }
   const paused = state.phase === "PAUSED";
-  if (edit && (first || previous.phase !== "EDIT")) {
+  if (edit || state.live_mode) {
     for (const id of ["rotateTool","heightField","ground","rotationFields"]) $(id).hidden = !state.view;
   }
   if (first) {
@@ -260,26 +246,24 @@ function update(message) {
   }
   if (first || previous.models.length !== state.models.length || previous.policy.id !== state.policy.id ||
       previous.scene.robot !== state.scene.robot) configure();
-  if (state.deploying) {
-    if (!$("endpoint").open) $("endpoint").showModal();
-    modelBusy(state.deploying);
-  } else if (modelPending) {
-    modelBusy("");
-    if ($("endpoint").open && !$("connectError").textContent && state.policy.remote) $("endpoint").close();
-  }
+  if (Array.isArray(state.services)) Connector.update(previous);
+  else if (first) error("Restart Playground to load the updated model connector.", true);
   const snapshotsKey = [state.snapshots.length, state.snapshot, state.phase].join("-");
   if (snapshotsKey !== lastSnapshot) {
     sceneControls();
     lastSnapshot = snapshotsKey;
-  } else if (state.selected !== previous?.selected) {
+  } else if (state.selected !== previous?.selected || state.live?.interventions !== previous?.live?.interventions) {
     selectObject(state.selected);
   }
   $("controls").disabled = $("speed").disabled = $("after").disabled = false;
+  $("robot").disabled = !edit;
+  $("liveMode").disabled = state.live_mode == null;
+  $("liveMode").checked = !!state.live_mode;
   for (const field of ["configuration","assets","editor","jog","snapshots","setup"]) $(field).disabled = !edit;
   updateVideo(previous);
   $("speed").value = state.speed;
   $("rate").textContent = state.phase === "RUNNING" ? state.step_hz.toFixed(1) + " steps/s" : "";
-  $("moveTool").disabled = $("rotateTool").disabled = !edit;
+  $("moveTool").disabled = $("rotateTool").disabled = !edit && !state.live_mode;
   updateTools();
   $("phase").textContent = $("phase").dataset.phase = state.phase;
   $("after").value = state.after_mission;
@@ -294,6 +278,9 @@ function update(message) {
   const metrics = state.live || state.last?.metrics;
   $("metricTitle").textContent = state.live ? "Live metrics" : metrics ? "Last run" : "Run metrics";
   $("steps").textContent = metrics ? metrics.steps + " / " + metrics.max_steps : "0";
+  $("stepProgress").max = metrics?.max_steps || 1;
+  $("stepProgress").value = metrics?.steps || 0;
+  if (typeof Fullscreen !== "undefined") Fullscreen.update();
   $("elapsed").textContent = (metrics?.duration_s || 0).toFixed(1) + " s";
   $("p50").textContent = ms(metrics?.latency_p50_ms);
   $("p95").textContent = ms(metrics?.latency_p95_ms);
@@ -324,20 +311,9 @@ socket.onmessage = event => {
       flushPreview();
       return;
     }
-    if (message.type === "model.catalog") {
-      recipes = message.rows;
-      $("recipe").replaceChildren(...recipes.map(row => new Option(
-        row.target.startsWith("plugin://") ? row.project + " · default" : row.target, row.target)));
-      const preferred = recipes.find(row => row.project === $("endpoint").dataset.project);
-      if (preferred) $("recipe").value = preferred.target;
-      showRecipe();
-      return;
-    }
-    if (message.type === "error" && $("endpoint").open) {
-      $("connectError").textContent = message.message;
-      $("modelProgress").textContent = "";
-    }
-    else if (message.type === "error") {
+    if (message.type === "resources") return Fullscreen.resources(message);
+    if (typeof Connector !== "undefined" && Connector.receive(message)) return;
+    if (message.type === "error") {
       previewOwner = null;
       cancelDrag();
       error(message.message);
@@ -360,7 +336,7 @@ socket.onclose = event => {
   $("connection").textContent = "Offline";
   $("connection").className = "";
   for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
-  $("after").disabled = $("speed").disabled = true;
+  $("after").disabled = $("speed").disabled = $("robot").disabled = $("liveMode").disabled = true;
   $("busy").hidden = true;
   error(event.reason || "Local session disconnected. Reload to reconnect.", true);
 };
@@ -372,123 +348,13 @@ function addAsset(asset) {
 }
 $("filter").oninput = () => { if (state) library(); };
 $("robot").onchange = () => send("robot.select", {name:$("robot").value});
-$("model").onchange = () => {
-  const id = $("model").value;
-  if (id.startsWith("connect:")) {
-    $("model").value = state.policy.id;
-    showEndpoint(id.slice(8));
-  } else send("model.select", {id});
+$("liveMode").onchange = () => {
+  if ($("liveMode").checked && tool === "orbit") tool = "move";
+  send("live.set",{enabled:$("liveMode").checked});
 };
 $("speed").onchange = () => send("engine.speed", {speed:$("speed").value});
-let recipes = [], launching = false, modelPending = false;
-const precisionName = value => value === "none" ? "Unquantized" : value;
-function modelBusy(message) {
-  modelPending = !!message;
-  $("modelProgress").textContent = message;
-  $("modelSetup").disabled = $("cancelConnect").disabled = $("connect").disabled = modelPending;
-}
-function showRecipe() {
-  if (!launching) return;
-  const row = recipes.find(item => item.target === $("recipe").value);
-  $("modelProgress").textContent = "";
-  $("connectError").textContent = row?.error || (row ? "" : "No deployment YAML found in configs/deploy/.");
-  const blocked = !row || !!row.error;
-  $("portNotice").hidden = true;
-  $("policyPort").readOnly = false;
-  $("connect").textContent = "Start & connect";
-  $("connect").disabled = $("weights").hidden = $("launchOptions").hidden = $("precisionField").hidden = blocked;
-  $("policyPort").disabled = blocked;
-  if (blocked) return;
-  const active = row.running;
-  $("precision").replaceChildren(...row.precisions.map(q => new Option(precisionName(q), q)));
-  $("precision").value = active?.quantization || row.quantization;
-  $("precision").disabled = !!active || row.precisions.length === 1;
-  $("policyPort").value = active?.port || row.alternative || row.port;
-  $("useRunning").hidden = true;
-  if (active) {
-    $("portNotice").hidden = false;
-    $("portHint").textContent = active.id + " is running on port " + active.port + " · " +
-      precisionName(active.quantization) + ". Stop it before changing its settings.";
-    $("policyPort").readOnly = true;
-    $("connect").textContent = "Verify & connect";
-  } else if (row.alternative) {
-    const service = row.occupied_by;
-    const owner = service ? " by " + service.id + " (" + precisionName(service.quantization) + ")" : "";
-    $("portNotice").hidden = false;
-    $("portHint").textContent = "Port " + row.port + " is in use" + owner +
-      ". Port " + row.alternative + " is available for a separate model.";
-    const existing = service && recipes.find(r => r.running?.id === service.id && r.project === row.project);
-    if (existing) {
-      $("useRunning").hidden = false;
-      $("useRunning").textContent = "Use running " + precisionName(service.quantization) + " service";
-      $("useRunning").onclick = () => {
-        $("recipe").value = existing.target;
-        showRecipe();
-      };
-    }
-  }
-  $("weightRepo").textContent = row.repo;
-  $("weightSource").textContent = [row.source, row.bytes && (row.bytes / 1e9).toFixed(1) + " GB",
-    row.revision.length === 40 ? row.revision.slice(0, 10) : row.revision].filter(Boolean).join(" · ");
-  $("weightSource").title = row.revision;
-  $("weightSuite").textContent = row.suite && row.suite !== "LIBERO-Goal"
-    ? "Tuned for " + row.suite + ". This scene uses LIBERO-Goal." : "";
-  $("downloads").checked = false;
-  for (const option of $("launchOptions").querySelectorAll("label")) option.hidden = !!active;
-  $("downloads").disabled = !!active || row.offline;
-  $("buildImage").checked = false;
-  $("buildImage").disabled = !!active || !row.build;
-  $("serviceInfo").textContent = "The model stays running after Playground closes. Stop with ./ovlab deploy stop " + row.id;
-  $("serviceInfo").title = row.image;
-}
-function modelMode(local) {
-  const row = recipes.find(item => item.target === $("recipe").value);
-  if (!local && row) $("policyPort").value = row.running?.port || row.port || 8000;
-  launching = local;
-  $("launchMode").setAttribute("aria-pressed", local);
-  $("attachMode").setAttribute("aria-pressed", !local);
-  $("launchSettings").hidden = $("launchOptions").hidden = !local;
-  $("registered").hidden = local;
-  $("connectError").textContent = "";
-  $("portNotice").hidden = true;
-  $("policyPort").readOnly = false;
-  $("policyPort").disabled = false;
-  $("connect").textContent = local ? "Start & connect" : "Connect";
-  $("connect").disabled = local;
-  $("modelProgress").textContent = "";
-  if (local) {
-    if (recipes.length) showRecipe();
-    else {
-      $("recipe").replaceChildren(new Option("Reading deployment YAML…", ""));
-      $("weights").hidden = $("precisionField").hidden = $("launchOptions").hidden = true;
-      send("model.catalog");
-    }
-  }
-}
-function showEndpoint(project) {
-  recipes = [];
-  $("endpoint").dataset.project = project;
-  $("connectTitle").textContent = "Connect a model";
-  $("registered").textContent = "Enter the port of a running " + (project || "OVLAB") + " policy service on this computer.";
-  $("modelModes").hidden = !state.can_deploy;
-  modelMode(state.can_deploy);
-  $("endpoint").showModal();
-}
-$("launchMode").onclick = () => modelMode(true);
-$("attachMode").onclick = () => modelMode(false);
-$("recipe").onchange = showRecipe;
-$("attach").onclick = () => showEndpoint("");
-$("endpoint").oncancel = event => { if (modelPending) event.preventDefault(); };
-$("cancelConnect").onclick = () => $("endpoint").close();
-$("connect").onclick = () => {
-  if (!$("policyPort").reportValidity()) return;
-  $("connectError").textContent = "";
-  const port = $("policyPort").valueAsNumber;
-  modelBusy(launching ? "Checking deployment settings…" : "Connecting…");
-  if (launching) send("model.launch", {port, target:$("recipe").value, quantization:$("precision").value,
-    download:$("downloads").checked, build:$("buildImage").checked});
-  else send("model.connect", {port, project:$("endpoint").dataset.project || null});
-};
+if (typeof Connector !== "undefined") Connector.init();
+if (typeof Fullscreen !== "undefined") Fullscreen.init();
 for (const button of $("jog").children) {
   button.onclick = () => send("robot.jog", {axis:Number(button.dataset.axis), direction:Number(button.dataset.direction)});
 }
@@ -506,17 +372,17 @@ function drawGizmo(position, warning) {
   info.textContent = warning || drag?.hint || label(selected);
 }
 function updateTools() {
-  const mode = state?.phase === "EDIT" ? tool : "orbit";
+  const mode = state?.phase === "EDIT" || state?.live_mode ? tool : "orbit";
   for (const name of ["move","rotate","orbit"]) $(name+"Tool").setAttribute("aria-pressed",String(name === mode));
   $("stage").classList.toggle("orbit", mode === "orbit");
   $("hint").textContent = mode === "orbit" ? "Drag to orbit · Scroll to zoom"
     : !selected || !state.view ? "Select an object · Drag background to orbit · Scroll to zoom"
     : mode === "rotate" ? "Drag a ring to rotate · Shift snaps to 15° · W to move"
     : "Drag arrows or center · Shift snaps to 1 cm · E to rotate";
-  drawGizmo();
+  if (!drag?.hint) drawGizmo();
 }
 function chooseTool(name) {
-  if (drag || state?.phase !== "EDIT") return;
+  if (drag || (state?.phase !== "EDIT" && !state?.live_mode)) return;
   tool = name;
   updateTools();
 }
@@ -614,7 +480,8 @@ stage.onpointerdown = e => {
   stage.setPointerCapture(e.pointerId);
   const start = point(e);
   drag = {start, end:start, camera:{...camera}, pointer:e.pointerId, handle,
-          object:handle ? selected : null, waiting:!handle && state.phase === "EDIT" && tool !== "orbit", last:0};
+          object:handle ? selected : null, waiting:!handle && (state.phase === "EDIT" || state.live_mode) && tool !== "orbit",
+          view:state.view, item:handle ? selectedItem() : null, last:0};
   if (handle && handle !== "xy") $("axis").value = handle.toUpperCase();
   if (drag.waiting) send("pick", start);
 };
@@ -640,7 +507,8 @@ function applyDrag(final) {
       if (final) send("scene.update", {id:drag.object, u:drag.end.x, v:drag.end.y});
       return;
     }
-    const {command,hint} = Gizmo.transform(state.view,selectedItem(),drag.handle || "xy",tool === "rotate",
+    drag.item ||= selectedItem();
+    const {command,hint} = Gizmo.transform(drag.view,drag.item,drag.handle || "xy",tool === "rotate",
                                            drag.start,drag.end,drag.snap);
     if (final) send("scene.update",command);
     else {
