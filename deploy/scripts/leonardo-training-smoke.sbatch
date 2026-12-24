@@ -15,4 +15,5 @@ sha256sum --quiet -c source.sha256
 module load python/3.11.7
 export PYTHONPATH="$source_root/benchctl:$source_root/core:$source_root/execution-sdk:$source_root/policy-sdk"
 export PYTHONDONTWRITEBYTECODE=1
-exec python "$source_root/leonardo-training-smoke.py" launch "$phase" "$image" "$sha256" "$source_root/../evidence"
+exec python "$source_root/leonardo-training-smoke.py" launch "$phase" "$image" "$sha256" "$source_root/../evidence" \
+    --world-size "${4:-2}"

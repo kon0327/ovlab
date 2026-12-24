@@ -91,6 +91,62 @@ assemblies reproduced all 304 canonical NPY files byte for byte. The largest
 time savings occurred during temporary publication. Final assembly still
 writes the canonical files individually. No new episodes were executed.
 
+## Leonardo Slurm regression, 2026-12-24
+
+These Booster debug jobs used OVLAB packages from `a9f67fe`, read-only
+SIFs and checkpoint mounts, and a private scratch directory. Each allocation
+used one node. The two recovery tests moved to a different node between jobs.
+
+| Slurm jobs | Nodes | Result |
+| --- | --- | --- |
+| `280141` → `280142` | `lrdn0828` | Two A100s, two distinct UUIDs, conflicting lease rejected, DDP recovery passed |
+| `280286` → `280291` | `lrdn0022` | Slurm warning, pause and automatic workflow recovery without GPUs |
+| `280304` | `lrdn0983` | Two BF16 OpenVLA services and two LIBERO workers, 4 episodes in 156 seconds |
+| `280411` → `280419` | `lrdn0948` → `lrdn1362` | Four A100s per job, DDP recovery passed |
+| `280518` → `280521` | `lrdn1038` → `lrdn1781` | Two A100s per job, default DDP launcher retested |
+
+### DDP and workflow recovery
+
+The last two pairs used the same updated [smoke launcher](../deploy/scripts/leonardo-training-smoke.py)
+and source manifest SHA-256 `bc8de279ae925fe793d9b37fd282452544af7d893402de249df4d80e9222c24e`.
+Each pair compared eight uninterrupted steps with a rank-zero SIGUSR1
+after step four followed by an `afterok` allocation. For each world size,
+the metric streams matched byte for byte, including sample order, losses,
+warmup, cosine decay, group norms, clipping and weight digests.
+Independent checks of the step-six checkpoints matched model and AdamW
+tensors, Python and CUDA RNG state on every rank, step and data cursor.
+The comparison used decoded state because the serialized files can differ.
+
+Both two-rank tests reproduced the December 16 digests below. The four-rank
+metrics SHA-256 was `7aecf49a7c1b18e78cdd253aa633ef5c609fcd05bbd4ddf1e8d38a3d804f6a57`
+and the final weight digest was `f9661696603de6e1472c57a39168c38918126dd31fd0fe1dc18db9f792891745`.
+This exercises synthetic training with one process per GPU.
+
+The CPU example used two loopback services and the December 16 warning
+settings. Slurm delivered the actual batch SIGUSR1 before the first episode.
+OVLAB recorded `workflow_paused` and Slurm reported `FAILED 75:0` as expected.
+The pre-submitted `afterany` segment completed the same experiment and
+published seven SVG figures without Matplotlib. Verification covered 57
+files and three episodes. All eight other jobs exited zero.
+
+### OpenVLA and LIBERO
+
+The site launcher used the two inference SIFs listed below with source
+mounts for OpenVLA `b93371f`, support `3516e92` and LIBERO `195db49`.
+The native Slurm workflow used two GPUs, two workers, packed storage and
+one episode per unit. With no fixed EGL override, each worker rendered on
+the A100 selected for its policy. Each completed two episodes.
+`ovlab run --verify` verified 630 files. The SHA-256 of `integrity.json`
+was `375cbf1a5d502f2d7d11ca338a5f4658e793665a3e8e1b363d3af5a2e4d49c95`.
+
+The four 16-action episodes used LIBERO-10 tasks 0 and 1, two resets each
+and base seed 42. All reached the configured limit. Matching by task, reset,
+seed and array field within each trace, all 592 NPY payloads matched the
+corresponding prefixes of BF16 job `92568`. File numbering depends on episode
+length. Local offline assembly from the four packed units reproduced all
+592 arrays without policy services. This test measures reproducibility at
+a short horizon and does not estimate task success.
+
 ## Leonardo orchestration checks
 
 These debug jobs on 2026-12-16 used OVLAB `f49910f` in a private scratch directory on
@@ -482,6 +538,10 @@ sbatch --account="$account" --partition=boost_usr_prod --qos=boost_qos_dbg \
   --dependency="afterok:${job%%;*}" --kill-on-invalid-dep=yes \
   leonardo-training-smoke.sbatch finish "$image" "$digest"
 ```
+
+For four ranks, add `--gres=gpu:4 --cpus-per-task=12 --mem=48G` to **both**
+`sbatch` commands and pass `4` after `"$digest"` in both script invocations.
+Use a fresh evidence directory for each pair. The default is two ranks.
 
 ## Karolina two-GPU training smoke
 
