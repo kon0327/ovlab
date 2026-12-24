@@ -52,6 +52,39 @@ collection. OVLAB does not ship a matrix of historical research presets.
 The generic `ovlab train ablate` commands still accept an explicitly selected
 user suite; `ovlab train ablate --help` describes the commands.
 
+## Deterministic PyTorch training
+
+The local OpenVLA reference and QuIC trainers support this profile patch.
+
+```yaml
+training:
+  seed: 42
+  determinism: strict
+  attention_backend: eager
+```
+
+`attention_backend` selects the language model implementation. The separate
+`determinism` option also restricts scaled dot product attention in other
+parts of the model, including vision layers. The [Leonardo experiment](docs/HPC_EXECUTION.md#openvla-7b-lora-training-on-leonardo-2026-12-24)
+found different updates before a pause when attention kernels were selected
+automatically. The shared trainer's `sdpa-math` attention mode also requests
+strict execution. Otherwise omitting `determinism` keeps the worker defaults.
+
+Strict workers start with `CUBLAS_WORKSPACE_CONFIG=:4096:8`, require
+deterministic PyTorch algorithms and math SDPA, disable cuDNN benchmarking
+and TF32, and select deterministic cuDNN algorithms. Unsupported operations
+can fail. Math attention can increase memory use. Compare restarts with
+the same image, accelerator type, rank count, data order and batch layout.
+The numerical policy participates in the scientific plan identity. The
+indexed recovery adapter also checks active numerical settings at restore.
+
+To support this option in another trainer, use
+`ovlab_policy_sdk.training_determinism`. Include `determinism_contract(training)`
+in the plan if present. Pass `determinism_environment(training)` to the
+launcher before CUDA initialization. Wrap model construction, recovery,
+forward, backward, validation and export in `with torch_determinism(training):`
+inside each isolated worker. The trainer controls RNG seeding and restore.
+
 ## Periodic recovery
 
 A resumable trainer can save a private training state at optimizer step

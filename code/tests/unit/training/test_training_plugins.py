@@ -385,6 +385,7 @@ def test_planner_keeps_its_registry_after_profile_loading_scope_ends(tmp_path):
 
 
 def test_training_profile_discovery_lists_explicit_plugin_templates_and_complete_user_overrides(tmp_path):
+    from helpers.extension_projects import project_root
     from helpers.training_profiles import make_repository, training_document
     from ovlab_benchctl.application import OvlabApplication
     from ovlab_benchctl.strict_yaml import dumps
@@ -398,8 +399,15 @@ def test_training_profile_discovery_lists_explicit_plugin_templates_and_complete
     generated.write_text('invalid internal materialization')
     result = OvlabApplication(root, environment={}).train_profiles()
     rows = {item['reference']: item for item in result['profiles']}
-    assert set(rows) == {'plugin://openvla/train/default.yaml', 'plugin://openvla-quic/train/default.yaml',
-                         'configs/train/own.yaml'}
+    # Plugin revisions can ship additional recipes alongside the two defaults.
+    # Verify the full inventory, including recipes that require user overrides.
+    expected = {'configs/train/own.yaml'}
+    for project in ('openvla', 'openvla-quic'):
+        configs = project_root(project) / 'configs'
+        expected.update(f'plugin://{project}/{path.relative_to(configs).as_posix()}'
+                        for path in (configs / 'train').rglob('*')
+                        if path.is_file() and path.suffix in {'.yaml', '.yml', '.json'})
+    assert set(rows) == expected
     for reference in ('plugin://openvla/train/default.yaml','plugin://openvla-quic/train/default.yaml'):
         assert rows[reference]['template'] is True
         assert rows[reference]['complete'] is False and rows[reference]['valid'] is None
