@@ -9,12 +9,28 @@ from multiprocessing.connection import wait
 import os
 from pathlib import Path
 import signal
+import stat
 import sys
 from tempfile import TemporaryDirectory
 
 from .training_errors import TrainingRuntimeError
 from .training_resume import TrainingPaused, TrainingRecovery
 from .training_support import TrainingRunContext
+
+
+_COMPLETED = 1
+_PAUSED = 2
+
+
+def _result_version(path: Path):
+    """A previous segment may have published a result before a peer failed."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise TrainingRuntimeError("distributed trainer result must be a regular file")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _relay(outputs, source):
@@ -29,16 +45,18 @@ def _relay(outputs, source):
 
 
 @contextmanager
-def _worker_output(spawn):
+def _worker_output(spawn, world_size):
     # The parent owns any console tee, log files and redirect_stdout contexts.
-    # Native warnings also go through these two POSIX pipes, independently
-    # of the pause channel. No parent stream is pickled or reopened by ranks.
+    # Give each rank its own pipes so concurrent native writes cannot inject
+    # bytes in the middle of another rank's UTF-8 character.
     with ExitStack() as stack:
-        outputs, writers = {}, []
-        for stream in (sys.stdout, sys.stderr):
-            source, sink = spawn.Pipe(duplex=False)
-            outputs[stack.enter_context(source)] = stream, codecs.getincrementaldecoder("utf-8")(errors="replace")
-            writers.append(stack.enter_context(sink))
+        outputs, writers = {}, {}
+        decoder = codecs.getincrementaldecoder("utf-8")
+        for rank in range(world_size):
+            for fd, stream in enumerate((sys.stdout, sys.stderr), start=1):
+                source, sink = spawn.Pipe(duplex=False)
+                outputs[stack.enter_context(source)] = stream, decoder(errors="replace")
+                writers[rank, fd] = stack.enter_context(sink)
         try:
             yield writers, outputs
         finally:
@@ -48,12 +66,13 @@ def _worker_output(spawn):
                     _relay(outputs, source)
 
 
-def _worker(rank, size, backend, trainer, context, rendezvous, options, channel, writers):
+def _worker(rank, size, backend, trainer, context, rendezvous, options, channel, writers, outcomes):
     # Reconfigure before replacing a potentially seekable Slurm log with a pipe.
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     sys.stderr.reconfigure(encoding="utf-8", line_buffering=True)
-    for fd, sink in enumerate(writers, start=1):
-        os.dup2(sink.fileno(), fd)
+    for (owner, fd), sink in writers.items():
+        if owner == rank:
+            os.dup2(sink.fileno(), fd)
         sink.close()
 
     import torch
@@ -82,13 +101,13 @@ def _worker(rank, size, backend, trainer, context, rendezvous, options, channel,
         try:
             trainer(context.plan, context)
         except TrainingPaused:
-            if rank == 0:
-                channel.send("paused")
-                # Do not let the parent finish join() before seeing the pause.
-                channel.recv()
+            outcome = _PAUSED
+        else:
+            outcome = _COMPLETED
     finally:
         dist.destroy_process_group()
         channel.close()
+    outcomes[rank] = outcome
 
 
 def spawn_training(trainer, context: TrainingRunContext, world_size: int, *, backend="nccl"):
@@ -118,16 +137,20 @@ def spawn_training(trainer, context: TrainingRunContext, world_size: int, *, bac
                        every_minutes=None if recovery.every_seconds is None else recovery.every_seconds / 60)
     # No parent CUDA object, digest, lock descriptor or pause callback crosses spawn.
     child = TrainingRunContext(context.run_id, context.root, context.plan)
+    result_path = context.root / "result.json"
+    previous_result = _result_version(result_path)
     spawn = mp.get_context("spawn")
+    # A worker may exit with code zero without returning from the trainer.
+    # Each rank owns one byte, read by the host only after joining all ranks.
+    outcomes = spawn.RawArray("b", world_size)
     parent_channel, child_channel = spawn.Pipe()
-    paused = False
     with (TemporaryDirectory(prefix="ovlab-ddp-") as directory, parent_channel, child_channel,
-          _worker_output(spawn) as (writers, outputs)):
+          _worker_output(spawn, world_size) as (writers, outputs)):
         rendezvous = (Path(directory) / "store").as_uri()
-        workers = mp.spawn(_worker, args=(world_size, backend, trainer, child, rendezvous, options, child_channel, writers),
-                           nprocs=world_size, join=False)
+        args = world_size, backend, trainer, child, rendezvous, options, child_channel, writers, outcomes
+        workers = mp.spawn(_worker, args=args, nprocs=world_size, join=False)
         child_channel.close()
-        for sink in writers:
+        for sink in writers.values():
             sink.close()
         control = [parent_channel]
         try:
@@ -141,13 +164,9 @@ def spawn_training(trainer, context: TrainingRunContext, world_size: int, *, bac
                     except EOFError:
                         control.clear()
                         continue
-                    if message == "poll":
-                        parent_channel.send(recovery.poll_stop())
-                    elif message == "paused":
-                        paused = True
-                        parent_channel.send(True)
-                    else:
+                    if message != "poll" or recovery is None:
                         raise TrainingRuntimeError("unexpected child training status")
+                    parent_channel.send(recovery.poll_stop())
         except BaseException:
             for process in workers.processes:
                 if process.is_alive():
@@ -155,13 +174,24 @@ def spawn_training(trainer, context: TrainingRunContext, world_size: int, *, bac
             for process in workers.processes:
                 process.join()
             raise
-    if paused:
+    for rank, outcome in enumerate(outcomes):
+        if not outcome:
+            raise TrainingRuntimeError(f"distributed rank {rank} exited without completing training")
+    if len(set(outcomes)) != 1:
+        raise TrainingRuntimeError("distributed ranks disagree about pausing training")
+    if outcomes[0] == _PAUSED:
         previous = recovery.point.step if recovery is not None and recovery.point is not None else 0
         if recovery is None or recovery.restore() is None or recovery.point.step <= previous:
             raise TrainingRuntimeError("distributed pause did not commit a recovery point")
         recovery.request_stop()
         raise TrainingPaused(f"saved distributed training at step {recovery.point.step}")
-    result = json.loads((context.root / "result.json").read_text(encoding="utf-8"))
-    if result.get("status") != "checkpointing" or result.get("run_id") != context.run_id:
+    current_result = _result_version(result_path)
+    if current_result is None or current_result == previous_result:
+        raise TrainingRuntimeError("distributed trainer did not publish a new result")
+    try:
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise TrainingRuntimeError(f"cannot read distributed trainer result: {exc}") from exc
+    if not isinstance(result, dict) or result.get("status") != "checkpointing" or result.get("run_id") != context.run_id:
         raise TrainingRuntimeError("distributed trainer did not publish its checkpointing result")
     return result

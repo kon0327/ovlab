@@ -58,6 +58,37 @@ def test_rejects_external_world_before_starting_any_children(tmp_path, monkeypat
         spawn_training(_trainer, TrainingRunContext("test", tmp_path, {}), 2)
 
 
+def _incomplete_trainer(plan, context):
+    import torch.distributed as dist
+
+    if dist.get_rank() == 0:
+        if plan["mode"] != "stale":
+            result = dict(status="checkpointing", run_id=context.run_id)
+            (context.root / "result.json").write_text(json.dumps(result))
+    elif plan["mode"] == "exit":
+        raise SystemExit(0)
+    elif plan["mode"] == "pause":
+        raise TrainingPaused("only one rank paused")
+
+
+@pytest.mark.parametrize(("mode", "error"), [
+    ("exit", "rank 1.*without"),
+    ("pause", "disagree"),
+    ("stale", "did not publish"),
+])
+def test_spawn_requires_all_ranks_and_a_fresh_result(tmp_path, monkeypatch, mode, error):
+    torch = pytest.importorskip("torch")
+    if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
+        pytest.skip("requires the PyTorch Gloo backend")
+    monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo")
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
+    context = TrainingRunContext("test", tmp_path, {"mode": mode})
+    if mode == "stale":
+        (tmp_path / "result.json").write_text(json.dumps(dict(status="checkpointing", run_id=context.run_id)))
+    with pytest.raises(TrainingRuntimeError, match=error):
+        spawn_training(_incomplete_trainer, context, 2, backend="gloo")
+
+
 def _logging_trainer(plan, context):
     import torch.distributed as dist
 
@@ -66,7 +97,15 @@ def _logging_trainer(plan, context):
     print(f"warning rank {rank}", file=sys.stderr)
     os.write(2, f"native rank {rank}\n".encode())
     dist.barrier()
+    # One native writer splits a UTF-8 character around another rank's output.
     if rank == 0:
+        os.write(2, "ž".encode()[:1])
+    dist.barrier()
+    if rank == 1:
+        os.write(2, b"interleaved\n")
+    dist.barrier()
+    if rank == 0:
+        os.write(2, "žluťoučký\n".encode()[1:])
         # Larger than pipe capacity, with UTF-8 crossing read boundaries.
         print("žluťoučký" * 16000, end="", flush=True)
         if plan["fail"]:
@@ -107,4 +146,6 @@ def test_spawn_relays_all_ranks_to_worker_console_and_run_logs(tmp_path, monkeyp
             assert stderr.count(marker) == captured.err.count(marker) == 1
             assert marker not in stdout
     assert "žluťoučký" * 16000 in stdout
+    for marker in ("interleaved", "žluťoučký"):
+        assert stderr.count(marker) == captured.err.count(marker) == 1
     assert stdout == captured.out
