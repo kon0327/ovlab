@@ -124,6 +124,10 @@ class ComposeDeployment(EvaluationPreparation):
                                           self.repository_root, self.environment, mounts)
         from .execution_backend import negotiate_policy
         negotiate_policy(self._execution_binding(plan), policy_needs)
+        if policy_needs.temporary_exec:
+            # JIT launchers require an executable private filesystem in the policy worker only.
+            policy["tmpfs"] = [row.replace("rw,noexec,", "rw,exec,") if row.startswith("/tmp:") else row
+                               for row in policy["tmpfs"]]
         if set(policy_needs.environment) & set(policy["environment"]):
             raise EvaluationDeploymentError("policy environment overlaps OVLAB-owned runtime configuration")
         policy["environment"].update({k: v.replace("$", "$$") for k, v in policy_needs.environment.items()})

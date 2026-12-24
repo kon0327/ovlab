@@ -264,9 +264,8 @@ def decode_layer(tensors, name, shape, group, *, awq):
     return packed, scales, zeros, channel_scale
 
 
-def apply(model, tensors, record, *, targets, method, group):
-    """Apply a verified payload to a compatible merged base using dense weights."""
-    import torch
+def verified_layers(model, tensors, record, *, targets, method, group):
+    """Verify every target, bias and payload before allowing any weight replacement."""
     layouts = _layouts(record)
     if record["method"] != method or record["group"] != group:
         raise ValueError("asymmetric artifact differs from the selected format or settings")
@@ -296,6 +295,14 @@ def apply(model, tensors, record, *, targets, method, group):
         decoded[name] = decode_layer(tensors, name, weight.shape, group, awq=layout.awq)
     if set(tensors) != expected_keys:
         raise ValueError("asymmetric artifact contains unexpected weight tensors")
+    return decoded, dtypes, version
+
+
+def apply(model, tensors, record, *, targets, method, group):
+    """Apply a verified payload to a compatible merged base using dense weights."""
+    import torch
+
+    decoded, dtypes, version = verified_layers(model, tensors, record, targets=targets, method=method, group=group)
     for name, payload in decoded.items():
         weight = model.get_submodule(name).weight
         packed, scales, zeros, channel_scale = (None if item is None else item.to(weight.device) for item in payload)
@@ -303,5 +310,5 @@ def apply(model, tensors, record, *, targets, method, group):
         with torch.no_grad():
             weight.copy_(dequantize(codes, scales, zeros, group, channel_scale).to(weight.dtype))
     load_format = "dequantized_bf16" if dtypes == {torch.bfloat16} else "dequantized_dense"
-    return {"format": FORMAT, "method": method, "layers": len(layers), "load_format": load_format,
+    return {"format": FORMAT, "method": method, "layers": len(decoded), "load_format": load_format,
             "merged_identity": version}

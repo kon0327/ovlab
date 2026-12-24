@@ -83,3 +83,13 @@ def test_compose_rejects_benchmark_mount_over_image_proof(monkeypatch, tmp_path)
     with pytest.raises(ConfigCompatibilityError, match="reserved"):
         owner.service_spec(SimpleNamespace())
 
+
+
+def test_compose_respects_private_executable_tmp_only_for_requested_policy(monkeypatch):
+    owner = deployment(monkeypatch)
+    plan = SimpleNamespace()
+    assert "noexec" in owner.service_spec(plan)["services"]["policy-example"]["tmpfs"][0]
+    owner._plugin(plan).implementation.execution_requirements = lambda *args: RuntimeRequirements(temporary_exec=True)
+    services = owner.service_spec(plan)["services"]
+    assert ":rw,exec,nosuid,nodev," in services["policy-example"]["tmpfs"][0]
+    assert "noexec" in services["benchmark-example"]["tmpfs"][0]
