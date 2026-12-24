@@ -1,7 +1,7 @@
 """Build and retain a policy-only Docker service, independently of evaluation."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -123,19 +123,41 @@ class ModelDeployment:
         )
 
     @with_registry
-    def _runtime_mounts(self, plan, *, check_files=False):
+    def _runtime_requirements(self, plan, *, check_files=False):
+        from .execution_backend import negotiate_policy
+        from .execution_bindings import policy_requirements
         from .policy_plugins import plugin_for_type, call_plugin
         from .plugin_mounts import validate_runtime_mounts
         builder = ConfigBundleBuilder(self.repository_root)
         document = builder.load_component(plan.target.removeprefix("configs/"), "deployment")
         policy = builder.load_component(document["components"]["policy"], "policy")
         policy["settings"]["runtime"]["quantization"] = plan.quantization
-        mounts = call_plugin(plugin_for_type(policy["type"], self.repository_root, provider=policy.get("provider")), "runtime_mounts",
-                             policy, self.repository_root, self.environment)
-        return validate_runtime_mounts(mounts, check_files=check_files)
+        if plan.policy_input_shape is not None:
+            policy["settings"]["input"]["shape"] = list(plan.policy_input_shape)
+        plugin = plugin_for_type(policy["type"], self.repository_root, provider=policy.get("provider"))
+        legacy = validate_runtime_mounts(call_plugin(plugin, "runtime_mounts", policy, self.repository_root, self.environment))
+        needs = policy_requirements(plugin, policy, self.repository_root, self.environment, legacy)
+        negotiate_policy({"engine": "docker", "endpoint": {
+            "transport": "tcp", "host": "0.0.0.0", "port": plan.container_port,
+        }}, needs)
+        if needs.gpu and plan.gpu is None:
+            raise ConfigCompatibilityError("deployment disables the GPU required by this policy")
+        if any(not mount.read_only for mount in needs.mounts):
+            raise ConfigCompatibilityError("persistent policy mounts must be read-only")
+        validated = validate_runtime_mounts([
+            {"source": mount.source, "target": mount.target, "required_files": list(mount.required_files)}
+            for mount in needs.mounts
+        ], check_files=check_files)
+        mounts = tuple(replace(mount, source=row["source"]) for mount, row in zip(needs.mounts, validated))
+        bindings = {row["environment"]: row["target"] for row in legacy if row.get("environment")}
+        if bindings.keys() & needs.environment.keys():
+            raise ConfigCompatibilityError("policy environment overlaps a mount binding")
+        return replace(needs, mounts=mounts, environment={**bindings, **needs.environment})
 
-    def _command(self, plan, checkpoint=None, *, mounts=None, image_id=None):
+    def _command(self, plan, checkpoint=None, *, requirements=None, image_id=None):
         from .plugin_mounts import docker_bind
+        needs = requirements if requirements is not None else self._runtime_requirements(plan)
+        tmp_exec = "exec" if needs.temporary_exec else "noexec"
         checkpoint_id = checkpoint.spec.resource_id if checkpoint else "<checkpoint-id>"
         checkpoint_path = str(checkpoint.host_path) if checkpoint else "<resolved-checkpoint-path>"
         state = Path(plan.state_directory)
@@ -145,7 +167,7 @@ class ModelDeployment:
             "--label", "ovlab.managed=model-deployment", "--label", f"ovlab.config-hash={plan.config_hash}",
             "--read-only", "--user", "10001:10001", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges:true", "--restart", plan.restart,
-            "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700",
+            "--tmpfs", f"/tmp:rw,{tmp_exec},nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700",
             "--mount", docker_bind(state / "configs", "/opt/ovlab/configs"),
             "--mount", docker_bind(checkpoint_path, f"/checkpoints/resolved/{checkpoint_id}"),
             "--health-cmd", f"ovlab _worker health --host 127.0.0.1 --port {port} --json",
@@ -154,12 +176,14 @@ class ModelDeployment:
         ]
         if self.managed_by:
             command += ["--label", f"ovlab.owner={self.managed_by}"]
-        if plan.gpu is not None:
+        if needs.gpu:
             command += ["--gpus", plan.gpu]
         if plan.port is not None:
             command += ["--publish", f"{plan.host}:{plan.port}:{plan.container_port}"]
         env = {
             "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HOME": "/tmp/huggingface",
+            "HF_HUB_CACHE": "/tmp/huggingface/hub",
+            "NVIDIA_DRIVER_CAPABILITIES": "compute,utility",
             "HF_MODULES_CACHE": "/tmp/transformers-modules", "OVLAB_CONFIG_BUNDLE_SHA256": plan.bundle_sha256,
             "OVLAB_RESOLVED_CHECKPOINT_ID": checkpoint_id,
             "OVLAB_RESOLVED_CHECKPOINT_CONTAINER_PATH": f"/checkpoints/resolved/{checkpoint_id}",
@@ -167,13 +191,15 @@ class ModelDeployment:
         if checkpoint:
             env.update(OVLAB_CHECKPOINT_REVISION=checkpoint.spec.revision,
                        OVLAB_CHECKPOINT_SHA256=checkpoint.spec.expected_sha256)
-        from .plugin_mounts import docker_bind
-        mounts = self._runtime_mounts(plan) if mounts is None else mounts
-        for mount in mounts:
-            command += ["--mount", docker_bind(mount["source"], mount["target"])]
-            if mount.get("environment"): env[mount["environment"]] = mount["target"]
+        for mount in needs.mounts:
+            command += ["--mount", docker_bind(mount.source, mount.target)]
         env["OVLAB_EXTENSION_REGISTRY"] = "/opt/ovlab/configs/extensions/registry.json"
         env["OVLAB_LOCAL_PROFILE"] = "/opt/ovlab/configs/plugins/runtime-profile.yaml"
+        if env.keys() & needs.environment.keys():
+            raise ConfigCompatibilityError("policy environment overlaps OVLAB-owned runtime configuration")
+        if not needs.gpu:
+            del env["NVIDIA_DRIVER_CAPABILITIES"]
+        env.update(needs.environment)
         for key, value in env.items():
             command += ["--env", f"{key}={value}"]
         relative = ConfigBundleBuilder(self.repository_root).references.portable(plan.target)
@@ -252,7 +278,7 @@ class ModelDeployment:
     def _start(self, plan, build_command):
         if self._container(plan.container_name, required=False) is not None:
             raise ConfigCompatibilityError(f"deployment {plan.deployment_id} already exists; stop it before redeploying")
-        mounts = self._runtime_mounts(plan, check_files=True)
+        requirements = self._runtime_requirements(plan, check_files=True)
         if plan.build:
             self.progress(f"Building {plan.image}…")
             self._checked(build_command, capture=False)
@@ -292,7 +318,7 @@ class ModelDeployment:
         try:
             loading = f"Loading {plan.deployment_id} on port {plan.port}…"
             self.progress(loading)
-            command = self._command(plan, checkpoint, mounts=mounts, image_id=image["Id"])
+            command = self._command(plan, checkpoint, requirements=requirements, image_id=image["Id"])
             command[3:3] = ["--label", f"ovlab.start-id={attempt}"]
             result = self._exec(command)
             if result.returncode:
