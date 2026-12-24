@@ -103,3 +103,63 @@ Celkem prošlo 316 lokálních testů tréninku, workflow, checkpointů, spoušt
 Dva lokální páry LIBERO porovnaly PTQ s QAT exportem workeru. V obou párech se shodoval reset, první RGB snímek i posloupnost poslaných akcí. Všechny čtyři běhy skončily na limitu 16 kroků. Tyto páry ověřují použitelnost exportu při evaluaci. [GPTQ pár](measurements/local-qualification-20261210.json) · [AWQ pár](measurements/local-qualification-20261210.json)
 
 Lokální ověření používá registrovaný pracovní strom pluginu. Publikovaná revize ve výchozím registru se mění při vydání pluginu. H3‑Q PTQ a QAT v tomto workflow používají jeden GPU proces. Pro kvalifikaci na A100 potřebujeme otisk původního obrazu, uspořádané kalibrační vstupy a odpovídající referenční výstupy. Následuje ověření nasazení na více GPU a párová evaluace LIBERO se stabilními resety, seedy a úplným rozpočtem kroků.
+
+## Porovnání s nasazením tdequant na Leonardu, 24. 12. 2026
+
+H3-Q používá pro GPTQ `q4g` formát `int4-asym-group/v1`. [Dekodér SDK](../code/packages/ovlab-policy-sdk/src/ovlab_policy_sdk/affine_int4.py)
+čte dvojice kódů od nižšího půlbajtu, měřítka FP16 a nulové body U8.
+Ve skupinách po 128 sloupcích počítá `(q - zero) * scale` ve FP32. Při
+načtení uloží výsledek do původních hustých vah. U BF16 modelu je proto
+`load_format` roven `dequantized_bf16`. Velikost souboru s kódy sama o sobě
+nevypovídá o paměti GPU po načtení.
+
+Referenční `q4gd` drží na GPU zabalené kódy. Triton připraví dočasnou
+BF16 matici při každém volání vrstvy a násobení provede PyTorch přes
+`linear`. Varianta `q4gc` navíc zachytí vybrané bloky do CUDA graphs.
+Převod do NF4 by změnil reprezentovatelné hodnoty i konkrétní kalibrované
+váhy. Standardní cesta bitsandbytes pro NF4 v pluginu má vlastní konfiguraci
+včetně dvojité kvantizace.
+
+### Rozsah přímého ověření
+
+Job `281813` na jedné A100-SXM 64 GB použil archivní H3-Q LIBERO-10
+GPTQ kalibraci z referenční sondy `87616`. Zkontroloval otisky souborů
+a každou vrstvu načetl přes `decode_layer` z OVLABu `603672a`. Porovnal
+rozbalené BF16 matice s výstupem Tritonu a poté výsledky obou lineárních
+operací pro shodný náhodný BF16 vstup délky 287, seed 42, bez biasu.
+Ve [436 vrstvách se 14 různými tvary](measurements/leonardo-281813-gptq.csv) se shodovaly všechny bity
+7 275 659 264 hodnot vah i 539 486 528 výstupních hodnot.
+
+| Součet přes testované vrstvy | Bajty |
+| --- | ---: |
+| Husté váhy BF16 | 14 551 318 528 |
+| INT4 kódy, měřítka a nulové body | 3 808 389 184 |
+| Buffery referenčních vrstev včetně indexů | 3 820 742 208 |
+
+Jde o součty velikostí tenzorů. Sonda měřila vrstvy postupně. Celková
+VRAM politiky, špička při načítání, latence, shoda akcí a přehrání grafů
+vyžadují samostatný test celé politiky. Referenční sonda CINECA `87616`
+uvádí 15,15 GB a 48,7 ms pro BF16, 4,42 GB a 91,6 ms pro `tdequant`
+a 4,42 GB a 60,8 ms s grafy. Tyto hodnoty patří referenční implementaci.
+
+| Vstup sondy | SHA-256 |
+| --- | --- |
+| `weights.safetensors` | `54dc50d2dfcdaa65cfddfcdb3574f09cb568125a01299f17d5aef5795fc69c40` |
+| `quant.json` | `8212b9c874f36ac1fa578431008ded5d29520de2ff1638149097a2bdff67ca69` |
+| `int4_kernels.py` | `a176778ee0c357c494d82f2f4a51c6f478113b8a752a47ff6ccc064dff40ea1b` |
+| SIF | `c18e26208596bbbab7e9b041c145e182d675fb3708bee0d3d3a02268a3b001b9` |
+
+### Doporučené rozdělení odpovědností
+
+1. Zachovat kalibraci, QAT a formát checkpointu. Volbu realizace inference
+   uložit do identity běhu odděleně od metody kvantizace.
+2. V modulu zavést volitelnou implementaci lineární vrstvy s Tritonem.
+   SDK popíše podporovaný formát, dtype, zařízení a geometrii. Hostitelská
+   kontrola musí fungovat i bez CUDA a Tritonu.
+3. Plugin po ověření příslušnosti k základnímu modelu a sloučeným vahám
+   nahradí podporované lineární vrstvy. Zaznamená skutečný počet nahrazených
+   vrstev, důvod každé výjimky a paměť po načtení i ve špičce. Výslovný
+   požadavek na plné pokrytí musí při nepodporované vrstvě selhat.
+4. První kvalifikaci omezit na afinní INT4 se skupinou 128 bez kanálového
+   přepočtu AWQ. Symetrické overlaye OpenVLA mají jiné kódování. Samostatně
+   ověřit bias, celé akční chunky, rollouty a teprve poté CUDA graphs.
