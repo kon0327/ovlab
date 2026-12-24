@@ -1,4 +1,4 @@
-"""Resolve integration test inputs through the real pinned project catalog.
+"""Resolve integration test inputs through the selected project catalog.
 
 Tests may mutate private local copies; managed Git caches remain immutable.
 No test helper fetches from the network. Prepare controls explicitly first.
@@ -7,17 +7,19 @@ from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 import json
+import os
 import shutil
 import tempfile
 
 from ovlab_benchctl.extensions import ExtensionCatalog
+from ovlab_benchctl.registry import registry_path
 
 ROOT = Path(__file__).resolve().parents[3]
 _WORKSPACE = tempfile.TemporaryDirectory(prefix="ovlab-test-projects-")
 
 
 def catalog():
-    return ExtensionCatalog(ROOT, registry_path=ROOT / "plugins/registry.json")
+    return ExtensionCatalog(ROOT, environment=os.environ, offline=True)
 
 
 def project_root(name):
@@ -25,12 +27,13 @@ def project_root(name):
 
 
 @lru_cache(maxsize=1)
-def _local_registry():
-    selected = catalog()
+def _local_registry(path):
+    selected = ExtensionCatalog(ROOT, registry_path=path, offline=True)
     document = selected.document
+    workspace = Path(tempfile.mkdtemp(dir=_WORKSPACE.name))
     for name, registration in document["projects"].items():
         source = selected.project_root(name)
-        target = Path(_WORKSPACE.name) / name
+        target = workspace / name
         shutil.copytree(source, target, ignore=shutil.ignore_patterns(
             '.git', '__pycache__', '*.egg-info', 'build', 'dist', '.pytest_cache'))
         manifest_path = target / registration.get('manifest', 'extension.json')
@@ -52,7 +55,7 @@ def _local_registry():
 
 
 def local_registry():
-    return deepcopy(_local_registry())
+    return deepcopy(_local_registry(registry_path(ROOT, environment=os.environ)))
 
 
 def copy_projects(root):

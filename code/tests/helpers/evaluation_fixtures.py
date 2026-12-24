@@ -4,6 +4,7 @@ Tests exercise the real namespace resolver. They do not need a production preset
 for every quantization/checkpoint combination.
 """
 from copy import deepcopy
+from pathlib import Path
 
 from ovlab_benchctl.experiment_workflow import ExperimentWorkflow
 from ovlab_benchctl.strict_yaml import dumps, load
@@ -12,9 +13,12 @@ from ovlab_benchctl.strict_yaml import dumps, load
 def write_evaluation_fixtures(root, destination):
     destination.mkdir(parents=True, exist_ok=False)
     references = {}
+    # Private repositories have a snapshot of the selected registry. Only the
+    # original checkout should resolve the caller's registry override.
+    environment = None if root.resolve() == Path(__file__).resolve().parents[3] else {}
     for name, source in (("openvla", "openvla-eval"), ("vanilla", "openvla-eval"),
                          ("oft", "openvla-oft-eval"), ("quic", "plugin-pipeline-smoke")):
-        plan = ExperimentWorkflow(root).plan(f"examples/experiments/{source}.yaml")
+        plan = ExperimentWorkflow(root, environment=environment).plan(f"examples/experiments/{source}.yaml")
         state = next(node["configuration"]["evaluate"] for node in plan["nodes"]
                      if "evaluate" in node["execute"])
         document = deepcopy(state["document"])

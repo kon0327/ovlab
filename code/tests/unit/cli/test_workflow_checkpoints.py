@@ -23,6 +23,8 @@ from ovlab_benchctl.experiment_workflow import ExperimentSpecError, ExperimentWo
 from ovlab_benchctl.strict_yaml import dumps, load
 from ovlab_benchctl.training_composition import load_training_profile
 from ovlab_core.artifact_identity import atomic_json, inventory, sha256_file
+from ovlab_policy_sdk.episodes import build_episode_manifest, episode_usage
+from ovlab_policy_sdk.training_identity import identity
 from ovlab_benchctl.training_runs import CheckpointBundleStore, TrainingRunStore
 from ovlab_benchctl import workflow_checkpoints as handoff
 from ovlab_openvla_common import OpenVlaRuntimeArtifact, method_descriptor_from_registry
@@ -90,6 +92,7 @@ def trained(resources, *, instance='study', node='lora', method='lora', finalize
     plan = {'profile_id': profile['id'], 'scientific_training_id': 'training-plan-' + 'a' * 32,
             'execution_plan_id': 'training-execution-' + 'b' * 32,
             'scientific': {'profile': profile, 'training': profile['training'],
+                           'dataset': {'prepared_content_digest': 'e' * 64},
                            'output': {'output_kind': 'adapter'}, 'base_checkpoint': base}}
     store = TrainingRunStore(resources.data, scope=ExperimentScope(instance, tuple(node.split('/')) if node else ()))
     context = store.create(profile, profile, plan, {})
@@ -97,9 +100,23 @@ def trained(resources, *, instance='study', node='lora', method='lora', finalize
     for directory in ('weights-or-adapter', 'processor', 'auxiliary'):
         (staging / directory).mkdir(parents=True)
     (staging / 'processor/preprocessor_config.json').write_text('{}')
-    (staging / 'auxiliary/dataset_statistics.json').write_text(json.dumps({'libero_10': {'action': {'q01': [-.5]*7, 'q99': [.5]*7}}}))
+    statistics = {'q01': [-.5]*7, 'q99': [.5]*7}
+    atomic_json(staging / 'auxiliary/dataset_statistics.json', {'libero_10': {'action': statistics}})
     weights = staging / 'weights-or-adapter'
     if method == 'lora':
+        if 'partition' in profile['dataset']:
+            partition = build_episode_manifest(
+                [{'id': str(i), 'group': 'fixture', 'frames': 2} for i in range(10)],
+                profile['dataset']['partition'], source_identity=plan['scientific']['dataset'])
+            normalization = partition['partition']['action_normalization']
+            del partition['manifest_id']
+            partition['normalization'] = {
+                'source': normalization, 'fit_split': 'train' if normalization == 'train-q99' else None,
+                'statistics': statistics, 'statistics_id': identity('action-statistics', statistics, 32),
+            }
+            partition['manifest_id'] = identity('episode-partition', partition, 32)
+            atomic_json(context.root / 'data-partition.json', partition)
+            atomic_json(staging / 'auxiliary/episode-usage.json', episode_usage(partition, stage='peft'))
         (weights / 'adapter_config.json').write_text(json.dumps({'peft_type': 'LORA', 'r': 2, 'lora_alpha': 2, 'target_modules': ['all-linear']}))
         tensor(weights / 'adapter_model.safetensors', name='layer.lora_A.weight', value=2.0)
         if finalized:
