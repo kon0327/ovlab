@@ -122,6 +122,77 @@ per group. Joint clipping counts every group scaled by the joint coefficient.
 Only recorded decisions contribute to the denominator. Older rows without
 clipping evidence are left out.
 
+## Multi-GPU training on one node
+
+The development versions of the OpenVLA reference and OpenVLA-QuIC plugins
+use PyTorch DistributedDataParallel (DDP) for partitioned PEFT profiles.
+This includes reference LoRA and the shared trainer's QuIC, LoRA and
+action-head modes. Full fine-tuning, PTQ and QAT keep their own resource
+constraints. The default profile still requests one GPU.
+
+Select both the local plugin and its matching OpenVLA support checkout in
+the [extension registry](docs/POLICY_PLUGINS.md). A registry entry with
+`"manifest": "extension.local.json"` can bind a development manifest
+whose `sources.openvla-support` points to the local support code. The
+published Git pins may predate DDP. Use a matching training image and SDK.
+
+For example, the following training section extends the reference defaults
+in a workflow. It uses two GPUs, two examples per GPU and two accumulation
+steps, giving eight examples per optimizer update.
+
+```yaml
+config:
+  train:
+    profile: plugin://openvla/train/default.yaml
+    patch:
+      id: distributed-lora
+      dataset:
+        ref: libero/libero_10
+      resources:
+        gpu_count: 2
+      training:
+        per_device_batch_size: 2
+        gradient_accumulation_steps: 2
+        determinism: strict
+        attention_backend: eager
+      checkpointing:
+        save_strategy: periodic
+        every_steps: 100
+        keep: 2
+```
+
+The profile must select CUDA and include `dataset.partition`. The plugin
+defaults in the development checkouts already include a partition. Leave
+out the `checkpointing` patch for final export only. That path uses the
+same indexed sampler without writing restart state. Studio shows the GPU
+selector when the policy manifest declares `studio.<provider>.gpu_counts`.
+The selector changes the training resource request only. Configure the
+recovery schedule in the training profile.
+
+Launch one OVLAB worker with all requested GPUs visible. The SDK spawns
+one child per GPU and forms a local NCCL process group. Omit external
+`torchrun` and per-GPU Slurm tasks. For the [Slurm launcher](docs/HPC_EXECUTION.md#bounded-slurm-chains),
+request one node, enough GPUs with `--gpus` and a compatible GPU pool.
+The per-device VRAM budget must accommodate the full model replica. The
+worker requires writable shared run storage and local interprocess
+communication inside the container.
+
+Each rank consumes a contiguous slice of the same shuffled global batch.
+The incomplete last batch of each distributed epoch is discarded. The
+training partition must contain at least one full global batch. DDP
+averages gradients across ranks. For action chunks the trainer weights
+each rank's loss by its valid step count within the global microbatch.
+Step metrics aggregate sample and token counts, mean loss and the
+largest allocator counter across ranks. Rank zero writes one metrics
+stream, validates the final model and exports the checkpoint.
+
+Under periodic recovery the parent checks for pause requests after the
+optimizer step. Every rank contributes state to one committed archive.
+A failed attempt leaves the previous committed point available. Resume
+with the original world size and batch layout. A change to either creates
+a different scientific run. The same run may resume on a different node
+with matching devices, software and checkpoint inputs.
+
 ## Data and execution
 
 Use [dataset operations](DATASETS.md) to explicitly fetch/import and verify data.
