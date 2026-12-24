@@ -108,8 +108,8 @@ Lokální ověření používá registrovaný pracovní strom pluginu. Publikova
 
 H3-Q používá pro GPTQ `q4g` formát `int4-asym-group/v1`. [Dekodér SDK](../code/packages/ovlab-policy-sdk/src/ovlab_policy_sdk/affine_int4.py)
 čte dvojice kódů od nižšího půlbajtu, měřítka FP16 a nulové body U8.
-Ve skupinách po 128 sloupcích počítá `(q - zero) * scale` ve FP32. Při
-načtení uloží výsledek do původních hustých vah. U BF16 modelu je proto
+Ve skupinách po 128 sloupcích počítá `(q - zero) * scale` ve FP32. Výchozí hustý backend
+při načtení uloží výsledek do původních hustých vah. U BF16 modelu je proto
 `load_format` roven `dequantized_bf16`. Velikost souboru s kódy sama o sobě
 nevypovídá o paměti GPU po načtení.
 
@@ -163,3 +163,77 @@ a 4,42 GB a 60,8 ms s grafy. Tyto hodnoty patří referenční implementaci.
 4. První kvalifikaci omezit na afinní INT4 se skupinou 128 bez kanálového
    přepočtu AWQ. Symetrické overlaye OpenVLA mají jiné kódování. Samostatně
    ověřit bias, celé akční chunky, rollouty a teprve poté CUDA graphs.
+
+## Nasazení afinního INT4 v OVLABu, 24. 12. 2026
+
+[Konfigurace a ověření vrstvy](../code/packages/ovlab-policy-sdk/src/ovlab_policy_sdk/affine_inference.py)
+jsou společné pro modelové pluginy. [Triton kernel](../code/packages/ovlab-policy-sdk/src/ovlab_policy_sdk/_triton_int4.py)
+se načítá až v GPU procesu. Konfigurace inference je součástí identity
+nasazení politiky. Volba backendu nemění checkpoint, otisk kalibračního
+modulu ani algoritmus PTQ nebo QAT.
+
+Vývojový plugin OpenVLA-QuIC přijímá v politice tuto konfiguraci.
+
+```yaml
+settings:
+  quic:
+    inference:
+      backend: triton_tdequant
+      require_full_coverage: true
+      cuda_graphs: true
+```
+
+Hustá rekonstrukce zůstává výchozí. Pro ekvivalent `q4gd` vypněte grafy.
+Backend vyžaduje BF16 na CUDA od SM80, GPTQ v `int4-asym-group/v1` se
+skupinami po 128 a úplnou sadu otisků sloučených vah. Vynechávané hlavy
+určuje plugin. Všechny vybrané vrstvy musí být kompatibilní. AWQ, RTN
+a symetrické overlaye vyžadují vlastní podporu. Před nasazením je třeba
+použít aktualizovaný plugin a SDK i v obrazu politiky.
+
+### Výsledky
+
+Na A100 v úloze `293814` prošlo 436 vrstev ze stejného původního artefaktu
+jako v úloze `281813`. Bitově se shodovaly váhy a výstupy nového kernelu
+s původním Tritonem a hustým výpočtem. Samostatná kontrola porovnala také
+výstupy s biasem. Test používal 287 tokenů a 14 různých geometrií.
+
+Na RTX 4090 proběhla nová kalibrace H3-Q s indexy 41, 265, 394 a 430.
+Soubor kvantovaných vah měl stejný SHA-256 jako v lokální referenci
+z 10. prosince. Nový manifest navíc obsahuje otisky sloučených vrstev.
+Všechny tři režimy po načtení přes provider reprodukovaly 224 hodnot
+FP32 původních čtyř chunků 8 × 7 bitově přesně.
+
+| Režim | Po načtení | Po inferenci | Špička inference | Medián po zahřátí |
+| --- | ---: | ---: | ---: | ---: |
+| Hustý GPTQ | 15,17 GB | 15,17 GB | 15,20 GB | 96,3 ms |
+| Triton | 4,43 GB | 4,43 GB | 4,54 GB | 163,6 ms |
+| Triton s grafy | 4,43 GB | 5,83 GB | 5,94 GB | 94,8 ms |
+
+[Měření a otisky](measurements/affine-inference-20261224.json) uvádějí
+alokace PyTorch v bajtech. Tabulka používá desetinné GB. Špička při načítání dosáhla
+15,64 GB pro obě sbalené varianty, protože se nejprve načetl hustý model.
+Po prvním průchodu jsme měřili čtyři série po čtyřech predikcích
+včetně předzpracování. Každá série končila synchronizací CUDA. Tabulka
+uvádí medián čtyř průměrných časů na volání. Dřívější průchod s grafy měl
+medián 97,5 ms. Tato malá sonda neurčuje vítěze mezi grafy a hustou
+rekonstrukcí a neodhaduje úspěšnost v LIBERO.
+
+Grafy se zachytávají pro nejvýše dva tvary vstupu každého z 35 bloků.
+První průchod včetně zachycení vyšel přibližně na 3,94 s na volání.
+Při 20 predikcích bylo použito 67 grafů, 380 přehrání a 320 přímých volání
+bloků. Přímá volání zachovávají INT4 váhy. Dodatečný průchod přes rozhraní
+provideru vrátil přesně shodný chunk a zvýšil počet přehrání na 415.
+Na A100 dosud zbývá porovnat celé politiky a párové rollouty.
+
+### Kontejnerová kontrola
+
+Ověřená kombinace zahrnuje SDK `f4ef369`, plugin OpenVLA-QuIC `9244c5e`,
+PyTorch a Triton 2.2.0. Lokální obraz QuIC obsahoval Triton, chyběl v něm
+překladač C. Zkouška s připojeným GCC i samostatný odvozený obraz
+s lokálními balíčky GCC a aktuálními zdroji prošly na RTX 4090 bez sítě
+s kořenovým souborovým systémem jen pro čtení. Privátní `/tmp` umožňoval
+spouštění zkompilovaného kódu. Zkouška porovnala lineární vrstvu 129 → 33
+s biasem při délkách 3, 287 a 3, se dvěma zachyceními a třemi přehráními.
+Sestavení online vrstvy s GCC bylo po pěti minutách přerušeno. Čisté
+sestavení celého aktualizovaného Dockerfile zbývá ověřit. Měření celého
+modelu výše proběhlo v místním prostředí Pythonu.

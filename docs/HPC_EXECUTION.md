@@ -91,6 +91,47 @@ assemblies reproduced all 304 canonical NPY files byte for byte. The largest
 time savings occurred during temporary publication. Final assembly still
 writes the canonical files individually. No new episodes were executed.
 
+## Native indexed DDP on Leonardo, 2026-12-24
+
+The [development PEFT profiles](../TRAINING.md#multi-gpu-training-on-one-node)
+support one training process per GPU on a single node. The same
+`OpenVlaTrainerAdapter` ran the four-step reference LoRA recipe described
+below with one or two A100-SXM-64GB devices. A private Slurm launch script
+mounted the site SIF and source snapshot. It selected
+`training.determinism: strict` and `attention_backend: eager` and invoked
+the adapter directly.
+The SDK spawned the NCCL workers inside the training container.
+The final training packet used SDK revision `c93d765` and OpenVLA support
+revision `75a90ec`. A controlled stop at the second step tested recovery
+across different allocations.
+
+| Path | Start and pause | Resume | Independent state check |
+| --- | --- | --- | --- |
+| One GPU | `294032` | `294358` | `294464` |
+| Two GPUs | `293740` | `294098` | `294464` |
+| Two GPUs with pause reporting | `294583` | `294673` | `294876` |
+| Two GPUs with worker log forwarding and per-device maxima | `295379` | `295575` | `295582` |
+
+The [per-step results and packet hashes](measurements/leonardo-native-ddp-20261224.json)
+include comparison results for each rank at steps two and four. Rank zero published
+one recovery manifest for a single archive containing both rank states.
+The CPU audits checked the committed digest, metrics, cursor, trainable
+parameters, optimizer, RNG states and validation against uninterrupted
+runs. They excluded telemetry from the state comparison. Each exported
+adapter matched its continuous reference byte for byte. All three native
+DDP exports also matched the earlier two-rank script below. The final DDP
+run moved from `lrdn0939` to `lrdn0225`, peaked at 18.77 GB allocated per
+device (maximum) and reached training loss 7.7312 and held-out token
+cross-entropy 8.04368. The global batch size differed between one and two
+GPUs. The four steps serve as an integration check.
+
+A separate two-process CPU/Gloo regression killed a worker during staging
+and verified recovery from the previous committed state. This failure test
+has not been repeated on NCCL. The A100 runs covered the reference LoRA
+trainer. The QuIC chunk trainer shares the launcher but still needs a
+multi-GPU run with a real chunk policy. The tests did not exercise
+multi-node scheduling or the complete workflow CLI.
+
 ## OpenVLA-7B LoRA training on Leonardo, 2026-12-24
 
 The smoke used four genuine demonstrations of one LIBERO-10 task from
@@ -134,9 +175,8 @@ forward and backward passes, the plugin's data pipeline and LoRA export,
 and the SDK's batch plan, optimizer schedule, gradient clipping and
 `TorchIndexedRecovery`. Both ranks checked the same global batch cursor
 and identical updated weights. Each rank owned its recovery directory.
-This experiment does not add native distributed recovery to the plugin
-or exercise an atomic multi-rank commit under an arbitrary rank failure.
-The regular indexed OpenVLA profile still requires one GPU.
+This earlier script predates the native distributed implementation and
+the atomic recovery checks above.
 
 | Path | SDPA kernels | Start and pause | Resume |
 | --- | --- | --- | --- |

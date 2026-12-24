@@ -1,0 +1,116 @@
+{
+  "a100": {
+    "job": 293814,
+    "packet_sha256": "e800dcbed76adb239b48aa70109dc4a4c34822b44ac383398f9a3b262695fdcd",
+    "bias_check": true,
+    "payload": 3808389184,
+    "resident": 3808389184,
+    "dense": 14551318528,
+    "layers": 436,
+    "shapes": 14,
+    "tokens": 287,
+    "weight_and_output_bitwise": true,
+    "config": "int4-asym-group/v1",
+    "gpu": "NVIDIA A100-SXM-64GB"
+  },
+  "rtx4090": {
+    "calibration": {
+      "episode_manifest_sha256": "25b2883543e7873ae18949614c592c666dafc242ebfa836727c05a9d3fa0bd0c",
+      "indices": [
+        41,
+        265,
+        394,
+        430
+      ]
+    },
+    "verified_manifest_sha256": "b9cffc426aa8d08396c42db5265ec137e948198cb88a959a2fb1b2930e0c26ab",
+    "weights_sha256": "7dd7b7e1002dccb2f93a3f610c4bc2caf6c7993fa62ae63cfa1d4fc9c4a3c626",
+    "module_sha256": "d518091a6b44624e335bd3eb0c2fa0e666855e60397aba5d3c53ff03031ce11d",
+    "reference_action_shape": [
+      4,
+      8,
+      7
+    ],
+    "dtype": "float32",
+    "runs": [
+      {
+        "mode": "dense",
+        "descriptor_sha256": "06ff65e67cecc9fcf734a1614a593cb825a33b3dd85e019cd9865e25bf4a2d44",
+        "allocated_after_load_bytes": 15171615232,
+        "load_peak_bytes": 15781458432,
+        "allocated_after_replay_bytes": 15171615232,
+        "inference_peak_bytes": 15204913152,
+        "warm_batches_ms_per_call": [
+          99.47459097020328,
+          93.13198132440448,
+          92.68119791522622,
+          114.63278322480619
+        ],
+        "median_ms": 96.30328614730388,
+        "action_sha256": "e6256e9de92b1abfa43ae5edb092f025b806b242acb3fe84fbd306b20cd26f7f",
+        "graphs": null
+      },
+      {
+        "mode": "packed",
+        "descriptor_sha256": "08a733b00771bd9dc07df05671190aa5eeb262107e1fa7656a721c44ab540b58",
+        "allocated_after_load_bytes": 4425977344,
+        "load_peak_bytes": 15635391488,
+        "allocated_after_replay_bytes": 4425977344,
+        "inference_peak_bytes": 4544034816,
+        "warm_batches_ms_per_call": [
+          179.85096480697393,
+          163.887329865247,
+          163.35082263685763,
+          152.79248403385282
+        ],
+        "median_ms": 163.61907625105232,
+        "action_sha256": "e6256e9de92b1abfa43ae5edb092f025b806b242acb3fe84fbd306b20cd26f7f",
+        "graphs": null
+      },
+      {
+        "mode": "graphs",
+        "descriptor_sha256": "b1ef2c835cff851c8d52ef0c339ff653615c22ee67684fa8d914452b2056a423",
+        "allocated_after_load_bytes": 4425977344,
+        "load_peak_bytes": 15635391488,
+        "allocated_after_replay_bytes": 5826108416,
+        "inference_peak_bytes": 5944100352,
+        "warm_batches_ms_per_call": [
+          94.60752294398844,
+          100.34376452676952,
+          110.35775556229055,
+          92.20379497855902
+        ],
+        "median_ms": 97.47564373537898,
+        "action_sha256": "e6256e9de92b1abfa43ae5edb092f025b806b242acb3fe84fbd306b20cd26f7f",
+        "graphs": {
+          "blocks": 35,
+          "graphs": 67,
+          "replays": 380,
+          "eager_calls": 320
+        }
+      },
+      {
+        "mode": "graphs-final",
+        "descriptor_sha256": "b1ef2c835cff851c8d52ef0c339ff653615c22ee67684fa8d914452b2056a423",
+        "allocated_after_load_bytes": 4425977344,
+        "load_peak_bytes": 15635391488,
+        "allocated_after_replay_bytes": 5826108416,
+        "inference_peak_bytes": 5944100352,
+        "warm_batches_ms_per_call": [
+          107.73934866301715,
+          92.70208096131682,
+          93.30883785150945,
+          96.35057137347758
+        ],
+        "median_ms": 94.82970461249352,
+        "action_sha256": "e6256e9de92b1abfa43ae5edb092f025b806b242acb3fe84fbd306b20cd26f7f",
+        "graphs": {
+          "blocks": 35,
+          "graphs": 67,
+          "replays": 415,
+          "eager_calls": 320
+        }
+      }
+    ]
+  }
+}

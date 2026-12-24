@@ -1,0 +1,380 @@
+[
+  {
+    "jobs": [
+      294032,
+      294358
+    ],
+    "cpu_verification_job": 294464,
+    "packet_sha256": "e05de14cfff550c6e92b4f9c926927abb6f092d755f500202dbe3a70a8c0af44",
+    "world_size": 1,
+    "metrics": [
+      {
+        "optimizer_step": 1,
+        "learning_rate": 0.0002,
+        "training_loss": 14.632028579711914,
+        "gradient_norm": 288.0,
+        "sample_indices": [
+          [
+            22
+          ]
+        ],
+        "action_token_correct": 0,
+        "action_token_count": 7,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 2,
+        "learning_rate": 0.000155,
+        "training_loss": 14.214019775390625,
+        "gradient_norm": 312.0,
+        "sample_indices": [
+          [
+            4
+          ]
+        ],
+        "action_token_correct": 0,
+        "action_token_count": 7,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 3,
+        "learning_rate": 6.500000000000002e-05,
+        "training_loss": 10.759584426879883,
+        "gradient_norm": 256.0,
+        "sample_indices": [
+          [
+            16
+          ]
+        ],
+        "action_token_correct": 1,
+        "action_token_count": 7,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 4,
+        "learning_rate": 2e-05,
+        "training_loss": 10.427705764770508,
+        "gradient_norm": 245.0,
+        "sample_indices": [
+          [
+            5
+          ]
+        ],
+        "action_token_correct": 0,
+        "action_token_count": 7,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      }
+    ],
+    "differences": {
+      "2-0": [],
+      "4-0": []
+    },
+    "adapter_sha256": "b7033464888be434b3f12fbac86b052ed182e985c2729c4cab5b5f2884843ebf",
+    "validation": {
+      "action_token_accuracy": 0.14285714285714285,
+      "action_token_cross_entropy": 10.801936558314733,
+      "action_tokens": 14,
+      "batches": 2,
+      "decoded_normalized_l1": 0.7675070028011205,
+      "invalid_action_token_rate": 0.0,
+      "role": "teacher_forced_validation"
+    },
+    "peak_vram_bytes": 18579205632,
+    "changed_adapter_tensor_count": 852
+  },
+  {
+    "jobs": [
+      293740,
+      294098
+    ],
+    "cpu_verification_job": 294464,
+    "packet_sha256": "2dd7c1164e9a2c8978c0a977ecad3d94810032346c5fc908a9b4eec51a5cfc5e",
+    "world_size": 2,
+    "metrics": [
+      {
+        "optimizer_step": 1,
+        "learning_rate": 0.0002,
+        "training_loss": 15.476176261901855,
+        "gradient_norm": 215.0,
+        "sample_indices": [
+          [
+            22,
+            4
+          ]
+        ],
+        "action_token_correct": 0,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 2,
+        "learning_rate": 0.000155,
+        "training_loss": 11.780545234680176,
+        "gradient_norm": 189.0,
+        "sample_indices": [
+          [
+            16,
+            5
+          ]
+        ],
+        "action_token_correct": 1,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 3,
+        "learning_rate": 6.500000000000002e-05,
+        "training_loss": 7.747206449508667,
+        "gradient_norm": 161.0,
+        "sample_indices": [
+          [
+            23,
+            1
+          ]
+        ],
+        "action_token_correct": 3,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 4,
+        "learning_rate": 2e-05,
+        "training_loss": 7.731217861175537,
+        "gradient_norm": 148.0,
+        "sample_indices": [
+          [
+            20,
+            17
+          ]
+        ],
+        "action_token_correct": 2,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      }
+    ],
+    "differences": {
+      "2-0": [],
+      "4-0": [],
+      "2-1": [],
+      "4-1": []
+    },
+    "adapter_sha256": "d254454ed0731c7072aff139bb3c1acc117224c2725242421949fc4fe997a4c6",
+    "validation": {
+      "action_token_accuracy": 0.21428571428571427,
+      "action_token_cross_entropy": 8.043679646083287,
+      "action_tokens": 14,
+      "batches": 2,
+      "decoded_normalized_l1": 0.6817927170868348,
+      "invalid_action_token_rate": 0.0,
+      "role": "teacher_forced_validation"
+    }
+  },
+  {
+    "jobs": [
+      294583,
+      294673
+    ],
+    "cpu_verification_job": 294876,
+    "packet_sha256": "431e83e03b5554e7e3e04575a8360fcf6c46e15321094e55b66e9a40cb801441",
+    "world_size": 2,
+    "metrics": [
+      {
+        "optimizer_step": 1,
+        "learning_rate": 0.0002,
+        "training_loss": 15.476176261901855,
+        "gradient_norm": 215.0,
+        "sample_indices": [
+          [
+            22,
+            4
+          ]
+        ],
+        "action_token_correct": 0,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 2,
+        "learning_rate": 0.000155,
+        "training_loss": 11.780545234680176,
+        "gradient_norm": 189.0,
+        "sample_indices": [
+          [
+            16,
+            5
+          ]
+        ],
+        "action_token_correct": 1,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 3,
+        "learning_rate": 6.500000000000002e-05,
+        "training_loss": 7.747206449508667,
+        "gradient_norm": 161.0,
+        "sample_indices": [
+          [
+            23,
+            1
+          ]
+        ],
+        "action_token_correct": 3,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 4,
+        "learning_rate": 2e-05,
+        "training_loss": 7.731217861175537,
+        "gradient_norm": 148.0,
+        "sample_indices": [
+          [
+            20,
+            17
+          ]
+        ],
+        "action_token_correct": 2,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      }
+    ],
+    "differences": {
+      "2-0": [],
+      "4-0": [],
+      "2-1": [],
+      "4-1": []
+    },
+    "adapter_sha256": "d254454ed0731c7072aff139bb3c1acc117224c2725242421949fc4fe997a4c6",
+    "validation": {
+      "action_token_accuracy": 0.21428571428571427,
+      "action_token_cross_entropy": 8.043679646083287,
+      "action_tokens": 14,
+      "batches": 2,
+      "decoded_normalized_l1": 0.6817927170868348,
+      "invalid_action_token_rate": 0.0,
+      "role": "teacher_forced_validation"
+    }
+  },
+  {
+    "jobs": [
+      295379,
+      295575
+    ],
+    "cpu_verification_job": 295582,
+    "packet_sha256": "af947b32e9faf245250aa8cc3303b9bbc0b5d3cd2420b996f81b6821b83ef10c",
+    "world_size": 2,
+    "metrics": [
+      {
+        "optimizer_step": 1,
+        "learning_rate": 0.0002,
+        "training_loss": 15.476176261901855,
+        "gradient_norm": 215.0,
+        "sample_indices": [
+          [
+            22,
+            4
+          ]
+        ],
+        "action_token_correct": 0,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 2,
+        "learning_rate": 0.000155,
+        "training_loss": 11.780545234680176,
+        "gradient_norm": 189.0,
+        "sample_indices": [
+          [
+            16,
+            5
+          ]
+        ],
+        "action_token_correct": 1,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 3,
+        "learning_rate": 6.500000000000002e-05,
+        "training_loss": 7.747206449508667,
+        "gradient_norm": 161.0,
+        "sample_indices": [
+          [
+            23,
+            1
+          ]
+        ],
+        "action_token_correct": 3,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 4,
+        "learning_rate": 2e-05,
+        "training_loss": 7.731217861175537,
+        "gradient_norm": 148.0,
+        "sample_indices": [
+          [
+            20,
+            17
+          ]
+        ],
+        "action_token_correct": 2,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      }
+    ],
+    "differences": {
+      "2-0": [],
+      "4-0": [],
+      "2-1": [],
+      "4-1": []
+    },
+    "adapter_sha256": "d254454ed0731c7072aff139bb3c1acc117224c2725242421949fc4fe997a4c6",
+    "validation": {
+      "action_token_accuracy": 0.21428571428571427,
+      "action_token_cross_entropy": 8.043679646083287,
+      "action_tokens": 14,
+      "batches": 2,
+      "decoded_normalized_l1": 0.6817927170868348,
+      "invalid_action_token_rate": 0.0,
+      "role": "teacher_forced_validation"
+    },
+    "peak_vram_bytes": 18770993664,
+    "changed_adapter_tensor_count": 852
+  }
+]
