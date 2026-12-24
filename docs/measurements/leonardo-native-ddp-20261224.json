@@ -376,5 +376,102 @@
     },
     "peak_vram_bytes": 18770993664,
     "changed_adapter_tensor_count": 852
+  },
+  {
+    "jobs": [
+      297384,
+      297412
+    ],
+    "cpu_verification_job": 297646,
+    "packet_sha256": "da899815fea483d00df55f31ec48d7000da869e0be1bd40a676ca62468abdd3a",
+    "world_size": 2,
+    "metrics": [
+      {
+        "optimizer_step": 1,
+        "learning_rate": 0.0002,
+        "training_loss": 15.476176261901855,
+        "gradient_norm": 215.0,
+        "sample_indices": [
+          [
+            22,
+            4
+          ]
+        ],
+        "action_token_correct": 0,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 2,
+        "learning_rate": 0.000155,
+        "training_loss": 11.780545234680176,
+        "gradient_norm": 189.0,
+        "sample_indices": [
+          [
+            16,
+            5
+          ]
+        ],
+        "action_token_correct": 1,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 3,
+        "learning_rate": 6.500000000000002e-05,
+        "training_loss": 7.747206449508667,
+        "gradient_norm": 161.0,
+        "sample_indices": [
+          [
+            23,
+            1
+          ]
+        ],
+        "action_token_correct": 3,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 4,
+        "learning_rate": 2e-05,
+        "training_loss": 7.731217861175537,
+        "gradient_norm": 148.0,
+        "sample_indices": [
+          [
+            20,
+            17
+          ]
+        ],
+        "action_token_correct": 2,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      }
+    ],
+    "differences": {
+      "2-0": [],
+      "4-0": [],
+      "2-1": [],
+      "4-1": []
+    },
+    "adapter_sha256": "d254454ed0731c7072aff139bb3c1acc117224c2725242421949fc4fe997a4c6",
+    "validation": {
+      "action_token_accuracy": 0.21428571428571427,
+      "action_token_cross_entropy": 8.043679646083287,
+      "action_tokens": 14,
+      "batches": 2,
+      "decoded_normalized_l1": 0.6817927170868348,
+      "invalid_action_token_rate": 0.0,
+      "role": "teacher_forced_validation"
+    },
+    "peak_vram_bytes": 18616228864,
+    "changed_adapter_tensor_count": 852
   }
 ]

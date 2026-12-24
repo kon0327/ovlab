@@ -65,6 +65,34 @@ def test_dry_run_no_submission_and_placement(tmp_path):
         slurm.submit(ROOT, options("--warning-seconds", "9000"), env)
 
 
+def test_training_must_fit_slurm_pool_before_submission(monkeypatch, tmp_path):
+    from ovlab_benchctl import training_plugins
+
+    def node(path, count):
+        return {"path": path, "configuration": {"train": {"document": {"resources": {"gpu_count": count}}}}}
+
+    steps = [{"node": key, "phase": "train"} for key in ("first", "child/train")]
+    plan = {"spec": SPEC, "steps": steps, "nodes": [node(step["node"], 2) for step in steps]}
+    monkeypatch.setattr(slurm.ExperimentWorkflow, "plan", lambda *_: plan)
+    monkeypatch.setattr(training_plugins, "training_image", lambda *_: {"gpu": True})
+    monkeypatch.setattr(slurm, "_scheduler", lambda *_: pytest.fail("unexpected sbatch"))
+    env = {"OVLAB_RUNS_ROOT": str(tmp_path)}
+    for allocation, pool in ((1, {}), (2, {"OVLAB_GPU_POOL": "0"}), (2, {"OVLAB_GPU_DEVICE": "1"})):
+        with pytest.raises(slurm.ExperimentSpecError, match="requires 2 GPUs"):
+            slurm.submit(ROOT, options("--gpus", str(allocation)), {**env, **pool})
+    with pytest.raises(slurm.ExperimentSpecError, match="GPU pool exceeds"):
+        slurm.submit(ROOT, options("--gpus", "2"), {**env, "OVLAB_GPU_POOL": "1,2"})
+    assert not list(tmp_path.iterdir())
+    # Independent phases can share one allocation through the lease manager.
+    slurm.submit(ROOT, options("--gpus", "2", "--dry-run"), {**env, "OVLAB_GPU_POOL": "1,0"})
+    # Completed training may need reporting only. A CPU phase has no GPU requirement.
+    resumed = {**plan, "pending_steps": steps, "verified_steps": steps, "source_plan_sha256": "a" * 64}
+    monkeypatch.setattr(slurm.ExperimentWorkflow, "resume", lambda *a, **k: resumed)
+    slurm.submit(ROOT, options("--gpus", "0", "--resume", "--dry-run"), env)
+    monkeypatch.setattr(training_plugins, "training_image", lambda *_: {"gpu": False})
+    slurm.submit(ROOT, options("--gpus", "0", "--dry-run"), env)
+
+
 @pytest.mark.parametrize("signum", [signal.SIGUSR1, signal.SIGTERM])
 def test_prequeue_resume_cancel(chain, signum, monkeypatch):
     start, calls, directory = chain

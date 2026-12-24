@@ -29,7 +29,11 @@ per segment and permission to run `sbatch` and `scancel` on compute nodes.
 Review the resolved submission, then remove `--dry-run` to submit. Set
 `--qos` when required by the site. GPU work inside a Slurm allocation requires
 the Apptainer binding. Indices in `--gpu-pool` refer to positions in the
-current `CUDA_VISIBLE_DEVICES`. Changing the allocation keeps the training
+current `CUDA_VISIBLE_DEVICES`. Before calling `sbatch`, the scheduler checks
+that each pending GPU training phase fits both `--gpus` and the selected
+pool. Independent phases can share devices through leases. A verified
+training receipt that only needs reporting consumes no training GPUs.
+Changing the allocation keeps the training
 image, scientific inputs and device count fixed. For independent policy
 replicas see [rollout workers](../code/apps/benchctl/CLI_README.md#resume-a-workflow-and-distribute-evaluation).
 The launcher does not enable DDP in a single-rank trainer.
@@ -101,8 +105,9 @@ mounted the site SIF and source snapshot. It selected
 `training.determinism: strict` and `attention_backend: eager` and invoked
 the adapter directly.
 The SDK spawned the NCCL workers inside the training container.
-The final training packet used SDK revision `c93d765` and OpenVLA support
-revision `75a90ec`. A controlled stop at the second step tested recovery
+The final training packet included the SDK rank completion checks from
+`0871409` and OpenVLA support revision `7276a3c`.
+A controlled stop at the second step tested recovery
 across different allocations.
 
 | Path | Start and pause | Resume | Independent state check |
@@ -111,6 +116,7 @@ across different allocations.
 | Two GPUs | `293740` | `294098` | `294464` |
 | Two GPUs with pause reporting | `294583` | `294673` | `294876` |
 | Two GPUs with worker log forwarding and per-device maxima | `295379` | `295575` | `295582` |
+| Two GPUs with per-rank completion checks and validated labels | `297384` | `297412` | `297646` |
 
 The [per-step results and packet hashes](measurements/leonardo-native-ddp-20261224.json)
 include comparison results for each rank at steps two and four. Rank zero published
@@ -118,9 +124,9 @@ one recovery manifest for a single archive containing both rank states.
 The CPU audits checked the committed digest, metrics, cursor, trainable
 parameters, optimizer, RNG states and validation against uninterrupted
 runs. They excluded telemetry from the state comparison. Each exported
-adapter matched its continuous reference byte for byte. All three native
+adapter matched its continuous reference byte for byte. All four native
 DDP exports also matched the earlier two-rank script below. The final DDP
-run moved from `lrdn0939` to `lrdn0225`, peaked at 18.77 GB allocated per
+run moved from `lrdn0945` to `lrdn0759`, peaked at 18.62 GB allocated per
 device (maximum) and reached training loss 7.7312 and held-out token
 cross-entropy 8.04368. The global batch size differed between one and two
 GPUs. The four steps serve as an integration check.

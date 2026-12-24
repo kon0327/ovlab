@@ -12,6 +12,7 @@ import subprocess
 import uuid
 
 from ovlab_core.artifact_identity import atomic_json
+from ovlab_execution_sdk.contracts import gpu_device_list
 from ovlab_policy_sdk.training_resume import TrainingPaused
 from ovlab_policy_sdk.training_support import append_jsonl, utc_now
 
@@ -20,7 +21,7 @@ from .workflow_plan import (
     ExperimentExecutionError, ExperimentIntegrityError, ExperimentSpecError, _spec_hash,
 )
 
-_PLACEMENT = ("OVLAB_GPU_POOL", "OVLAB_ROLLOUT_WORKERS", "OVLAB_ROLLOUT_BLOCK_SIZE")
+_PLACEMENT = ("OVLAB_GPU_POOL", "OVLAB_GPU_DEVICE", "OVLAB_ROLLOUT_WORKERS", "OVLAB_ROLLOUT_BLOCK_SIZE")
 _TERMINAL = ("completed", "failed", "stopped", "exhausted")
 
 
@@ -103,6 +104,35 @@ def _persist(directory, state, **changes):
     atomic_json(directory / "state.json", state, exclusive=False, mode=0o600)
 
 
+def _validate_allocation(repository, plan, environment, gpus):
+    """Each training phase must fit by itself. Concurrent phases share leases."""
+    from .training_plugins import training_image
+
+    if "target" in plan:
+        raise ExperimentSpecError("local targets cannot be used inside a Slurm allocation")
+    pool = environment.get("OVLAB_GPU_POOL", environment.get("OVLAB_GPU_DEVICE"))
+    available = gpus
+    if pool is not None:
+        try:
+            selectors = gpu_device_list(pool)
+        except ValueError as exc:
+            raise ExperimentSpecError(f"invalid Slurm GPU pool: {exc}") from exc
+        if len(selectors) > gpus or any(s.isdecimal() and int(s) >= gpus for s in selectors):
+            raise ExperimentSpecError("GPU pool exceeds the requested Slurm allocation (--gpus)")
+        available = len(selectors)
+    nodes = {node["path"]: node for node in plan["nodes"]}
+    for step in plan.get("pending_steps", plan["steps"]):
+        if step["phase"] != "train" or step in plan.get("verified_steps", ()):
+            continue
+        document = nodes[step["node"]]["configuration"]["train"]["document"]
+        if training_image(document, repository).get("gpu", True):
+            count = document.get("resources", {}).get("gpu_count", 1)
+            if count > available:
+                raise ExperimentSpecError(
+                    f"{step['node'] or '<root>'} training requires {count} GPUs, "
+                    f"Slurm allocation and GPU pool provide {available}")
+
+
 def submit(repository, args, environment):
     options = _options(args)
     workflow = ExperimentWorkflow(repository, environment=environment)
@@ -114,6 +144,7 @@ def submit(repository, args, environment):
         plan_digest = _spec_hash(plan)
     if not plan["steps"]:
         raise ExperimentSpecError("cannot schedule an empty workflow")
+    _validate_allocation(repository, plan, environment, args.gpus)
     data = Path(environment.get("OVLAB_DATA_ROOT", repository.parent / "ovlab-data")).expanduser().resolve()
     runs = Path(environment.get("OVLAB_RUNS_ROOT", data / "runs")).expanduser().resolve()
     exports = Path(environment.get("OVLAB_EXPORTS_ROOT", runs.parent / "exports")).expanduser().resolve()
