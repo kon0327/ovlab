@@ -21,6 +21,14 @@ def test_docker_preserves_literal_arguments_and_immutable_image():
     assert '--pull=never' in command.arguments
 
 
+@pytest.mark.parametrize("required,flag", [(True, "exec"), (False, "noexec")])
+def test_docker_executes_only_explicitly_requested_private_scratch(required, flag):
+    command = DockerEngine().compile(request(requirements=RuntimeRequirements(temporary_exec=required)))
+    mount = command.arguments[command.arguments.index("--tmpfs") + 1]
+    assert mount.startswith(f"/tmp:rw,{flag},nosuid,nodev,")
+    assert mount.endswith("uid=10001,gid=10001,mode=0700")
+
+
 def test_engine_rejects_artifact_and_network_mismatch():
     with pytest.raises(ExecutionCompatibilityError, match='artifact kind'):
         ApptainerEngine().compile(request())

@@ -50,7 +50,8 @@ class DockerEngine:
                    '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
                    '--network', request.network, '--user', '10001:10001',
                    '--label', f'io.github.ovlab.execution-owner={request.owner_token}',
-                   '--tmpfs', f'/tmp:rw,{"" if request.requirements.temporary_exec else "noexec,"}nosuid,nodev,size={request.scratch_memory_mb}m,uid=10001,gid=10001,mode=0700']
+                   '--tmpfs', f'/tmp:rw,{"exec" if request.requirements.temporary_exec else "noexec"},nosuid,nodev,'
+                   f'size={request.scratch_memory_mb}m,uid=10001,gid=10001,mode=0700']
         if request.requirements.gpu:
             devices = f'device={request.gpu_device}' if request.gpu_device is not None else 'all'
             # Docker parses this argument as CSV. Keep a multi-GPU list in one field.
