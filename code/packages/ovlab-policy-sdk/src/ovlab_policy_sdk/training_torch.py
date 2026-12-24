@@ -7,11 +7,11 @@ this module does not load PyTorch or NumPy.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import os
 from pathlib import Path
 import random
 from typing import Any, BinaryIO
 
+from .torch_runtime import torch_numerics
 from .training_data import TrainingBatchPlan
 from .training_distributed import DistributedRecovery
 from .training_errors import TrainingRuntimeError
@@ -19,31 +19,6 @@ from .training_identity import identity
 from .training_resume import TrainingRecovery
 
 TORCH_STATE_FORMAT = "ovlab.torch-indexed-state/v1"
-
-
-def torch_numerics() -> dict[str, Any]:
-    """Record the active kernel settings inside the trainer's runtime scope."""
-    import torch
-
-    settings = {
-        "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
-        "deterministic_warn_only": torch.is_deterministic_algorithms_warn_only_enabled(),
-        "float32_matmul_precision": torch.get_float32_matmul_precision(),
-    }
-    if torch.cuda.is_available():
-        cuda = torch.backends.cuda
-        settings.update(
-            cublas_workspace_config=os.environ.get("CUBLAS_WORKSPACE_CONFIG"),
-            cudnn_benchmark=torch.backends.cudnn.benchmark,
-            cudnn_deterministic=torch.backends.cudnn.deterministic,
-            cudnn_allow_tf32=torch.backends.cudnn.allow_tf32,
-            matmul_allow_tf32=cuda.matmul.allow_tf32,
-            flash_sdp=cuda.flash_sdp_enabled(),
-            math_sdp=cuda.math_sdp_enabled(),
-            efficient_sdp=cuda.mem_efficient_sdp_enabled(),
-            cudnn_sdp=getattr(cuda, "cudnn_sdp_enabled", lambda: False)(),
-        )
-    return settings
 
 
 class TorchIndexedRecovery:

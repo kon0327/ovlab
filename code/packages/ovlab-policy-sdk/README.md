@@ -97,10 +97,13 @@ one name per optimizer parameter and only the buffers that must survive a
 restart. The SDK stores the optimizer class and parameter order per group,
 the cursor, and global Python, NumPy and Torch CPU and CUDA random states.
 The numerical settings in the state reflect the active training context,
-including deterministic algorithms, matrix precision, cuBLAS workspace and
-enabled SDPA kernels. Restoration rejects changes to recorded settings. Use
-`training_torch.torch_numerics()` inside the same context to publish this
-information in trainer evidence. Kernel selection by the model belongs in
+including deterministic algorithms, matrix precision, cuBLAS workspace,
+cuDNN and cuBLASLt versions and enabled SDPA kernels. Restoration rejects
+changes to recorded settings, including missing fields in older CUDA
+checkpoints. Policy and training plugins can call `torch_runtime.torch_numerics()`
+in the active runtime to publish the same evidence. The cuBLASLt probe
+queries only the already loaded library. A null result means the version
+could not be observed. Kernel selection by the model belongs in
 the plugin's runtime record.
 Set `track_numpy=False` if the trainer does not use NumPy. Store any private
 generators or additional state in `evidence` using values supported by

@@ -133,10 +133,32 @@ def test_restore_refuses_different_determinism_policy(saved, monkeypatch):
         _build(saved, track_numpy=False)
 
 
+def test_loaded_blas_identity_uses_only_resident_libraries(monkeypatch):
+    import ctypes
+    import os
+    from types import SimpleNamespace
+    from ovlab_policy_sdk.torch_runtime import _loaded_cublaslt_version
+
+    calls = []
+
+    def library(name, *, mode):
+        calls.append((name, mode))
+        if name != "libcublasLt.so.12":
+            raise OSError("not resident")
+        return SimpleNamespace(cublasLtGetVersion=lambda: 120103)
+
+    monkeypatch.setattr(os, "RTLD_NOLOAD", 4, raising=False)
+    monkeypatch.setattr(ctypes, "CDLL", library)
+    assert _loaded_cublaslt_version(None) is None
+    assert _loaded_cublaslt_version("12.1") == 120103
+    assert _loaded_cublaslt_version("11.8") is None
+    assert calls == [("libcublasLt.so.12", 4), ("libcublasLt.so.11", 4)]
+
+
 @pytest.mark.parametrize("field, message", [
     ("step", "step"), ("cursor", "cursor"), ("buffers", "tensor changed"), ("parameters", "inventory"),
     ("cuda_rng", "CUDA inventory"), ("torch_rng", "RNG"), ("optimizer_layout", "layout"),
-    ("numerics", "numerical settings"), ("both", "layout"),
+    ("numerics", "numerical settings"), ("cublaslt_version", "cublaslt_version"), ("both", "layout"),
 ])
 def test_bad_torch_state_is_rejected_before_weights_are_applied(saved, field, message, monkeypatch):
     torch = pytest.importorskip("torch")
@@ -144,6 +166,8 @@ def test_bad_torch_state_is_rejected_before_weights_are_applied(saved, field, me
     state = torch.load(path, map_location="cpu", weights_only=True)
     if field == "both":
         del state["numerics"], state["optimizer_layout"]
+    elif field == "cublaslt_version":
+        state["numerics"][field] = -1
     elif field == "buffers":
         state[field]["calls"] = torch.zeros(1, dtype=torch.int64)
     elif field == "cursor":
