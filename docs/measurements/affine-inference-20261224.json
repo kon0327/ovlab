@@ -111,6 +111,196 @@
           "eager_calls": 320
         }
       }
-    ]
+    ],
+    "container_review": {
+      "image_id": "sha256:f3b5b65adcf7f69daf6bffb370f57887602acd723fee2e3323c11c119d84ce90",
+      "launch": "Derived offline image with GCC, read-only model and source mounts, UID 10001, private executable tmpfs, no network",
+      "final_sdk": "e77be4d",
+      "final_plugin": "b6c9fd7",
+      "torch_git": "8ac9b20d4b090c213799e81acf48a55ea8d437d6",
+      "processor_input_hashes_equal": true,
+      "processor_input_hashes": [
+        {
+          "input_ids": "71482500e88eb84dd32eea4106efcf10e73e40c312385390a4cfd446913a86bc",
+          "attention_mask": "036b147c383432a13cea95c541458cf67bddf7b07752c4afb92585284e9b36a2",
+          "pixel_values": "e3fe51fb1fc16fd3da4d18dcf3406978bc8e08eaf3372a5f5310011899a2d94e"
+        },
+        {
+          "input_ids": "66f6414391100df7a582bec41deb366ee971e652f59a1ae6a76cf271f0635056",
+          "attention_mask": "ec37504372901fc76c27a11cf01f4ea1f0b30ca7257611d71d54a1a85be99518",
+          "pixel_values": "7378d62d11a8fec67b9afbc47a24a4bda3c97d097b7346f311f1421e1aecde86"
+        },
+        {
+          "input_ids": "4e83c29cf031444c1833e60d350f4a1e45ab8f7f64aa93b3e19a1bcdfa26cd6e",
+          "attention_mask": "dbc98745bb89574fe808968d7aafdc064cc3716ca2659f29141f428aa5be64c5",
+          "pixel_values": "72c1dc9482885bf10b99fe0b20b2e4ad38220026f591ad4bd5464e49f743cd1e"
+        },
+        {
+          "input_ids": "4e83c29cf031444c1833e60d350f4a1e45ab8f7f64aa93b3e19a1bcdfa26cd6e",
+          "attention_mask": "dbc98745bb89574fe808968d7aafdc064cc3716ca2659f29141f428aa5be64c5",
+          "pixel_values": "4227f8a62c58b7f628f6857c4678f90b21d64a85ebff8a9b3b8c494ad5214411"
+        }
+      ],
+      "numerics": {
+        "deterministic_algorithms": true,
+        "deterministic_warn_only": false,
+        "float32_matmul_precision": "highest",
+        "cublaslt_version": 120100,
+        "cudnn_version": 8902,
+        "matmul_allow_bf16_reduced_precision_reduction": true,
+        "cublas_workspace_config": ":4096:8",
+        "cudnn_benchmark": false,
+        "cudnn_deterministic": false,
+        "cudnn_allow_tf32": true,
+        "matmul_allow_tf32": false,
+        "flash_sdp": true,
+        "math_sdp": true,
+        "efficient_sdp": true,
+        "cudnn_sdp": false
+      },
+      "reference_action_sha256": "e6256e9de92b1abfa43ae5edb092f025b806b242acb3fe84fbd306b20cd26f7f",
+      "shape": [
+        4,
+        8,
+        7
+      ],
+      "before_stream_reuse": {
+        "mode": "graphs",
+        "descriptor_sha256": "b1ef2c835cff851c8d52ef0c339ff653615c22ee67684fa8d914452b2056a423",
+        "allocated_after_load_bytes": 4425977344,
+        "allocated_after_replay_bytes": 5826108416,
+        "inference_peak_bytes": 5944100352,
+        "warm_batches_ms_per_call": [
+          111.82512599043548,
+          105.81297986209393,
+          113.82359988056123,
+          105.15289707109332
+        ],
+        "median_ms": 108.8190529262647,
+        "first_batch_ms_per_call": 3791.296129114926,
+        "action_sha256": "0000b59f3f6f50a5c98f4947a7fbbacfc553e376eebada896a5c50f9f1625f6e",
+        "different_from_host": 218,
+        "max_absolute_delta_from_host": 0.009633064270019531,
+        "after_close_bytes": 1502883328,
+        "graphs_after_provider_call": {
+          "blocks": 35,
+          "graphs": 67,
+          "replays": 415,
+          "eager_calls": 320
+        }
+      },
+      "container": [
+        {
+          "mode": "dense",
+          "descriptor_sha256": "06ff65e67cecc9fcf734a1614a593cb825a33b3dd85e019cd9865e25bf4a2d44",
+          "allocated_after_load_bytes": 15171615232,
+          "allocated_after_replay_bytes": 15171615232,
+          "inference_peak_bytes": 15204913152,
+          "warm_batches_ms_per_call": [
+            110.03373772837222,
+            103.51932607591152,
+            104.75186281837523,
+            117.65705933794379
+          ],
+          "median_ms": 107.39280027337372,
+          "first_batch_ms_per_call": 143.79135589115322,
+          "action_sha256": "0000b59f3f6f50a5c98f4947a7fbbacfc553e376eebada896a5c50f9f1625f6e",
+          "different_from_host": 218,
+          "max_absolute_delta_from_host": 0.009633064270019531
+        },
+        {
+          "mode": "packed",
+          "descriptor_sha256": "08a733b00771bd9dc07df05671190aa5eeb262107e1fa7656a721c44ab540b58",
+          "allocated_after_load_bytes": 4425977344,
+          "allocated_after_replay_bytes": 4425977344,
+          "inference_peak_bytes": 4544034816,
+          "warm_batches_ms_per_call": [
+            167.67691588029265,
+            164.24125409685075,
+            170.88347137905657,
+            174.0038082934916
+          ],
+          "median_ms": 169.2801936296746,
+          "first_batch_ms_per_call": 325.3674053121358,
+          "action_sha256": "0000b59f3f6f50a5c98f4947a7fbbacfc553e376eebada896a5c50f9f1625f6e",
+          "different_from_host": 218,
+          "max_absolute_delta_from_host": 0.009633064270019531
+        },
+        {
+          "mode": "graphs",
+          "descriptor_sha256": "b1ef2c835cff851c8d52ef0c339ff653615c22ee67684fa8d914452b2056a423",
+          "allocated_after_load_bytes": 4425977344,
+          "allocated_after_replay_bytes": 4785921024,
+          "inference_peak_bytes": 4903912960,
+          "warm_batches_ms_per_call": [
+            111.07686581090093,
+            113.61407022923231,
+            105.71202845312655,
+            110.17365520820022
+          ],
+          "median_ms": 110.62526050955057,
+          "first_batch_ms_per_call": 3427.9245554935187,
+          "action_sha256": "0000b59f3f6f50a5c98f4947a7fbbacfc553e376eebada896a5c50f9f1625f6e",
+          "different_from_host": 218,
+          "max_absolute_delta_from_host": 0.009633064270019531,
+          "after_close_bytes": 67108864,
+          "graphs_after_provider_call": {
+            "blocks": 35,
+            "graphs": 67,
+            "replays": 415,
+            "eager_calls": 320
+          }
+        }
+      ],
+      "container_with_host_blas": {
+        "cublaslt_version": 120103,
+        "modes": [
+          {
+            "mode": "packed",
+            "descriptor_sha256": "08a733b00771bd9dc07df05671190aa5eeb262107e1fa7656a721c44ab540b58",
+            "allocated_after_load_bytes": 4425977344,
+            "allocated_after_replay_bytes": 4425977344,
+            "inference_peak_bytes": 4544034816,
+            "warm_batches_ms_per_call": [
+              161.34191351011395,
+              154.3444285634905,
+              175.88691553100944,
+              158.41702790930867
+            ],
+            "median_ms": 159.8794707097113,
+            "first_batch_ms_per_call": 369.9448776897043,
+            "action_sha256": "e6256e9de92b1abfa43ae5edb092f025b806b242acb3fe84fbd306b20cd26f7f",
+            "different_from_host": 0,
+            "max_absolute_delta_from_host": 0.0
+          },
+          {
+            "mode": "graphs",
+            "descriptor_sha256": "b1ef2c835cff851c8d52ef0c339ff653615c22ee67684fa8d914452b2056a423",
+            "allocated_after_load_bytes": 4425977344,
+            "allocated_after_replay_bytes": 4785921024,
+            "inference_peak_bytes": 4903912960,
+            "warm_batches_ms_per_call": [
+              103.6278277169913,
+              109.0255668386817,
+              113.03403950296342,
+              108.49353554658592
+            ],
+            "median_ms": 108.75955119263381,
+            "first_batch_ms_per_call": 3692.2018092591316,
+            "action_sha256": "e6256e9de92b1abfa43ae5edb092f025b806b242acb3fe84fbd306b20cd26f7f",
+            "different_from_host": 0,
+            "max_absolute_delta_from_host": 0.0,
+            "after_close_bytes": 67108864,
+            "graphs_after_provider_call": {
+              "blocks": 35,
+              "graphs": 67,
+              "replays": 415,
+              "eager_calls": 320
+            }
+          }
+        ]
+      },
+      "saved_allocated_bytes": 1040187392
+    }
   }
 }

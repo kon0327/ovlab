@@ -237,3 +237,44 @@ s biasem při délkách 3, 287 a 3, se dvěma zachyceními a třemi přehráním
 Sestavení online vrstvy s GCC bylo po pěti minutách přerušeno. Čisté
 sestavení celého aktualizovaného Dockerfile zbývá ověřit. Měření celého
 modelu výše proběhlo v místním prostředí Pythonu.
+
+### Druhá kontrola na RTX 4090 v kontejneru
+
+Celý model H3-Q se 436 kvantovanými vrstvami prošel i v odvozeném
+offline obrazu s GCC. Kontejner běžel pod UID 10001, bez sítě a se
+zdroji, modelem a artefakty připojenými jen pro čtení. Poslední běh
+použil SDK `e77be4d` a plugin `b6c9fd7`. Vývojové zdroje lze na tomto
+pracovišti vybrat pomocí
+`OVLAB_EXTENSION_REGISTRY=configs/extensions/training-plugins.local.json`.
+Výchozí registr obsahuje dříve publikované verze. Čisté sestavení
+nového obrazu z Dockerfile zůstává samostatným krokem.
+
+V rámci téhož obrazu s cuBLASLt 12.1.0 vydaly hustá rekonstrukce,
+Triton a Triton s grafy bitově stejné čtyři chunky. Každý průchod
+zahrnoval čtyři predikce, po něm následovaly čtyři opakované průchody
+a ověření první predikce přes rozhraní provideru.
+
+| Režim v kontejneru | Alokace po inferenci | Špička inference | Medián po zahřátí |
+| --- | ---: | ---: | ---: |
+| Hustý GPTQ | 15,17 GB | 15,20 GB | 107,4 ms |
+| Triton | 4,43 GB | 4,54 GB | 169,3 ms |
+| Triton s grafy před sdílením streamu | 5,83 GB | 5,94 GB | 108,8 ms |
+| Triton s grafy po sdílení streamu | 4,79 GB | 4,90 GB | 110,6 ms |
+
+Bloky nyní pro zachycení používají jeden pomocný CUDA stream a každý
+graf má stále vlastní paměťový fond. Po 415 přehráních a 320 přímých
+voláních klesla alokace o 1 040 187 392 bajtů. Po uzavření provideru
+zůstalo alokováno 64 MiB. Špička při načítání sbalené varianty zůstala
+15,64 GB. Ověření platí pro tuto sadu vstupů a neurčuje úspěšnost rolloutů.
+
+**Bitová shoda mezi prostředími závisí i na cuBLAS.** Pro stejné
+váhy, tokeny, masky a zpracované obrazové vstupy se kontejner lišil
+od lokální reference ve 218 z 224 hodnot FP32. Největší absolutní
+odchylka byla 0,0096331. Ve stejném obrazu jsme při dalším spuštění
+nahradili pouze dvojici knihoven cuBLAS a cuBLASLt verzí 12.1.3
+z hostitele. Triton s grafy i bez nich pak přesně reprodukoval
+všech 224 hodnot lokální reference. SDK čte verzi již načtené
+cuBLASLt a verzi cuDNN. Plugin předává tato čísla v identitě workeru,
+zatímco čítače grafů a alokace se ukládají do telemetrie.
+[Výsledky včetně otisků a jednotlivých časů](measurements/affine-inference-20261224.json)
+jsou v části `rtx4090.container_review`.

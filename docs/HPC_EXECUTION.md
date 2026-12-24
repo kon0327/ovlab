@@ -105,8 +105,8 @@ mounted the site SIF and source snapshot. It selected
 `training.determinism: strict` and `attention_backend: eager` and invoked
 the adapter directly.
 The SDK spawned the NCCL workers inside the training container.
-The final training packet included the SDK rank completion checks from
-`0871409` and OpenVLA support revision `7276a3c`.
+The final training packet used SDK revision `e77be4d` and OpenVLA
+support revision `7276a3c`.
 A controlled stop at the second step tested recovery
 across different allocations.
 
@@ -117,6 +117,7 @@ across different allocations.
 | Two GPUs with pause reporting | `294583` | `294673` | `294876` |
 | Two GPUs with worker log forwarding and per-device maxima | `295379` | `295575` | `295582` |
 | Two GPUs with per-rank completion checks and validated labels | `297384` | `297412` | `297646` |
+| Two GPUs with numerical library version checks | `298349` | `298441` | `298458` |
 
 The [per-step results and packet hashes](measurements/leonardo-native-ddp-20261224.json)
 include comparison results for each rank at steps two and four. Rank zero published
@@ -124,11 +125,13 @@ one recovery manifest for a single archive containing both rank states.
 The CPU audits checked the committed digest, metrics, cursor, trainable
 parameters, optimizer, RNG states and validation against uninterrupted
 runs. They excluded telemetry from the state comparison. Each exported
-adapter matched its continuous reference byte for byte. All four native
+adapter matched its continuous reference byte for byte. All five native
 DDP exports also matched the earlier two-rank script below. The final DDP
-run moved from `lrdn0945` to `lrdn0759`, peaked at 18.62 GB allocated per
+run moved from `lrdn1394` to `lrdn0744`, peaked at 18.62 GB allocated per
 device (maximum) and reached training loss 7.7312 and held-out token
-cross-entropy 8.04368. The global batch size differed between one and two
+cross-entropy 8.04368. The final audit also verified cuBLASLt 12.1.0,
+cuDNN 8.9.2 and matching strict numerical settings on both ranks at
+both recovery points. The global batch size differed between one and two
 GPUs. The four steps serve as an integration check.
 
 A separate two-process CPU/Gloo regression killed a worker during staging

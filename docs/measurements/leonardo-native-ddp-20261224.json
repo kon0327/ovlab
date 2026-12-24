@@ -473,5 +473,119 @@
     },
     "peak_vram_bytes": 18616228864,
     "changed_adapter_tensor_count": 852
+  },
+  {
+    "jobs": [
+      298349,
+      298441
+    ],
+    "cpu_verification_job": 298458,
+    "packet_sha256": "11b067967ace06a5bfe5db6dd7d667901cad7bfca537db6f9e42afbdb07e41e1",
+    "world_size": 2,
+    "metrics": [
+      {
+        "optimizer_step": 1,
+        "learning_rate": 0.0002,
+        "training_loss": 15.476176261901855,
+        "gradient_norm": 215.0,
+        "sample_indices": [
+          [
+            22,
+            4
+          ]
+        ],
+        "action_token_correct": 0,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 2,
+        "learning_rate": 0.000155,
+        "training_loss": 11.780545234680176,
+        "gradient_norm": 189.0,
+        "sample_indices": [
+          [
+            16,
+            5
+          ]
+        ],
+        "action_token_correct": 1,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 3,
+        "learning_rate": 6.500000000000002e-05,
+        "training_loss": 7.747206449508667,
+        "gradient_norm": 161.0,
+        "sample_indices": [
+          [
+            23,
+            1
+          ]
+        ],
+        "action_token_correct": 3,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      },
+      {
+        "optimizer_step": 4,
+        "learning_rate": 2e-05,
+        "training_loss": 7.731217861175537,
+        "gradient_norm": 148.0,
+        "sample_indices": [
+          [
+            20,
+            17
+          ]
+        ],
+        "action_token_correct": 2,
+        "action_token_count": 14,
+        "gradient_clipped_groups": [
+          "adapter"
+        ]
+      }
+    ],
+    "differences": {
+      "2-0": [],
+      "4-0": [],
+      "2-1": [],
+      "4-1": []
+    },
+    "adapter_sha256": "d254454ed0731c7072aff139bb3c1acc117224c2725242421949fc4fe997a4c6",
+    "numerics": {
+      "deterministic_algorithms": true,
+      "deterministic_warn_only": false,
+      "float32_matmul_precision": "highest",
+      "cublaslt_version": 120100,
+      "cudnn_version": 8902,
+      "matmul_allow_bf16_reduced_precision_reduction": true,
+      "cublas_workspace_config": ":4096:8",
+      "cudnn_benchmark": false,
+      "cudnn_deterministic": true,
+      "cudnn_allow_tf32": false,
+      "matmul_allow_tf32": false,
+      "flash_sdp": false,
+      "math_sdp": true,
+      "efficient_sdp": false,
+      "cudnn_sdp": false
+    },
+    "validation": {
+      "action_token_accuracy": 0.21428571428571427,
+      "action_token_cross_entropy": 8.043679646083287,
+      "action_tokens": 14,
+      "batches": 2,
+      "decoded_normalized_l1": 0.6817927170868348,
+      "invalid_action_token_rate": 0.0,
+      "role": "teacher_forced_validation"
+    },
+    "peak_vram_bytes": 18616228864,
+    "changed_adapter_tensor_count": 852
   }
 ]
