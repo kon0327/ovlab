@@ -91,6 +91,152 @@ assemblies reproduced all 304 canonical NPY files byte for byte. The largest
 time savings occurred during temporary publication. Final assembly still
 writes the canonical files individually. No new episodes were executed.
 
+## OpenVLA-7B LoRA training on Leonardo, 2026-12-24
+
+The smoke used four genuine demonstrations of one LIBERO-10 task from
+`libero/libero_10/1.0.0`. Records 1, 4, 5 and 11 (zero-based) from
+`liber_o10-train.tfrecord-00000-of-00032` were copied without changing
+the TFRecord payloads. A single-shard TFDS descriptor selected the
+`libero_10_no_noops` OpenVLA transform. Seed 42 and a 25% holdout split
+gave three training episodes and one held-out episode. The frame stride
+was five with a limit of eight frames per episode. Only the 24 training
+frames contributed to the fitted action statistics. Validation used two
+of the eight held-out frames. This checks the training path.
+
+* The checkpoint was `openvla/openvla-7b` revision
+  `47a0ec7fc4ec123775a391911046cf33cf9ed83f`. The launcher verified the
+  three model shards and metadata against the site download manifest.
+  The site snapshot omits three Hub Python files. The launcher removed
+  `auto_map` in a private copy of the metadata and used OpenVLA
+  `c8f03f4` via local AutoClass registration. Original weights stayed read-only.
+* The existing OVLAB OpenVLA SIF had SHA-256
+  `e25758f924f51de93f631ab5efe769d361ecb491b77cb4f5554be9347dc1a0be`.
+  Source mounts supplied SDK `603672a` and the corrected OpenVLA support
+  package `0fdf3c1`. The image used PyTorch 2.2.0, Transformers 4.40.1 and PEFT 0.11.1.
+  The container ran offline with no Hub downloads.
+* The recipe used BF16, LoRA rank 4, alpha 4, all linear layers, zero
+  dropout, seed 42, AdamW, one example per rank and no accumulation or
+  activation checkpointing. Of 7,555,090,720 parameters, 13,853,536 were
+  trainable. Gradient norms were measured before clipping at 1.0.
+  A one-step warmup and cosine decay gave learning rates 0.0002, 0.000155,
+  0.000065 and 0.00002.
+* Each pair ran an uninterrupted four-step reference, started a second
+  training run, requested a controlled pause at optimizer step two and
+  restored in a fresh Slurm allocation on a different node. The stopping
+  condition was set by the test. Actual Slurm delivery of SIGUSR1 was
+  tested separately in the CPU workflow below.
+
+### Recovery and numerical settings
+
+The single-GPU job invoked the production `OpenVlaTrainerAdapter` directly.
+For two ranks a separate site script used torchrun, NCCL, real OpenVLA
+forward and backward passes, the plugin's data pipeline and LoRA export,
+and the SDK's batch plan, optimizer schedule, gradient clipping and
+`TorchIndexedRecovery`. Both ranks checked the same global batch cursor
+and identical updated weights. Each rank owned its recovery directory.
+This experiment does not add native distributed recovery to the plugin
+or exercise an atomic multi-rank commit under an arbitrary rank failure.
+The regular indexed OpenVLA profile still requires one GPU.
+
+| Path | SDPA kernels | Start and pause | Resume |
+| --- | --- | --- | --- |
+| Native | Automatic | `282221` | `282230` |
+| Two-rank harness | Automatic | `282248` | `282263` |
+| Native | Math only | `282476` | `282781` |
+| Two-rank harness | Math only | `282519` | `282902` |
+
+All runs used eager Llama attention, deterministic PyTorch algorithms,
+`CUBLAS_WORKSPACE_CONFIG=:4096:8`, disabled cuDNN benchmarking and disabled
+TF32 for matmul. With automatic SDPA kernel selection, the runs diverged
+before the pause. The first step had equal loss, but the second step already
+had different losses. Job `282397` confirmed different parameters and
+AdamW state in the native step-two snapshots. Matching seeds and an eager
+language backbone alone did not guarantee deterministic training.
+
+The second pair of jobs for each world size also applied these settings in each
+training worker before loading the model and kept them through backward.
+
+```python
+torch.backends.cuda.enable_flash_sdp(False)
+torch.backends.cuda.enable_mem_efficient_sdp(False)
+torch.backends.cuda.enable_math_sdp(True)
+```
+
+The site launcher set these options for the test only. The single-rank
+loss fell from 14.6320 to 10.4277. Both native runs produced identical
+`adapter_model.safetensors` bytes with SHA-256
+`b7033464888be434b3f12fbac86b052ed182e985c2729c4cab5b5f2884843ebf`.
+OVLAB's checkpoint store finalized a private local copy after binding the
+verified site inventory. Checkpoint `checkpoint-c47581fcc8812d0cf25ecbfdc2a2d002`
+passed verification, including normalization and episode usage. The site
+inventory differs from the public full snapshot. This is a private test
+artifact outside the default model registry.
+
+PEFT's default export of a nested `language_model.lm_head` included its
+frozen base weight. The strict bundle validator rejected that export in
+job `282105`. The support package explicitly excludes frozen embedding weights
+during saving and during the loader's comparison against the adapter. Both
+LoRA factors for the head are retained. The final adapter held 878 tensors,
+852 of which changed from initialization on the single-GPU run.
+
+| Training input | SHA-256 |
+| --- | --- |
+| Original TFRecord shard | `40e014ad56148f3268fc19299f311265a16373186f22304293304a0911331af3` |
+| Four-record TFRecord | `c80fafe49ffdb8c23d0d565509980328a39e76b7a6eab801cfa6c56f20e51cd3` |
+| Prepared subset inventory | `75a985fc9cfb003f7fa957df7acd135c3a1abdd93121b12ccdff71f45565fccf` |
+| Site base manifest | `ddb759b6bc9b471b8fa2a2f480fcb6c011a7c7e5230d6625fccb0ffffa5f536c` |
+| Native math-only test packet | `37d7149bb5d3fa6b4f3397c104b5fc652c6e84fc5758b209ebbd1fed90ab550e` |
+| Two-rank math-only test packet | `a9cf0701a23d2097a8e481aca8189be74a862d5aed5d3a976960eb86d92e2bfe` |
+
+### Results with math SDPA on A100-SXM-64GB
+
+| Path | Node before pause | Resume node | Mean training loss at steps 1, 2, 3, 4 | Peak allocated on rank 0 |
+| --- | --- | --- | --- | --- |
+| Native, one GPU | `lrdn1469` | `lrdn1283` | 14.6320, 14.2140, 10.7596, 10.4277 | 18.58 GB |
+| DDP, two GPUs on one node | `lrdn1729` | `lrdn2665` | 15.4762, 11.7805, 7.7472, 7.7312 | 18.77 GB |
+
+The [per-rank measurements](measurements/leonardo-20261224-lora.csv)
+include the automatic SDPA controls. Compare resumed and uninterrupted
+runs within each row. The global batch size changes with the number of ranks.
+
+Independent CPU job `282987` compared both snapshots at steps two and
+four for each rank. All numerical state matched byte for byte, including
+trainable weights, AdamW and RNG states. Cursors, sample order, LR, norms,
+clipping and losses matched. The comparison excluded telemetry. In each
+run 852 adapter tensors changed between steps two and four. The two
+DDP ranks consumed different samples and agreed on the parameter digest
+after every step. Both DDP adapter files had SHA-256
+`d254454ed0731c7072aff139bb3c1acc117224c2725242421949fc4fe997a4c6`.
+The two native jobs had identical teacher-forced validation cross-entropy
+of 10.80194 on 14 action tokens from the held-out episode. These short
+checks provide no estimate of closed-loop LIBERO success.
+
+### Merging the native adapter and reloading the policy
+
+The first merge exhausted temporary storage on the node. Job `282923`
+used private scratch for the output and merged the resumed native adapter
+with the BF16 base. The output inventory matched all 982 expected tensor
+names. Recomputing the merged `lm_head`, layer 0 `q_proj` and layer 31
+`down_proj` from the LoRA factors yielded zero mismatches. The merged
+model index had SHA-256
+`9440e4e79c07490fc6d3704038a0ca79ed7567f507a6b3de44ecf8e75400908b`.
+
+Job `283463` exposed a mismatch in eager inference. Pinned OpenVLA appends
+token 29871 when the prompt lacks its suffix, leaving an explicit attention
+mask one token short. Job `283617` aligned the two inputs and produced
+a finite seven-component action twice with identical bytes on the first
+held-out image. The plugin now shares suffix handling with offline scoring
+and leaves calibration inputs unchanged.
+
+Job `283710` loaded the merged checkpoint through the patched plugin
+(`6a691cc`) on another A100. Both calls to `HuggingFaceOpenVlaRuntime.predict`
+used 38 token IDs and a matching mask. They reproduced the direct
+`predict_action` result exactly. The RGB frame SHA-256 was
+`9445bb2796bf202173c677557a43e6424f00568ee5ec03999ea571276f2da871`.
+This check used the newly trained BF16 policy. The separate
+[affine INT4 comparison](QUANTIZATION_MODULES_PLAN.md) used an existing
+H3-Q artifact.
+
 ## Leonardo Slurm regression, 2026-12-24
 
 These Booster debug jobs used OVLAB packages from `a9f67fe`, read-only
@@ -175,8 +321,8 @@ clipping and parameter digests. Both final weight digests were
 `940c7abd5dc3382ee0fa5a9e93cc14be8a336380dfcf0ad14129040be5a5f45c`.
 An independent comparison of the step-six checkpoints found equal model,
 optimizer, Python and CUDA RNG state for both ranks, step and data cursor.
-The trainer uses synthetic data. Multi-rank OpenVLA training requires its
-own qualification.
+This trainer uses synthetic data. The [OpenVLA training experiment](#openvla-7b-lora-training-on-leonardo-2026-12-24)
+above covers real LIBERO records and the scope of the two-rank test.
 
 ### Slurm warning and workflow recovery
 
