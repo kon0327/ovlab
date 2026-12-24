@@ -94,3 +94,41 @@ def test_ragged_bias_replay_multiple_shapes_and_cleanup():
     assert report["cuda_graphs"] == {"blocks": 1, "graphs": 2, "replays": 4, "eager_calls": 1}
     GraphBlocks.remove(model)
     assert "forward" not in vars(model[0])
+    model[0][0].codes = model[0][0].codes[:, :-1].contiguous()
+    with pytest.raises(ValueError, match="packed INT4 buffers"):
+        model[0][0].dequantize()
+
+
+@pytest.mark.gpu
+def test_graph_replay_preserves_input_semantics_and_rejects_rebound_buffers():
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("requires CUDA")
+    from ovlab_policy_sdk.inference_graphs import GraphBlocks
+
+    streams = set()
+
+    class Block(torch.nn.Module):
+        def forward(self, x, *, cache=False):
+            streams.add(torch.cuda.current_stream())
+            return x * x.stride(-1) + self.offset + int(cache)
+
+    model = torch.nn.Sequential(Block()).cuda().eval()
+    x = torch.arange(8, device="cuda", dtype=torch.float32)
+    model[0].register_buffer("offset", torch.ones_like(x[:4]))
+    graphs = GraphBlocks(model, ["0"], x.device)
+    graphs.install()
+    with torch.inference_mode():
+        assert torch.equal(model(x[::2]), x[::2] * 2 + 1)
+        assert torch.equal(model(x[:1].expand(4)), torch.ones_like(x[:4]))
+        streams.clear()
+        assert torch.equal(model[0](x[:4], cache=False), x[:4] + 1)
+        assert torch.equal(model[0](x[:4], cache=True), x[:4] + 2)
+        assert torch.equal(model[0](x[4:], cache=True), x[4:] + 2)
+        assert len(streams) == 1 and torch.cuda.current_stream() not in streams
+        assert graphs.stats == {"blocks": 1, "graphs": 2, "replays": 3, "eager_calls": 2}
+        model[0].offset = torch.zeros_like(x[:4])
+        with pytest.raises(RuntimeError, match="changed"):
+            model[0](x[:4], cache=True)
+    GraphBlocks.remove(model)
+    assert torch.equal(model(x[:4]), x[:4])

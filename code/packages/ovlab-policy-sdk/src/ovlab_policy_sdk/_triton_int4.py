@@ -33,6 +33,18 @@ class PackedLinear(torch.nn.Module):
         self.eval()
 
     def dequantize(self):
+        # A caller can rebind buffers after overlay validation. The kernel uses
+        # dense row-major offsets and cannot infer storage bounds from pointers.
+        rows, cols = self.out_features, self.in_features
+        grouped = (rows, triton.cdiv(cols, 128))
+        if (not self.codes.is_cuda or not 0 < rows * cols < 2**31
+                or any(t.device != self.codes.device or not t.is_contiguous()
+                       or t.dtype != dtype or t.shape != shape for t, dtype, shape in (
+                           (self.codes, torch.uint8, (rows, triton.cdiv(cols, 2))),
+                           (self.scales, torch.float16, grouped),
+                           (self.zeros, torch.uint8, grouped),
+                       ))):
+            raise ValueError("invalid packed INT4 buffers")
         with torch.cuda.device(self.codes.device):
             out = torch.empty((self.out_features, self.in_features), dtype=torch.bfloat16, device=self.codes.device)
             _decode[(triton.cdiv(out.numel(), 2048),)](
