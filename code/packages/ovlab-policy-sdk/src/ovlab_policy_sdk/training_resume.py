@@ -161,19 +161,27 @@ class TrainingRecovery:
     def request_stop(self) -> None:
         self.stop_requested = True
 
+    def poll_stop(self) -> bool:
+        """Check both signal requests and the worker's external pause probe."""
+        if self._should_stop is not None and self._should_stop():
+            self.request_stop()
+        return self.stop_requested
+
+    def checkpoint_due(self, step: int) -> bool:
+        """Decide the save cadence once, on the process owning the run."""
+        if type(step) is not int or step < 1 or (self.point is not None and step <= self.point.step):
+            raise TrainingRuntimeError("recovery steps must advance beyond the last saved step")
+        steps_due = self.every_steps is not None and step % self.every_steps == 0
+        time_due = self.every_seconds is not None and time.monotonic() - self._last_save >= self.every_seconds
+        return self.poll_stop() or steps_due or time_due
+
     def checkpoint(self, step: int, write_state: Callable[[Path], None]) -> None:
         """Check after a completed optimizer step and its durable metrics write.
 
         The callback writes a single opaque file at the supplied path. A stop
         request is reported only after state and its manifest are durable.
         """
-        if type(step) is not int or step < 1 or (self.point is not None and step <= self.point.step):
-            raise TrainingRuntimeError("recovery steps must advance beyond the last saved step")
-        if self._should_stop is not None and self._should_stop():
-            self.request_stop()
-        steps_due = self.every_steps is not None and step % self.every_steps == 0
-        time_due = self.every_seconds is not None and time.monotonic() - self._last_save >= self.every_seconds
-        if self.stop_requested or steps_due or time_due:
+        if self.checkpoint_due(step):
             self._save(step, write_state)
             if self.stop_requested:
                 raise TrainingPaused(f"saved recovery state at step {step}")

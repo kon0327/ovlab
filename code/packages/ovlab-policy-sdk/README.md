@@ -115,6 +115,42 @@ each optimizer row. Persist `best`, `initial` and `last` in the session evidence
 The [standalone trainer tests](../../tests/unit/training/test_training_torch.py)
 exercise the recovery boundary independently of model packages.
 
+### Distributed indexed recovery
+
+For replicated training, initialize the default PyTorch process group and
+select the local CUDA device before constructing the recovery session. Keep
+one host segment lock and one writer for `metrics.jsonl`. Rank zero supplies
+the restored `TrainingRecovery`. Every rank shares the same run directory.
+
+```python
+from ovlab_policy_sdk.training_distributed import DistributedRecovery
+
+group = DistributedRecovery(manager if rank == 0 else None)
+plan = TrainingBatchPlan(index_digest, len(dataset), world_size * per_rank, seed, drop_last=True)
+local = slice(rank * per_rank, (rank + 1) * per_rank)
+session = TorchIndexedRecovery(
+    group, plan=plan, load_batch=lambda ids: collate([dataset[i] for i in ids[local]]),
+    parameters=trainable_named_tensors, buffers=mutable_named_buffers,
+    optimizer=optimizer, accumulation=accumulation, max_steps=max_steps,
+)
+```
+
+All ranks call `session.checkpoint` at each completed optimizer step after
+the primary rank writes its metrics. A stop request on any rank triggers a
+joint save. Each rank stages its own tensors, optimizer, RNG and evidence.
+Rank zero combines the files into one seekable, uncompressed `step-N.state`
+archive and commits the usual `latest.json` only after all ranks report
+success. Budget space for both the rank files and the archive during a save.
+The host verifies the archive digest before resume. Each rank reads its own
+member directly. The world size and shared batch plan must remain fixed.
+
+Every rank receives `TrainingPaused` after the joint commit. On a worker
+failure, terminate the segment and restore from the latest manifest.
+Configure a finite process-group timeout. Incomplete files left by a crash
+are ignored and uncommitted metrics are trimmed. The
+[Gloo tests](../../tests/unit/training/test_training_distributed.py) cover
+exact continuation, publication failures and worker loss during a save.
+
 ## Quantization providers
 
 A `module:quantization` project exports a

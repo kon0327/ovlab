@@ -1,4 +1,4 @@
-"""Optional, single-process PyTorch recovery for indexed training.
+"""Optional PyTorch recovery for indexed training.
 
 The trainer selects live tensors and prepares batches. TrainingRecovery owns
 the durable file, metrics boundary, cadence and signal handling. Importing
@@ -10,10 +10,12 @@ from collections.abc import Callable, Mapping
 import os
 from pathlib import Path
 import random
-from typing import Any
+from typing import Any, BinaryIO
 
 from .training_data import TrainingBatchPlan
+from .training_distributed import DistributedRecovery
 from .training_errors import TrainingRuntimeError
+from .training_identity import identity
 from .training_resume import TrainingRecovery
 
 TORCH_STATE_FORMAT = "ovlab.torch-indexed-state/v1"
@@ -53,7 +55,7 @@ class TorchIndexedRecovery:
     """
 
     def __init__(
-        self, recovery: TrainingRecovery | None, *, plan: TrainingBatchPlan,
+        self, recovery: TrainingRecovery | DistributedRecovery | None, *, plan: TrainingBatchPlan,
         load_batch: Callable[[tuple[int, ...]], Any], parameters: Mapping[str, Any],
         buffers: Mapping[str, Any], optimizer: Any, accumulation: int, max_steps: int,
         state_format: str = TORCH_STATE_FORMAT,
@@ -73,7 +75,13 @@ class TorchIndexedRecovery:
         self.batch_indices: list[tuple[int, ...]] = []
         self._indices = None
         self._layout = self._optimizer_layout()
-        if recovery is not None and recovery.point is not None:
+        if isinstance(recovery, DistributedRecovery):
+            recovery.initialize(identity("torch-indexed", {
+                "format": state_format, "plan": plan.sha256, "accumulation": accumulation,
+                "max_steps": max_steps, "optimizer_layout": self._layout,
+                "track_numpy": track_numpy, "numerics": torch_numerics(),
+            }, length=64), self._restore)
+        elif recovery is not None and recovery.point is not None:
             self._restore(recovery.point.path, recovery.point.step)
 
     def _optimizer_layout(self):
@@ -114,6 +122,18 @@ class TorchIndexedRecovery:
         if self.recovery is not None:
             self.recovery.checkpoint(step, self._save)
 
+    def _cuda_rng_devices(self):
+        import torch
+
+        if not isinstance(self.recovery, DistributedRecovery):
+            return range(torch.cuda.device_count())
+        # A rank must not initialize CUDA contexts on its peers' devices.
+        devices = {tensor.device.index for tensors in (self.parameters, self.buffers)
+                   for tensor in tensors.values() if tensor.is_cuda}
+        if self.recovery.device.type == "cuda":
+            devices.add(self.recovery.device.index)
+        return sorted(devices)
+
     def _save(self, path: Path) -> None:
         import torch
 
@@ -131,11 +151,11 @@ class TorchIndexedRecovery:
             "optimizer": self.optimizer.state_dict(), "optimizer_layout": self._layout,
             "numerics": torch_numerics(),
             "python_rng": random.getstate(), "numpy_rng": numpy_rng, "torch_rng": torch.get_rng_state(),
-            "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+            "cuda_rng": [torch.cuda.get_rng_state(index) for index in self._cuda_rng_devices()],
             "evidence": self.evidence,
         }, path)
 
-    def _restore(self, path: Path, step: int) -> None:
+    def _restore(self, path: Path | BinaryIO, step: int) -> None:
         import torch
 
         state = torch.load(path, map_location="cpu", weights_only=True)
@@ -169,14 +189,15 @@ class TorchIndexedRecovery:
                 saved = state[key][name]
                 if not torch.is_tensor(saved) or saved.shape != tensor.shape or saved.dtype != tensor.dtype:
                     raise TrainingRuntimeError(f"recovery tensor changed: {name}")
-        if not isinstance(state.get("cuda_rng"), list) or len(state["cuda_rng"]) != torch.cuda.device_count():
+        devices = self._cuda_rng_devices()
+        if not isinstance(state.get("cuda_rng"), list) or len(state["cuda_rng"]) != len(devices):
             raise TrainingRuntimeError("recovery CUDA inventory changed")
         if "numpy_rng" not in state or (state["numpy_rng"] is not None) != self.track_numpy:
             raise TrainingRuntimeError("recovery NumPy RNG policy changed")
         try:
             random.Random(0).setstate(state["python_rng"])
             torch.Generator().set_state(state["torch_rng"])
-            for index, rng in enumerate(state["cuda_rng"]):
+            for index, rng in zip(devices, state["cuda_rng"]):
                 torch.Generator(device=f"cuda:{index}").set_state(rng)
             if self.track_numpy:
                 import numpy as np
@@ -199,5 +220,5 @@ class TorchIndexedRecovery:
             np.random.set_state(numpy_rng)
         random.setstate(state["python_rng"])
         torch.set_rng_state(state["torch_rng"])
-        if state["cuda_rng"]:
-            torch.cuda.set_rng_state_all(state["cuda_rng"])
+        for index, rng in zip(devices, state["cuda_rng"]):
+            torch.cuda.set_rng_state(rng, index)
