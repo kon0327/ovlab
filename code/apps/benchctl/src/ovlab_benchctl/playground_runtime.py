@@ -64,6 +64,18 @@ def _interrupt(path, pid):
 
 def stop(owner, *, timeout=60):
     errors, sessions, models = [], [], []
+    # A signalled session may finish its own cleanup before the sweep below.
+    # Include those same instances in the CLI summary.
+    before = {}
+    for path in owner.state_root.glob("*/deployment.json"):
+        if path.is_symlink() or path.parent.is_symlink():
+            continue
+        try:
+            record = json.loads(path.read_text())
+            if record.get("managed_by") == owner.managed_by and record.get("status") == "ready":
+                before[path] = record["container_id"]
+        except (OSError, ValueError, KeyError, AttributeError):
+            continue
     for path in _directory(owner).glob("[0-9]*-*"):
         try:
             pid = int(path.name.split("-", 1)[0])
@@ -79,16 +91,19 @@ def stop(owner, *, timeout=60):
                 break
             time.sleep(0.1)
 
-    # Services persist across UI exits. Scan after closing sessions so an in-flight
-    # deployment can finish recording its container before we take its lock.
+    # Sweep leftovers from older sessions and interrupted launches.
     for path in sorted(owner.state_root.glob("*/deployment.json")):
         if path.is_symlink() or path.parent.is_symlink():
             continue
         try:
             record = json.loads(path.read_text())
-            if record.get("managed_by") == owner.managed_by and record.get("status") != "stopped":
-                if owner.stop_owned(path.parent.name):
+            if record.get("managed_by") != owner.managed_by:
+                continue
+            if record.get("status") == "stopped":
+                if sessions and path in before and before[path] == record.get("container_id"):
                     models.append(path.parent.name)
+            elif owner.stop_owned(path.parent.name):
+                models.append(path.parent.name)
         except Exception as exc:
             errors.append(f"{path.parent.name}: {exc}")
     if errors:

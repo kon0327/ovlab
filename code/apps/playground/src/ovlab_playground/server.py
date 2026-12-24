@@ -45,7 +45,8 @@ class PlaygroundServer:
                       "/criteria.js": (ui / "criteria.js", "text/javascript"),
                       "/fullscreen.js": (ui / "fullscreen.js", "text/javascript"),
                       "/styles.css": (ui / "styles.css", "text/css")}
-        self.connected = False
+        self.socket = None
+        self.stopping = asyncio.Event()
         self.sent_sensors = None
         self.steps = deque()
 
@@ -112,7 +113,8 @@ class PlaygroundServer:
 
     async def discover(self):
         self.services = await asyncio.to_thread(self.deployments.discover, connected=dict(self.session.bound_containers))
-        self.session.sync_services(self.services)
+        if not self.stopping.is_set():
+            self.session.sync_services(self.services)
 
     async def prepare_model(self, message):
         if message["type"] == "model.attach":
@@ -122,7 +124,7 @@ class PlaygroundServer:
 
     async def monitor(self, socket):
         monitor = ResourceMonitor()
-        while True:
+        while not self.stopping.is_set():
             identity = self.session.identity
             container = self.session.bound_containers.get(identity["id"])
             start = time.monotonic()
@@ -132,6 +134,8 @@ class PlaygroundServer:
             await asyncio.sleep(max(.1, 2 - (time.monotonic() - start)))
 
     async def publish(self, socket, *, redraw=True, picked=False, discovered=False):
+        if self.stopping.is_set():
+            return
         if redraw:
             frames, self.trajectory = self.session.render()
         state = self.session.state()
@@ -139,6 +143,7 @@ class PlaygroundServer:
             state["view"] = self.session.simulator.view()
             state["picked"] = picked
         state["can_deploy"] = self.deployments is not None
+        state["session_models"] = sorted(self.deployments.started) if self.deployments else []
         state["services"] = [{k: v for k, v in row.items() if k != "container_id"} for row in self.services]
         state["discovered"] = discovered
         state["deploying"] = (self.deployments.progress or "Starting model…") if self.launch else None
@@ -158,10 +163,13 @@ class PlaygroundServer:
                 self.sent_sensors = frames[1]
 
     async def connect(self, socket):
-        if self.connected:
+        if self.stopping.is_set():
+            await socket.close(1001, "Playground is shutting down")
+            return
+        if self.socket is not None:
             await socket.close(1008, "Another tab controls this session")
             return
-        self.connected = True
+        self.socket = socket
         self.sent_sensors = None
         self.steps.clear()
         session = self.session
@@ -171,7 +179,7 @@ class PlaygroundServer:
             await self.publish(socket)
             next_step = next_frame = next_sensors = time.monotonic()
             frequency = session.simulator.capabilities.action_spec.control_frequency_hz
-            while True:
+            while not self.stopping.is_set():
                 running = session.phase == "RUNNING" or session.step_once
                 timeout = max(0.0001, next_step - time.monotonic()) if running else None
                 if self.launch:
@@ -181,6 +189,8 @@ class PlaygroundServer:
                     try:
                         data = await asyncio.wait_for(socket.recv(), timeout)
                     except asyncio.TimeoutError:
+                        if self.stopping.is_set():
+                            break
                         if self.launch:
                             if not self.launch.done():
                                 if progress != self.deployments.progress:
@@ -193,6 +203,8 @@ class PlaygroundServer:
                             await socket.send(json.dumps({"type": "model.progress", "step": 3,
                                                           "message": f"Connecting to {project} on port {port}…"}))
                             await self.discover()
+                            if self.stopping.is_set():
+                                break
                             if not any(expected.items() <= row.items() for row in self.services):
                                 raise ValueError("The deployment is no longer available. Refresh the service list.")
                             session.command({"type": "model.connect", "port": port, "project": project})
@@ -221,10 +233,17 @@ class PlaygroundServer:
                             continue
                         next_frame = now + (1 / 12 if session.speed == "max" else 1 / 30)
                     else:
+                        if self.stopping.is_set():
+                            break
                         if not isinstance(data, str):
                             raise ValueError("Commands must be JSON text")
                         message = json.loads(data)
                         op = message.get("type") if isinstance(message, dict) else None
+                        if op == "session.shutdown":
+                            if message.get("session") != session.records.root.name:
+                                raise ValueError("Shutdown requires the current Playground session ID.")
+                            self.stopping.set()
+                            break
                         if op == "resources.watch":
                             if message.get("enabled") is True and telemetry is None:
                                 telemetry = asyncio.create_task(self.monitor(socket))
@@ -286,6 +305,8 @@ class PlaygroundServer:
                     if session.phase == "RUNNING" and op not in ("scene.update", "pick", "scene.preview"):
                         session.command({"type": "mission.pause"})
                     await socket.send(json.dumps({"type": "error", "message": str(exc)[:500]}))
+                if self.stopping.is_set():
+                    break
                 if redraw and not session.identity["remote"]:
                     # Local motion and free physics consume no camera payload.
                     # Sample previews on pause, after edits and once a second
@@ -294,6 +315,8 @@ class PlaygroundServer:
                         session.simulator.sample_sensors()
                         next_sensors = time.monotonic() + 1
                 await self.publish(socket, redraw=redraw, picked=picked)
+            # Keep the controlling tab connected until cleanup reports its result.
+            await socket.wait_closed()
         except ConnectionClosed:
             pass
         finally:
@@ -305,9 +328,30 @@ class PlaygroundServer:
                 session.command({"type": "mission.pause"})
             session.step_once = False
             self.sent_sensors = None
-            self.connected = False
+            self.socket = None
 
-    async def run(self, port, *, check_loopback=None):
+    async def _shutdown(self, cleanup):
+        print("\nShutting down Playground…", flush=True)
+        if self.deployments:
+            self.deployments.closing = True
+        socket = self.socket
+        if socket is not None:
+            with suppress(ConnectionClosed):
+                await socket.send(json.dumps({"type": "session.stopping"}))
+        if self.launch:
+            # The worker may still be recording or rolling back a container.
+            # Cancelling to_thread would leave its thread running.
+            await asyncio.gather(self.launch, return_exceptions=True)
+        try:
+            await cleanup()
+        except Exception:
+            if socket is not None:
+                await socket.close(1011, "Playground shutdown incomplete. Check the terminal.")
+            raise
+        if socket is not None:
+            await socket.close(1000, "Playground stopped")
+
+    async def run(self, port, *, cleanup, check_loopback=None):
         for _ in range(3):
             async with serve(self.connect, "127.0.0.1", port, process_request=self.request,
                              max_size=8192, max_queue=8, compression=None) as server:
@@ -325,6 +369,7 @@ class PlaygroundServer:
                         print("Could not verify the URL from Windows. Check WSL localhost forwarding.",
                               file=sys.stderr, flush=True)
                 print(f"OVLAB Playground  http://127.0.0.1:{actual}/\nRecords  {self.session.records.root}", flush=True)
-                await server.serve_forever()
+                await self.stopping.wait()
+                await self._shutdown(cleanup)
                 return
         raise RuntimeError("The chosen ports reached other applications on Windows. Try a different --port.")

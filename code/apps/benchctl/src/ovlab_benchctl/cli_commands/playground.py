@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import os
 from pathlib import Path
+import signal
 
 from . import shared
 from ..command_protocol import CliUsageError
@@ -13,7 +14,7 @@ from ..command_protocol import CliUsageError
 def register(commands):
     parser = commands.add_parser("playground", help="explore LIBERO-Goal in a local browser session",
                                  description="Start a local physics editor. Models are optional.")
-    parser.set_defaults(handler=_playground)
+    parser.set_defaults(handler=_playground, render="raw")
     parser.add_argument("--port", type=int, default=0, help="loopback UI port (default: choose a free port)")
     parser.add_argument("--seed", type=int, default=0, help="LIBERO and policy seed")
     parser.add_argument("--initial-state", type=int, default=0, help="LIBERO-Goal initial state index")
@@ -27,7 +28,7 @@ def register(commands):
     endpoint.add_argument("--demo", action="store_true", help="scripted motion preview without a model")
     endpoint.add_argument("--policy-port", type=int, help="existing OVLAB policy RPC port on 127.0.0.1")
     endpoint.add_argument("--policy-socket", type=Path, help="existing local OVLAB policy RPC socket")
-    endpoint.add_argument("--deploy", metavar="PLUGIN_OR_YAML", help="start or reuse a persistent model service and connect")
+    endpoint.add_argument("--deploy", metavar="PLUGIN_OR_YAML", help="start a model until shutdown or reuse a running service")
     parser.add_argument("--deploy-port", type=int, help="override the model port for --deploy")
     parser.add_argument("--quantization", help="override the inference precision for --deploy")
     parser.add_argument("--no-build", action="store_true", help="use an existing model image for --deploy")
@@ -36,7 +37,7 @@ def register(commands):
     stop = parser.add_subparsers(dest="playground_command").add_parser(
         "stop", help="stop local Playground sessions and the models they started",
         description="Stop this user's Playground sessions and their model services in this checkout.")
-    stop.set_defaults(handler=_stop)
+    stop.set_defaults(handler=_stop, render=None)
     shared.output_options(stop, detail=False)
 
 
@@ -66,7 +67,15 @@ def _playground(args):
     root = shared.repository_root()
     models = PlaygroundModels(root, {}, profile=args.profile, offline=args.offline)
     with shared.interruptible(), running(models.owner):
-        return _serve(args, root, models)
+        try:
+            _serve(args, root, models)
+        except KeyboardInterrupt:
+            # Startup can be interrupted before the event loop takes over.
+            print("\nShutting down Playground…", flush=True)
+        finally:
+            if models.started:
+                models.shutdown()
+    return "Playground stopped."
 
 
 def _configure_renderer(mode, *, wsl, environment):
@@ -149,22 +158,40 @@ def _serve(args, root, models):
         if args.video or args.video_fps:
             session.records.configure_video(args.video_fps or 5)
             print(f"Recording at {session.records.video_fps} fps · {session.records.reports}", flush=True)
-        server = PlaygroundServer(session, root / "code/apps/playground-ui", deployments=models)
-        async def serve():
-            try:
-                await server.run(args.port, check_loopback=windows_reaches_session if wsl else None)
-            finally:
-                # Signal the browser's deployment worker before asyncio joins it.
-                models.closing = True
 
-        try:
-            asyncio.run(serve())
-        finally:
-            try:
-                if session.mission:
-                    session.command({"type": "mission.stop"})
-            finally:
-                worker.shutdown()
+        def finish_session():
+            with ExitStack() as adapters:
                 for adapter, _, _ in session.models.values():
                     if adapter is not None and adapter is not policy:
-                        adapter.close()
+                        adapters.callback(adapter.close)
+                adapters.callback(worker.shutdown)
+                if session.mission:
+                    print("Saving the current mission and any recording…", flush=True)
+                    session.command({"type": "mission.stop"})
+                    if session.records.video_error:
+                        raise RuntimeError(session.records.video_error)
+
+        stack.callback(finish_session)
+        server = PlaygroundServer(session, root / "code/apps/playground-ui", deployments=models)
+
+        async def cleanup():
+            try:
+                # MuJoCo must release its context on the thread that created it.
+                stack.close()
+            finally:
+                stopped = await asyncio.to_thread(models.shutdown)
+                if stopped:
+                    print("Stopped models  " + ", ".join(stopped), flush=True)
+
+        async def serve():
+            loop = asyncio.get_running_loop()
+            # Defer signals to a safe point between simulation steps. Repeated
+            # requests can't interrupt the final snapshot or MP4 trailer.
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(signum, server.stopping.set)
+            try:
+                await server.run(args.port, cleanup=cleanup, check_loopback=windows_reaches_session if wsl else None)
+            finally:
+                models.closing = True
+
+        asyncio.run(serve())

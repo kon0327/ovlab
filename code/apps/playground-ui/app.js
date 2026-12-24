@@ -6,13 +6,14 @@ const socket = new WebSocket("ws://" + location.host + "/session");
 socket.binaryType = "arraybuffer";
 let state, selected, drag, errorTimer, lastChunk, lastSnapshot, previewOwner;
 let tool = "move";
+let stopping = false;
 const initialCamera = {azimuth:231, elevation:-35, distance:1.65};
 let camera = {...initialCamera};
 const slots = [[.18,.18],[.30,0],[.32,-.25],[.25,.36],[.30,-.42],[.37,.22],
                [.08,.40],[-.10,.4],[-.28,.4],[-.16,-.44],[.04,-.45],[-.35,-.43]];
 
 function send(type, fields = {}) {
-  if (socket.readyState !== WebSocket.OPEN) return;
+  if (stopping || socket.readyState !== WebSocket.OPEN) return;
   if (state?.mission_id && ["pick","scene.preview","scene.update"].includes(type)) {
     fields = {...fields, mission_id:state.mission_id};
   }
@@ -233,6 +234,7 @@ function update(message) {
   }
   if (first) {
     $("connection").textContent = "Local session";
+    for (const button of document.querySelectorAll(".shutdown")) button.disabled = !state.session_models;
     $("connection").className = "on";
     $("robot").replaceChildren(...state.robots.map(name => new Option(name, name)));
 
@@ -297,9 +299,48 @@ function update(message) {
   }
 }
 
+const shutdownDialog = $("shutdownDialog");
+for (const button of document.querySelectorAll(".shutdown")) {
+  button.onclick = () => {
+    $("shutdownInfo").textContent = state.mission_id
+      ? "This will stop and save the current mission, finish any recording and close this session."
+      : "This will close this session. Saved missions and recordings will stay on disk.";
+    const models = state.session_models;
+    const current = state.services.find(service => "tcp-" + service.port === state.policy.id);
+    const notes = [];
+    if (state.deploying) notes.push("Playground will cancel model startup.");
+    if (models.length) notes.push("Models to stop · " + models.join(", ") + ".");
+    if (current && !models.includes(current.id)) notes.push(current.id + " will keep running.");
+    $("shutdownModels").textContent = notes.join(" ") || "Only models started by this session will stop.";
+    shutdownDialog.showModal();
+  };
+}
+$("cancelShutdown").onclick = () => shutdownDialog.close();
+shutdownDialog.oncancel = event => { if (stopping) event.preventDefault(); };
+$("confirmShutdown").onclick = () => {
+  send("session.shutdown",{session:state.session});
+  $("confirmShutdown").disabled = true;
+};
+
+function shutdownStatus(title, info) {
+  stopping = true;
+  for (const dialog of document.querySelectorAll("dialog[open]")) {
+    if (dialog !== shutdownDialog) dialog.close();
+  }
+  $("shutdownTitle").textContent = title;
+  $("shutdownInfo").textContent = info;
+  $("shutdownModels").textContent = "";
+  $("shutdownActions").hidden = true;
+  if (!shutdownDialog.open) shutdownDialog.showModal();
+}
+
 socket.onmessage = event => {
+  if (stopping) return;
   if (typeof event.data === "string") {
     const message = JSON.parse(event.data);
+    if (message.type === "session.stopping") {
+      return shutdownStatus("Shutting down Playground…","Finishing any recording and closing services. Each local model can take up to 30 seconds to stop.");
+    }
     if (message.type === "goal.preview") return Criteria.preview(message);
     if (message.type === "preview") {
       const owner = previewOwner;
@@ -314,6 +355,10 @@ socket.onmessage = event => {
     if (message.type === "resources") return Fullscreen.resources(message);
     if (typeof Connector !== "undefined" && Connector.receive(message)) return;
     if (message.type === "error") {
+      if (shutdownDialog.open && $("confirmShutdown").disabled) {
+        $("confirmShutdown").disabled = false;
+        shutdownDialog.close();
+      }
       previewOwner = null;
       cancelDrag();
       error(message.message);
@@ -334,11 +379,16 @@ socket.onclose = event => {
   cancelDrag();
   $("endpoint").close();
   $("goalBuilder").close();
-  $("connection").textContent = "Offline";
+  for (const button of document.querySelectorAll(".shutdown")) button.disabled = true;
+  const stopped = event.code === 1000 && event.reason === "Playground stopped";
+  $("connection").textContent = stopped ? "Stopped" : "Offline";
   $("connection").className = "";
   for (const field of document.querySelectorAll("fieldset")) field.disabled = true;
   $("after").disabled = $("speed").disabled = $("robot").disabled = $("liveMode").disabled = true;
   $("busy").hidden = true;
+  if (stopped) return shutdownStatus("Playground stopped","You can close this tab. Run ./ovlab playground to start a new session.");
+  if (stopping) return shutdownStatus("Shutdown unconfirmed","Check the Playground terminal for details.");
+  shutdownDialog.close();
   error(event.reason || "Local session disconnected. Reload to reconnect.", true);
 };
 

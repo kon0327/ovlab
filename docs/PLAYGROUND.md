@@ -22,7 +22,9 @@ evaluates conditions on the objects and fixtures currently in the scene.
 Enable **Run settings → Record video** or pass `--video-fps 10` to
 [record the main camera](../code/apps/playground/README.md#record-a-mission).
 Each recorded mission is available under **Recordings** for playback and download.
-Run `./ovlab playground stop` to close the sessions and the models they launched.
+**Ctrl+C** and the [Shut down button](../code/apps/playground/README.md#shut-down-playground)
+save an unfinished mission and stop this session and its newly launched models.
+Run `./ovlab playground stop` to close all local sessions and their models.
 To choose the next implementation task, see [the delivery plan](#11-phases).
 
 The [metric and report module separation](MODULE_ARCHITECTURE.md) has shipped.
@@ -328,6 +330,7 @@ mission. Each JSON command has a `type` and a maximum size of 8 KiB.
 | `goal.preview`, `goal.set` | In EDIT, preview a `goal` with a `revision` echoed in the response or apply the goal for subsequent missions. Set `goal` to null for an operator verdict. |
 | `mission.start`, `mission.update_instruction` | Start with `text` and optional `max_steps`. An explicit `goal` replaces the current rules. Update with `text` and optional boolean `flush`. |
 | `mission.pause`, `mission.resume`, `mission.step`, `mission.stop` | No fields. Single stepping requires PAUSED. |
+| `session.shutdown` | Pass the current `state.session` as `session` from the controlling tab. The server sends `session.stopping` and closes with code 1000 and reason `Playground stopped` after cleanup. |
 | `mission.verdict`, `session.set` | Boolean `success` in operator mode or the `after_mission` reset mode |
 | `snapshot.save`, `snapshot.restore` | Save the current scene or restore a known session `id` |
 

@@ -406,7 +406,7 @@ class ModelDeployment:
             record_path, record = self._record(target)
             return self._stop(record_path, record, dry_run=False)
 
-    def stop_owned(self, identifier):
+    def stop_owned(self, identifier, *, expected_container_id=None):
         """Stop only a container created by this owner, even if its YAML was deleted."""
         if not self.managed_by or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", identifier):
             raise ValueError("Expected a deployment owner and a valid deployment ID")
@@ -414,6 +414,10 @@ class ModelDeployment:
         with self._lock(identifier):
             record = json.loads(path.read_text())
             if record.get("managed_by") != self.managed_by or record.get("status") == "stopped":
+                return False
+            # A different session may have redeployed the same ID. Check the
+            # exact instance under the deployment lock before inspecting Docker.
+            if expected_container_id is not None and record.get("container_id") != expected_container_id:
                 return False
             if record["deployment_id"] != identifier or record["container_name"] != f"ovlab-{identifier}":
                 raise ConfigCompatibilityError("deployment identity differs from its record directory")

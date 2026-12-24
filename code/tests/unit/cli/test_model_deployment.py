@@ -271,6 +271,49 @@ def test_playground_shutdown_aborts_pending_model_startup(deployment):
     assert not docker.created
 
 
+def test_session_shutdown_stops_only_its_own_launch_and_not_reuse(deployment, monkeypatch):
+    owner, docker = deployment
+    monkeypatch.setattr("ovlab_benchctl.playground_models._available", lambda port: True)
+    owner.managed_by = playground_deployment(ROOT, environment=owner.environment).managed_by
+    first, second = (PlaygroundModels(ROOT, ["openvla"]) for _ in range(2))
+    first.owner = second.owner = owner
+    docker.plan = owner.plan("configs/.tests/deploy/openvla.yaml")
+    first.start(docker.plan)
+    second.start(docker.plan)
+    assert second.shutdown() == [] and docker.created
+    assert first.shutdown() == [docker.plan.deployment_id]
+    assert not docker.created
+    assert first.shutdown() == []
+    assert [cmd for cmd in docker.commands if cmd[:3] == ["docker", "container", "stop"]] == [
+        ["docker", "container", "stop", "--time", "30", "container-1"]]
+
+
+def test_session_shutdown_never_stops_a_redeployment_with_same_name(deployment, monkeypatch):
+    owner, docker = deployment
+    monkeypatch.setattr("ovlab_benchctl.playground_models._available", lambda port: True)
+    owner.managed_by = playground_deployment(ROOT, environment=owner.environment).managed_by
+    launcher = PlaygroundModels(ROOT, ["openvla"])
+    launcher.owner = owner
+    docker.plan = owner.plan("configs/.tests/deploy/openvla.yaml")
+    launcher.start(docker.plan)
+    path = Path(docker.plan.state_directory) / "deployment.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "container_id": "replacement"}))
+    assert launcher.shutdown() == [] and docker.created
+
+
+def test_session_shutdown_after_failed_endpoint_verification(deployment, monkeypatch):
+    owner, docker = deployment
+    monkeypatch.setattr("ovlab_benchctl.playground_models._available", lambda port: True)
+    owner.managed_by = playground_deployment(ROOT, environment=owner.environment).managed_by
+    launcher = PlaygroundModels(ROOT, ["openvla"])
+    launcher.owner = owner
+    docker.plan = owner.plan("configs/.tests/deploy/openvla.yaml")
+    monkeypatch.setattr(owner, "connection_endpoint", lambda target: {})
+    with pytest.raises(ValueError, match="endpoint changed"):
+        launcher.start(docker.plan)
+    assert launcher.shutdown() == [docker.plan.deployment_id] and not docker.created
+
+
 def test_deployment_rejects_existing_container_and_cleans_failed_start(deployment):
     owner, docker = deployment
     plan = owner.plan("configs/.tests/deploy/openvla.yaml")

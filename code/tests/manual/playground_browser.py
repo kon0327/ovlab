@@ -159,6 +159,11 @@ def exercise(port, screenshot, physics=False):
         expect(page.locator("#busy")).to_be_hidden(timeout=30000)
         expect(page.locator("#snapshot option")).to_have_count(1)
         expect(page.locator("#phase")).to_have_text("EDIT")
+        page.click("#shutdown")
+        expect(page.locator("#cancelShutdown")).to_be_focused()
+        page.click("#cancelShutdown")
+        expect(page.locator("#shutdownDialog")).to_be_hidden()
+        expect(page.locator("#connection")).to_have_text("Local session")
         expect(page.locator(".palette #robot")).to_be_visible()
         expect(page.locator("#model optgroup")).to_have_count(0)
         expect(page.locator('#model option[value="preview"]')).to_have_count(0)
@@ -282,6 +287,18 @@ def exercise(port, screenshot, physics=False):
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         expect(page.locator("#error")).to_be_hidden()
+        if not page.evaluate("state.policy.remote"):
+            # Only shut down the disposable scripted demo.
+            page.fill("#limit", "1000")
+            page.click("#start")
+            expect(page.locator("#phase")).to_have_text("RUNNING")
+            page.click("#pause")
+            expect(page.locator("#phase")).to_have_text("PAUSED")
+            page.click("#shutdown")
+            expect(page.locator("#shutdownInfo")).to_contain_text("save the current mission")
+            page.click("#confirmShutdown")
+            expect(page.locator("#shutdownTitle")).to_have_text("Playground stopped", timeout=30000)
+            expect(page.locator("#error")).to_be_hidden()
         assert not errors, errors
         browser.close()
 

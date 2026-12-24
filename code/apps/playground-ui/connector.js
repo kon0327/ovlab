@@ -97,7 +97,7 @@ const Connector = (() => {
     $("portHint").textContent = row.alternative
       ? "Port " + row.port + " is busy. A free port will be paired automatically."
       : "Automatic port pairing · preferred port " + row.port;
-    $("serviceInfo").textContent = "The model stays running after Playground closes. Stop with ./ovlab deploy stop " + row.id;
+    $("serviceInfo").textContent = "New models stop when you shut down this Playground session. Closing the tab keeps them running.";
   }
 
   function mode(start, refresh = true) {

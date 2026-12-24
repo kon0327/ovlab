@@ -1,10 +1,13 @@
 """Local deployment choices shared by Playground CLI and browser sessions."""
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 import re
+import signal
 import socket
 import subprocess
+import time
 
 from .checkpointing import LatestCheckpointSelection, _hf_snapshot
 from .config_bundle import ConfigBundleBuilder
@@ -50,8 +53,52 @@ class PlaygroundModels:
         self.progress = ""
         self.step = 1
         self.closing = False
-        self.owner = playground_deployment(root, progress=self._progress)
+        self.started = {}
+        self.owner = playground_deployment(root, progress=self._progress, runner=self._run)
         self.choices = {}
+
+    def _run(self, command, *, timeout, check, **options):
+        if command[0] != "bash":
+            return subprocess.run(command, timeout=timeout, check=check, **options)
+        # A build can take an hour. Give the build script and its Docker
+        # client a private process group so the web button can interrupt both.
+        deadline = time.monotonic() + timeout
+        with subprocess.Popen(command, start_new_session=True, **options) as build:
+            try:
+                while build.poll() is None:
+                    if self.closing:
+                        raise RuntimeError("Playground is closing")
+                    if time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    time.sleep(.2)
+            except BaseException:
+                if build.poll() is None:
+                    os.killpg(build.pid, signal.SIGINT)
+                    try:
+                        build.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(build.pid, signal.SIGKILL)
+                raise
+        result = subprocess.CompletedProcess(command, build.returncode)
+        if check:
+            result.check_returncode()
+        return result
+
+    def shutdown(self):
+        """Release only instances this session launched, after the launch worker exits."""
+        self.closing = True
+        errors, stopped = [], []
+        for name, container in self.started.items():
+            try:
+                print(f"Stopping {name}…", flush=True)
+                if self.owner.stop_owned(name, expected_container_id=container):
+                    stopped.append(name)
+            except Exception as exc:
+                errors.append(f"{name}: {exc}")
+        self.started.clear()
+        if errors:
+            raise RuntimeError("Model shutdown incomplete. Check ./ovlab playground stop.\n" + "\n".join(errors))
+        return stopped
 
     def _progress(self, message):
         if self.closing:
@@ -230,7 +277,9 @@ class PlaygroundModels:
                 raise _port_conflict(plan.port)
             print(f"Starting {plan.deployment_id} on 127.0.0.1:{plan.port}…", flush=True)
             try:
-                owner.run(plan)
+                created = owner.run(plan)
+                # Track creation before verification, which can fail or be cancelled.
+                self.started[plan.deployment_id] = created["container_id"]
             except DeploymentPortInUse as exc:
                 # Another process can claim a port while the image is building.
                 raise _port_conflict(plan.port) from exc
@@ -238,5 +287,5 @@ class PlaygroundModels:
         endpoint = owner.connection_endpoint(plan.target)
         if endpoint != {"host": plan.host, "port": plan.port}:
             raise ValueError("Deployment endpoint changed during startup")
-        print(f"Model ready. Stop this service with ./ovlab deploy stop {plan.deployment_id}", flush=True)
+        print(f"Model ready on port {plan.port}.", flush=True)
         return plan.port

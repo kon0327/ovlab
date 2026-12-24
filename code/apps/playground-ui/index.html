@@ -13,6 +13,7 @@
 </head>
 <body>
   <svg class="symbols" aria-hidden="true"><defs>
+    <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0"/></symbol>
     <symbol id="move-icon" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3m4 4 3 3-3 3M5 9l-3 3 3 3m4 4 3 3 3-3"/></symbol>
     <symbol id="orbit-icon" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="5" transform="rotate(-32 12 12)"/><circle cx="12" cy="12" r="2"/><path d="m3 13 1 5 5-1"/></symbol>
     <symbol id="focus" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -34,8 +35,18 @@
       <button id="attach" title="Start or connect a local policy service" disabled>Connect model</button>
     </fieldset>
     <span id="connection" role="status">Connecting…</span>
+    <button id="shutdown" class="shutdown" title="Shut down Playground" aria-label="Shut down Playground" disabled><svg><use href="#power"/></svg><span>Shut down</span></button>
   </header>
   <div id="error" role="alert" hidden></div>
+  <dialog id="shutdownDialog" aria-labelledby="shutdownTitle" aria-describedby="shutdownInfo shutdownModels">
+    <h2 id="shutdownTitle">Shut down Playground?</h2>
+    <p id="shutdownInfo" role="status"></p>
+    <p id="shutdownModels"></p>
+    <div class="row" id="shutdownActions">
+      <button id="cancelShutdown" autofocus>Cancel</button>
+      <button id="confirmShutdown"><svg><use href="#power"/></svg>Shut down</button>
+    </div>
+  </dialog>
   <dialog id="endpoint" aria-labelledby="connectTitle">
     <h2 id="connectTitle">Connect model</h2>
     <ol id="connectSteps" aria-label="Connection progress">
@@ -70,6 +81,7 @@
     </fieldset>
     <p id="modelProgress" role="status"></p>
     <p id="connectError" role="alert"></p>
+    <button class="shutdown" disabled><svg><use href="#power"/></svg>Shut down Playground</button>
     <div class="row"><button id="cancelConnect">Cancel</button><button class="primary" id="connect">Connect</button></div>
   </dialog>
   <dialog id="goalBuilder" aria-labelledby="goalTitle">
@@ -209,6 +221,7 @@
         <label>After run<select id="after" disabled><option value="reset_to_snapshot">Reset to start</option><option value="keep_state">Keep final state</option></select></label>
       </section>
       <section class="focusOnly" id="focusIdentity">
+        <button class="shutdown" title="Shut down Playground" aria-label="Shut down Playground" disabled><svg><use href="#power"/></svg></button>
         <h2>OVLAB <span>Playground</span></h2>
         <strong id="activeModel"></strong>
         <p id="activeRobot"></p>

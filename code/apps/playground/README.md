@@ -3,7 +3,24 @@
 Run interactive missions in the native LIBERO-Goal tabletop environment. The
 local service controls one simulator, one policy episode at a time and one
 browser tab. Closing the tab pauses an active mission. Reload the printed URL
-to reconnect. Ctrl+C ends the foreground service.
+to reconnect.
+
+## Shut down Playground
+
+Press **Ctrl+C** in the terminal or choose **Shut down** beside **Local session**
+and confirm. Fullscreen has the same power button in the side panel. Playground
+finishes the current control step, saves a running or paused mission as
+`stopped` without a verdict, finalizes the MP4 if recording and closes the
+simulator and model connections. Wait for **Playground stopped** before
+closing the terminal. Shutdown interrupts an image build and waits for
+in-flight predictions and model cleanup. Docker allows each model up to
+30 seconds to exit.
+
+Shutdown stops the Docker instances this session created via **Start locally**
+or `--deploy`. Reusing an existing deployment keeps it running. A model
+started here and shared with another client stops when this session exits.
+Start it separately with `./ovlab deploy run` if it should outlive the session.
+Use **Stop** in the task controls to finish only the mission.
 
 To close all your local Playground sessions and release the GPUs used by
 models they started, run this from a second terminal in the same checkout.
@@ -13,7 +30,7 @@ models they started, run this from a second terminal in the same checkout.
 ```
 
 The command stops model services created through **Start locally** or
-`--deploy`, including those left running after an earlier session closed.
+`--deploy`, including leftovers from earlier sessions.
 It preserves independently started services, even when Playground reused
 them, and keeps weights, missions and reports. Use the same model data root
 as at launch. Repeating the command is safe. Add `--json` for the session
@@ -142,8 +159,8 @@ OVLAB policy or `--deploy openvla-oft --deploy-port 8001` for a separate
 deployment when 8001 is free. The CLI checks the requested port before building
 an image or resolving weights and reports conflicts without switching ports.
 The UI port is set separately with `--port`. A matching running deployment is
-verified and reused. The Docker service stays available after Playground exits.
-Use `./ovlab deploy stop my-oft` to release GPU memory for the example above.
+verified and reused. [Shutdown](#shut-down-playground) releases newly started
+services. Use `./ovlab deploy stop my-oft` to stop an existing deployment explicitly.
 Use the same user for a private Unix socket. A single-use Unix service exits
 when its client closes.
 
@@ -347,6 +364,7 @@ Use a temporary data root to keep the test output separate. Run the following
 in the [browser environment](../../../deploy/environments/ovlab-tester/README.md#report-browser-tests)
 with the port printed by Playground. The test edits the scene, checks video
 playback, exercises the transform handles and scores a newly added pair.
+In scripted demo mode the test ends by shutting down the session from the browser.
 
 ```bash
 python code/tests/manual/playground_browser.py --port PORT
