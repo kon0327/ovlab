@@ -82,13 +82,17 @@ def resolve_target(root, reference):
         value["local_profile"] = str(profile)
     if "gpus" in value:
         pool = value["gpus"]
-        if not isinstance(pool, list) or len(pool) != 1 or len(gpu_device_list(pool[0])) != 1:
-            raise ExperimentSpecError("target.gpus must select exactly one GPU index or UUID")
+        if not isinstance(pool, list) or not pool or any(not isinstance(d, str) or "," in d for d in pool):
+            raise ExperimentSpecError("target.gpus requires a list of GPU indices or UUIDs")
+        try:
+            gpu_device_list(",".join(pool))
+        except ValueError as exc:
+            raise ExperimentSpecError(f"invalid target.gpus: {exc}") from exc
     if "vram" in value:
         _keys(value["vram"], ("require_free_gib",), ("require_free_gib",), "target.vram")
         gib = value["vram"]["require_free_gib"]
         if "gpus" not in value or type(gib) not in (int, float) or not math.isfinite(gib) or gib <= 0:
-            raise ExperimentSpecError("VRAM admission requires one GPU and a positive require_free_gib")
+            raise ExperimentSpecError("VRAM admission requires an explicit GPU pool and a positive require_free_gib")
     return value
 
 
@@ -114,12 +118,13 @@ def target_environment(target, environment, *, admit=False):
     if "local_profile" in target:
         env["OVLAB_LOCAL_PROFILE"] = target["local_profile"]
     if "gpus" in target:
-        env["OVLAB_GPU_POOL"] = target["gpus"][0]
+        env["OVLAB_GPU_POOL"] = ",".join(target["gpus"])
     if "vram" in target:
         minimum = target["vram"]["require_free_gib"]
         env["OVLAB_REQUIRE_FREE_GIB"] = str(minimum)
         if admit:
-            check_vram(env["OVLAB_GPU_POOL"], minimum)
+            for device in target["gpus"]:
+                check_vram(device, minimum)
     env["OVLAB_WORKFLOW_TARGET"] = json.dumps(target, separators=(",", ":"), sort_keys=True)
     return env
 
@@ -129,7 +134,7 @@ def apply_target(target, document, phase, env):
         engine = "apptainer" if env.get("OVLAB_EXECUTION_ARTIFACTS") else "docker"
         if target["roles"].get("training", {}).get("engine", engine) != engine:
             raise ExperimentSpecError("target training engine conflicts with the configured execution artifact catalog")
-        if "gpus" in target and document.get("resources", {}).get("gpu_count", 1) > 1:
+        if "gpus" in target and document.get("resources", {}).get("gpu_count", 1) > len(target["gpus"]):
             raise ExperimentSpecError("training requests more GPUs than the target provides")
         return
     placement = document.get("deployment")

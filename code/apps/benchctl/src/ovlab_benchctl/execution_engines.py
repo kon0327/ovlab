@@ -55,6 +55,10 @@ class DockerEngine:
             devices = f'device={request.gpu_device}' if request.gpu_device is not None else 'all'
             # Docker parses this argument as CSV. Keep a multi-GPU list in one field.
             command += ['--gpus', f'"{devices}"' if ',' in devices else devices]
+            if request.gpu_device and "," in request.gpu_device:
+                # Reserve private IPC space for inter-rank transfers. Docker's
+                # 64 MiB default can exhaust /dev/shm during NCCL initialization.
+                command += ["--shm-size", f"{256 * len(request.gpu_device.split(','))}m"]
         if request.interactive:
             command.append('--tty')
         for group in request.groups:

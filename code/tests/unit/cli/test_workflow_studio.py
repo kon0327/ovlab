@@ -107,7 +107,7 @@ def test_named_target_only_accepts_unambiguous_local_files(tmp_path):
     base.mkdir(parents=True)
     (base / WORKSTATION.name).write_bytes(WORKSTATION.read_bytes())
     value = resolve_target(tmp_path, "workstation")
-    for patch in ({"scheduler": "slurm"}, {"gpus": []}, {"gpus": ["0", "1"]},
+    for patch in ({"scheduler": "slurm"}, {"gpus": []}, {"gpus": ["0", "00"]}, {"gpus": ["0,1"]},
                   {"vram": {"require_free_gib": 0}}, {"vram": {"limit": 4}}, {"unknown": True}):
         with pytest.raises(ValueError):
             resolve_target(tmp_path, {**value, **patch})
@@ -292,3 +292,15 @@ def test_studio_verifies_wsl_destination_before_opening_private_url(monkeypatch,
     with pytest.raises(WorkflowEditorError, match="Another Windows service"):
         workflow_server.serve(ROOT, port=attempts[-1][0])
     assert len(opened) == 1 and "/#" not in capsys.readouterr().err
+
+
+def test_training_target_preserves_gpu_pool_and_checks_every_device(monkeypatch):
+    target = resolve_target(ROOT, {**resolve_target(ROOT, WORKSTATION), "gpus": ["3", "1"]})
+    seen = []
+    monkeypatch.setattr("ovlab_benchctl.workflow_targets.check_vram", lambda device, _: seen.append(device))
+    env = target_environment(target, {}, admit=True)
+    assert env["OVLAB_GPU_POOL"] == "3,1"
+    assert seen == ["3", "1"]
+    apply_target(target, {"resources": {"gpu_count": 2}}, "train", env)
+    with pytest.raises(ExperimentSpecError, match="more GPUs"):
+        apply_target(target, {"resources": {"gpu_count": 3}}, "train", env)

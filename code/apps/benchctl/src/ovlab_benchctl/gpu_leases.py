@@ -91,7 +91,7 @@ def lease_gpus(environment, *, count=1, data_root=None, timeout=None):
     waiting = False
     while True:
         with ExitStack() as locks:
-            selected = []
+            selected = {}
             for selector, index in zip(selectors, indices):
                 path = directory / f"gpu-{index}.lock"
                 fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o660)
@@ -100,14 +100,15 @@ def lease_gpus(environment, *, count=1, data_root=None, timeout=None):
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     continue
-                selected.append(selector)
+                selected[selector] = index
                 if len(selected) == count:
                     if waiting:
                         from .workflow_events import gpu_event
                         gpu_event(environment, "gpu_acquired")
                     if "OVLAB_REQUIRE_FREE_GIB" in environment:
                         from .workflow_targets import check_vram
-                        check_vram(str(index), float(environment["OVLAB_REQUIRE_FREE_GIB"]))
+                        for physical in selected.values():
+                            check_vram(str(physical), float(environment["OVLAB_REQUIRE_FREE_GIB"]))
                     yield tuple(selected)
                     return
         if deadline is not None and time.monotonic() >= deadline:

@@ -151,6 +151,7 @@ def test_slurm_binds_an_explicit_ordered_set_of_gpus(monkeypatch):
     with pytest.raises(ValueError, match='unique'):
         replace(spec, gpu_device='0,00')
     docker = DockerEngine().compile(spec)
+    assert docker.arguments[docker.arguments.index('--shm-size') + 1] == "512m"
     assert docker.arguments[docker.arguments.index('--gpus') + 1] == '"device=1,0"'
 
 

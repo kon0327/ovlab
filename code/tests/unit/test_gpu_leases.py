@@ -166,3 +166,24 @@ def test_cli_slurm_pool_maps_policy_and_benchmark_workers_once(tmp_path, monkeyp
     deployment.environment["OVLAB_GPU_POOL"] = "0,3"
     with pytest.raises(ExecutionCompatibilityError, match="outside"), deployment._gpu_lease(plan, gpu, gpu, count=2):
         pytest.fail("out-of-allocation device")
+
+
+def test_post_lock_admission_checks_every_physical_gpu(tmp_path, monkeypatch):
+    env = {"OVLAB_DATA_ROOT": str(tmp_path), "SLURM_JOB_ID": "901", "CUDA_VISIBLE_DEVICES": "4,7",
+           "OVLAB_GPU_POOL": "1,0", "OVLAB_REQUIRE_FREE_GIB": "18"}
+    checked = []
+
+    def measure(index, minimum):
+        assert minimum == 18
+        checked.append(index)
+        if index == "7":
+            raise ValueError("insufficient free memory")
+
+    monkeypatch.setattr("ovlab_benchctl.workflow_targets.check_vram", measure)
+    with pytest.raises(ValueError, match="insufficient free memory"), lease_gpus(env, count=2, timeout=0):
+        pytest.fail("first rank cannot fit")
+    assert checked == ["7"]
+    monkeypatch.setattr("ovlab_benchctl.workflow_targets.check_vram", lambda index, _: checked.append(index))
+    with lease_gpus(env, count=2, timeout=0) as chosen:
+        assert chosen == ("1", "0")
+    assert checked == ["7", "7", "4"]
