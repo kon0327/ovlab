@@ -1,5 +1,7 @@
 """One outer worker owns the signal handler, lock and lifecycle of a DDP run."""
 import json
+import os
+import sys
 
 import pytest
 
@@ -54,3 +56,55 @@ def test_rejects_external_world_before_starting_any_children(tmp_path, monkeypat
     monkeypatch.setenv("WORLD_SIZE", "2")
     with pytest.raises(TrainingRuntimeError, match="external process group"):
         spawn_training(_trainer, TrainingRunContext("test", tmp_path, {}), 2)
+
+
+def _logging_trainer(plan, context):
+    import torch.distributed as dist
+
+    rank = dist.get_rank()
+    print(f"training rank {rank}")
+    print(f"warning rank {rank}", file=sys.stderr)
+    os.write(2, f"native rank {rank}\n".encode())
+    dist.barrier()
+    if rank == 0:
+        # Larger than pipe capacity, with UTF-8 crossing read boundaries.
+        print("žluťoučký" * 16000, end="", flush=True)
+        if plan["fail"]:
+            raise RuntimeError("after output")
+        result = dict(status="checkpointing", run_id=context.run_id)
+        (context.root / "result.json").write_text(json.dumps(result))
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_spawn_relays_all_ranks_to_worker_console_and_run_logs(tmp_path, monkeypatch, capsys, fail):
+    from ovlab_benchctl import training_worker
+
+    torch = pytest.importorskip("torch")
+    if not torch.distributed.is_available() or not torch.distributed.is_gloo_available():
+        pytest.skip("requires the PyTorch Gloo backend")
+    monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo")
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
+
+    def run(root, **kwargs):
+        context = TrainingRunContext("test", root, {"fail": fail})
+        return spawn_training(_logging_trainer, context, 2, backend="gloo")
+
+    monkeypatch.setattr(training_worker, "_train", run)
+    if fail:
+        from torch.multiprocessing.spawn import ProcessRaisedException
+
+        with pytest.raises(ProcessRaisedException, match="after output"):
+            training_worker._logged_train(tmp_path)
+    else:
+        training_worker._logged_train(tmp_path)
+    captured = capsys.readouterr()
+    stdout = (tmp_path / "logs/stdout.log").read_text()
+    stderr = (tmp_path / "logs/stderr.log").read_text()
+    for rank in (0, 1):
+        assert stdout.count(f"training rank {rank}") == captured.out.count(f"training rank {rank}") == 1
+        for kind in ("warning", "native"):
+            marker = f"{kind} rank {rank}"
+            assert stderr.count(marker) == captured.err.count(marker) == 1
+            assert marker not in stdout
+    assert "žluťoučký" * 16000 in stdout
+    assert stdout == captured.out

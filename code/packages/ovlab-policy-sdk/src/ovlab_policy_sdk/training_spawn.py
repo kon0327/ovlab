@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
+from contextlib import contextmanager, ExitStack
 import json
+from multiprocessing.connection import wait
 import os
 from pathlib import Path
 import signal
+import sys
 from tempfile import TemporaryDirectory
 
 from .training_errors import TrainingRuntimeError
@@ -13,7 +17,45 @@ from .training_resume import TrainingPaused, TrainingRecovery
 from .training_support import TrainingRunContext
 
 
-def _worker(rank, size, backend, trainer, context, rendezvous, options, channel):
+def _relay(outputs, source):
+    stream, decoder = outputs[source]
+    data = os.read(source.fileno(), 65536)
+    if not data:
+        del outputs[source]
+    text = decoder.decode(data, final=not data)
+    if text:
+        stream.write(text)
+        stream.flush()
+
+
+@contextmanager
+def _worker_output(spawn):
+    # The parent owns any console tee, log files and redirect_stdout contexts.
+    # Native warnings also go through these two POSIX pipes, independently
+    # of the pause channel. No parent stream is pickled or reopened by ranks.
+    with ExitStack() as stack:
+        outputs, writers = {}, []
+        for stream in (sys.stdout, sys.stderr):
+            source, sink = spawn.Pipe(duplex=False)
+            outputs[stack.enter_context(source)] = stream, codecs.getincrementaldecoder("utf-8")(errors="replace")
+            writers.append(stack.enter_context(sink))
+        try:
+            yield writers, outputs
+        finally:
+            # join() may observe completion before the last buffered writes.
+            while outputs and (ready := wait(list(outputs), timeout=0)):
+                for source in ready:
+                    _relay(outputs, source)
+
+
+def _worker(rank, size, backend, trainer, context, rendezvous, options, channel, writers):
+    # Reconfigure before replacing a potentially seekable Slurm log with a pipe.
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    sys.stderr.reconfigure(encoding="utf-8", line_buffering=True)
+    for fd, sink in enumerate(writers, start=1):
+        os.dup2(sink.fileno(), fd)
+        sink.close()
+
     import torch
     import torch.distributed as dist
     from .training_distributed import DistributedRecovery
@@ -76,22 +118,29 @@ def spawn_training(trainer, context: TrainingRunContext, world_size: int, *, bac
                        every_minutes=None if recovery.every_seconds is None else recovery.every_seconds / 60)
     # No parent CUDA object, digest, lock descriptor or pause callback crosses spawn.
     child = TrainingRunContext(context.run_id, context.root, context.plan)
-    parent_channel, child_channel = mp.get_context("spawn").Pipe()
+    spawn = mp.get_context("spawn")
+    parent_channel, child_channel = spawn.Pipe()
     paused = False
-    with TemporaryDirectory(prefix="ovlab-ddp-") as directory, parent_channel, child_channel:
+    with (TemporaryDirectory(prefix="ovlab-ddp-") as directory, parent_channel, child_channel,
+          _worker_output(spawn) as (writers, outputs)):
         rendezvous = (Path(directory) / "store").as_uri()
-        workers = mp.spawn(_worker, args=(world_size, backend, trainer, child, rendezvous, options, child_channel),
+        workers = mp.spawn(_worker, args=(world_size, backend, trainer, child, rendezvous, options, child_channel, writers),
                            nprocs=world_size, join=False)
         child_channel.close()
+        for sink in writers:
+            sink.close()
+        control = [parent_channel]
         try:
             while not workers.join(timeout=0):
-                if parent_channel.poll(0.1):
+                for source in wait(control + list(outputs), timeout=0.1):
+                    if source is not parent_channel:
+                        _relay(outputs, source)
+                        continue
                     try:
                         message = parent_channel.recv()
                     except EOFError:
-                        while not workers.join():
-                            pass
-                        break
+                        control.clear()
+                        continue
                     if message == "poll":
                         parent_channel.send(recovery.poll_stop())
                     elif message == "paused":
