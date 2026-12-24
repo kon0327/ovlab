@@ -35,10 +35,11 @@ def _local_registry():
             '.git', '__pycache__', '*.egg-info', 'build', 'dist', '.pytest_cache'))
         manifest_path = target / registration.get('manifest', 'extension.json')
         manifest = json.loads(manifest_path.read_text())
-        for source_name in manifest.get('sources', {}):
-            # Runtime Git inputs keep their pins. Only control dependencies are
-            # localized to the already verified declared checkout.
-            if any(source_name in provider.get('control_sources', []) for provider in manifest['providers'].values()):
+        for source_name, selection in manifest.get('sources', {}).items():
+            # Resolve local paths against the original project before relocation.
+            # Runtime Git inputs keep their pins. Controls use the verified checkout.
+            control = any(source_name in provider.get('control_sources', []) for provider in manifest['providers'].values())
+            if selection['kind'] == 'local' or control:
                 manifest['sources'][source_name] = {
                     'kind': 'local', 'path': str(selected.source_root(f'{name}/{source_name}'))}
         manifest_path.write_text(json.dumps(manifest))
