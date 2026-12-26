@@ -118,6 +118,33 @@ each optimizer row. Persist `best`, `initial` and `last` in the session evidence
 The [standalone trainer tests](../../tests/unit/training/test_training_torch.py)
 exercise the recovery boundary independently of model packages.
 
+### Intermediate validation and permanent exports
+
+Use `training_milestones.TrainingMilestones.from_options(training, checkpointing)`
+to validate the schedule. The plugin chooses the validation dataset, computes
+its metrics and supplies a function to export the weights. At each completed
+optimizer step the primary rank can populate the row before committing it.
+
+```python
+from ovlab_policy_sdk.training_milestones import TrainingMilestones, publish_milestone
+from ovlab_policy_sdk.training_torch import isolated_training_rng
+
+schedule = TrainingMilestones.from_options(training, checkpointing)
+if step in schedule.exports or schedule.validate_at(step):
+    with isolated_training_rng(cuda_devices=[local_rank]):
+        if step in schedule.exports:
+            row["milestone"] = publish_milestone(root, step, export_weights)
+        if schedule.validate_at(step):
+            row["validation"] = validate(stride=schedule.validation_stride)
+```
+
+The export function receives a fresh payload path. Keep its file contents
+deterministic so a replay after a crash can verify an existing export.
+For CPU workers pass `cuda_devices=[]`. Manage private generators separately.
+Call `schedule.verify_history(root, restored_step)` after recovery to check
+the committed metrics prefix and again through the last step at finalization.
+For indexed validation include the ordered index digest in recovery evidence.
+
 ### Distributed indexed recovery
 
 For replicated training, initialize the default PyTorch process group and

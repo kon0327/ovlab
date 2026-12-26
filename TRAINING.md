@@ -122,6 +122,33 @@ per group. Joint clipping counts every group scaled by the joint coefficient.
 Only recorded decisions contribute to the denominator. Older rows without
 clipping evidence are left out.
 
+## Intermediate validation and permanent exports
+
+The shared OpenVLA PEFT trainer supports these optional fields for QuIC,
+LoRA and head-only training. Merge the fields into a partitioned profile
+with `max_steps: 10000` and an explicit `training.validation_batches` limit.
+
+```yaml
+training:
+  validation_every_steps: 500
+  validation_stride: 10
+checkpointing:
+  milestones: [2500, 5000, 7500]
+```
+
+The trainer uses every tenth validation sample starting at index zero
+for intermediate checks. The stride defaults to one. Initial and final
+validation use the regular loader. The final optimizer step is reserved
+for final evaluation and export. Milestones must be positive, strictly
+increasing and below the final step.
+
+Each milestone stores the plugin's export in
+`milestones/step-NNNNNNN/payload` under the run root. Its manifest digest
+appears in that step's metrics. Recovery checkpoint rotation leaves these
+exports intact. To resume, use the run ID and the periodic recovery state.
+The [policy SDK guide](code/packages/ovlab-policy-sdk/README.md#intermediate-validation-and-permanent-exports)
+describes how another trainer can implement the same schedule.
+
 ## Reproducing episode partitions
 
 The policy SDK defaults to `stratified-episode-sha256/v1`. Its independent
