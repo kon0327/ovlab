@@ -538,9 +538,17 @@ allocation and one node**. Its child SIF jobs then share the allocated resources
 Separate concurrent `srun` steps require explicit placement/sharing rules; they
 must not accidentally wait for resources held by a persistent policy step.
 
-Prepare SIFs, checkpoint files and datasets before the workload. Prefer the
-existing gzip SIF default until the target site's support for other compression
-is verified. Check host-driver/container-CUDA compatibility and execute small
+Prepare SIFs, checkpoint files and datasets before the workload. Use the
+default `--compression gzip` on Leonardo. SingularityPRO 4.3.1-1.el8
+rejected a locally verified zstd SIF with `unknown compression algorithm
+value 6`. When changing compression, choose a fresh `--output` directory
+for `ovlab deploy prepare`. The cache is keyed by OCI image ID and reuses a
+verified SIF even if the requested compression has changed. Check available
+space before staging a checkpoint in node-local temporary storage. The
+[H3-Q qualification](H3_Q_QUALIFICATION.md) kept the large weight shards
+on a read-only mount.
+
+Check host-driver/container-CUDA compatibility and execute small
 CUDA, attention/quantization and EGL probes on a compute node before a real
 training → checkpoint → evaluation → metric replay → report smoke. Record actual
 renderer/vendor information; local WSL Mesa/llvmpipe qualification does not attest

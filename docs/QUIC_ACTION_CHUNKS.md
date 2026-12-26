@@ -15,7 +15,22 @@ model:
     hidden_dim: 512
 ```
 
-Create a user profile from the plugin's one training example:
+The [H3-Q qualification report](H3_Q_QUALIFICATION.md) describes the
+BF16/GPTQ workflow and its limits. The tested recipe requires the
+development QuIC plugin (`ca0b6e9`), OpenVLA support (`923bc65`) and
+OVLAB policy SDK (`3f1f6ef`). The public registry predates these changes.
+Use a [development registry](../TRAINING.md#multi-gpu-training-on-one-node)
+with the matching local sources. Set `QUIC_PLUGIN` to that plugin checkout.
+
+```bash
+cp "$QUIC_PLUGIN/examples/h3-q-train.yaml" experiments/
+cp "$QUIC_PLUGIN/examples/h3-q-gptq.yaml" experiments/
+./ovlab train validate experiments/h3-q-train.yaml
+./ovlab experiment plan experiments/h3-q-gptq.yaml
+```
+
+The full workflow schedules 10,000 optimizer steps and 1,000 LIBERO-10
+episodes. For a smaller custom adapter start with the generic example.
 
 ```bash
 git clone https://github.com/kon0327/ovlab-plugin-openvla-quic.git /work/ovlab-plugin-openvla-quic
