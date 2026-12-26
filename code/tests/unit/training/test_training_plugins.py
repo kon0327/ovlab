@@ -376,7 +376,10 @@ def test_checkpoint_preparation_is_optional_and_loader_selected(tmp_path):
             backend_for_profile({"trainer": {"implementation": "fixture-trainer"}})
 
 
-def test_planner_keeps_its_registry_after_profile_loading_scope_ends(tmp_path):
+def test_planner_keeps_its_registry_after_profile_loading_scope_ends(tmp_path, monkeypatch):
+    # This fixture exercises repository discovery after leaving the scope.
+    # An explicit development registry would take precedence over the fixture.
+    monkeypatch.delenv("OVLAB_EXTENSION_REGISTRY", raising=False)
     root, document, _ = registered_trainer(tmp_path)
     with registry_scope(root, {}):
         profile = TrainingProfile.from_document(document)
