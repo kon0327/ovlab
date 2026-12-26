@@ -14,6 +14,19 @@ Novější plugin `81282d5` používá `openvla-quic@b931089`. [Samostatné ově
 
 První série používala SDK `3f1f6ef`, podporu `923bc65` a plugin `ca0b6e9`. Starší deskriptory mohly uvádět zastaralou revizi `provider.source_commit`. Při porovnání těchto běhů jsme proto kontrolovali otisky souborů a vah. Nový plugin odvozuje revizi poskytovatele ze stejné specifikace jako jeho konfigurace.
 
+### Které adaptéry načte nová revize
+
+Poznámka o `9e0288c` v předávacím dokumentu EuroHPC `Cineca/docs/UPSTREAM_PLAN.md` z commitu `dd81cad` odpovídá staršímu vývojovému pluginu. Pro OVLAB jsme ověřili [výchozí registr](../plugins/registry.json) a manifesty jednotlivých revizí pluginu. Ze souborů příslušných Git revizí jsme přepočítali otisky integrace a metody a zavolali `bound_adapter_host_identity` z `b931089`.
+
+| Zdroj adaptéru | Plugin | OpenVLA-QuIC | QuIC-PEFT-VLA | Kontrola zdrojů v `b931089` |
+| --- | --- | --- | --- | --- |
+| Výchozí registr k 26. 12. | `599d010` | `cca67fa` | `e727b31` | Přijato |
+| Starší vývojová verze | `b95867f` | `9e0288c` | `7aa4904` | Odmítnuto |
+| Rozběhnutý trénink H3-Q | `8640121` | `8ee913f` | `7aa4904` | Přijato |
+| Nová vývojová verze | `81282d5` | `b931089` | `7aa4904` | Přijato |
+
+Tabulka ověřuje pouze dva otisky zdrojů. Při načítání se kontrolují také další vlastnosti modelu a adaptéru. Změnu identity základního checkpointu kontrola odmítla ve všech čtyřech případech. Pro reprodukci adaptéru z `9e0288c` zachovejte původní prostředí a původní manifest.
+
 ## Shoda dat s původním trenérem
 
 Na stejných čtyřech záznamech TFDS jsme porovnali přípravu NPZ z upstreamu a přímé indexování RLDS v OVLABu. Při stejném seedu 42 vybral původní trenér pro validaci epizodu 0 a výchozí algoritmus OVLABu epizodu 1. I po ručním sjednocení rozdělení se normalizované akce lišily u všech 64 vzorků. Největší rozdíl byl 2,38 × 10⁻⁷.
@@ -192,6 +205,8 @@ Z běžící úlohy 406869 jsme proti archivu ověřili rozdělení 379 epizod, 
 - Úloha 407854 po dokončení 407196 zopakuje kontrolu všech párů a doplní párový Waldův interval s mezí neinferiority 5 procentních bodů. Zkontroluje, že ostatní výsledky zůstaly beze změny.
 - Samostatnou reprodukci tréninku z 32 shardů na jedné A100 tvoří úlohy 406869, 406871, 406874, 406877, 406878 a 407904. Navazují po úspěšném ukončení předchozího segmentu. První kroky trvaly přibližně 10 sekund, proto jsme přidali rezervní šestý segment. Po dosažení cíle další segment ihned skončí. Kontrola porovnává na každém kroku vzorky, LR, ztrátu a normu gradientu v archivní přesnosti šesti desetinných míst. V termínech mezivalidace porovná ztrátu i počty prvků. V termínech exportu a na konci porovná všechny tenzory adaptéru a hlavy. Při rozdílu zastaví návazné výpočty.
 
-Z úlohy 406869 jsme po dokončení vstupní validace na 1 419 dávkách stáhli prvních 200 skutečných kroků. Souhlasí všech 3 200 dvojic ID epizody a časového kroku, indexy, přesné hodnoty LR a trénovací L1 i normy gradientů na šest desetinných míst. První krok měl L1 0,47071999311447144, LR 0,0000006 a normu 2,698975. V kroku 200 vyšla L1 0,17112700641155243 při LR přibližně 0,00012 a normě 0,817812.
+- Úloha 410121 opakuje kalibraci 406222 na 256 vstupech s pluginem `81282d5` a upstreamem `b931089` v původním obrazu `openvla-quic-bnb.sif` s připojenými zdroji. Samostatně kontroluje vazbu 423 operátorů, výsledné tenzory, SHA-256 souboru vah, akce a validaci. Pilot 408605 ověřil načtení vah z 406222, kde vlastní kalibrace běžela ještě s `8ee913f`.
+
+Z úlohy 406869 jsme po dokončení vstupní validace na 1 419 dávkách stáhli prvních 500 skutečných kroků. Souhlasí všech 8 000 dvojic ID epizody a časového kroku, indexy, přesné hodnoty LR a trénovací L1 i normy gradientů na šest desetinných míst. V kroku 500 vyšla trénovací L1 0,21147719025611877 při LR 0,0003 a normě 0,790506. První mezivalidace přesně reprodukovala archivní L1 0,18044948283752188 na 142 dávkách s 8 986 platnými akcemi a 62 902 souřadnicemi.
 
 Odeslané úlohy evidujeme v měřeních odděleně od dokončených kontrol. Plný párový experiment používá archivní adaptér. Výsledek nového tréninku na 10 000 kroků ani dlouhé QAT do něj nevstupují.

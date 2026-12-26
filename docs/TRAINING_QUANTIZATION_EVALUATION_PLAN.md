@@ -154,6 +154,8 @@ Skripty a surová evidence jsou ve workspace v `runs/reproducibility-2026-12-09/
 
 ### QuIC‑PEFT s kernelem z Leonarda
 
+Následující měření z 9. 12. používá tehdejší vývojovou revizi. [Přehled revizí a kompatibility adaptérů z 26. 12.](H3_Q_QUALIFICATION.md#které-adaptéry-načte-nová-revize) uvádí současný stav. Při přechodu na `b931089` je důležité rozlišit adaptéry vytvořené na `9e0288c` a `8ee913f`.
+
 Nasazený `fast_compound.py` na Leonardu má SHA‑256 `5bab9d41360db435a6ecdca33d8205b5404a117fca8d23d3c270421620ccb52b`. Stejný soubor je v Cinece a v referenčním manifestu tréninku B1‑ALLM. Implementaci `explicit-blockdiag-v1` poskytuje `quic-peft-vla` `7aa4904`. `openvla-quic` `9e0288c` ji používá pro nový trénink a při načtení obnoví režim z adaptéru. Výchozí profil OVLAB ji vybírá přes `training.peft.compound_application`. Trénovací plán a finalizovaný adaptér musí uvádět stejný režim. Sdílená podpora je v `0e38c20`, integrace a připnuté zdroje v pluginu `b95867f`.
 
 Původní plný adaptér B1‑ALLM se stejnou akční hlavou a stejným modelem OpenVLA‑7B vrátil na RTX 4090 bitově shodné akce ve třech cestách. Porovnali jsme historický kernel, nový samostatný upstream a skutečný OVLAB provider na čtyřech snímcích LIBERO s výstupem `4 × 8 × 7`. Výstupy i gradienty na třech skutečných vrstvách se rovněž shodují po bajtech. Evidence je v `runs/quic-leonardo-kernel-2026-12-09/`.

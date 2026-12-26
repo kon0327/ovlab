@@ -451,20 +451,39 @@
       },
       "verified_prefix": {
         "job": 406869,
-        "compared_prefix_steps": 200,
-        "sample_ids": 3200,
+        "compared_prefix_steps": 500,
+        "sample_ids": 8000,
         "first": {
           "training_loss": 0.47071999311447144,
           "learning_rate": 6e-07,
           "grad_norm": 2.698975
         },
         "last": {
-          "training_loss": 0.17112700641155243,
-          "learning_rate": 0.00011999999999999999,
-          "grad_norm": 0.817812
+          "training_loss": 0.21147719025611877,
+          "learning_rate": 0.0003,
+          "grad_norm": 0.790506
         },
-        "loss_lr_indices_and_six_decimal_norm_sha256": "cba01d5f01ad2ab07c0b40b792ab082401ed685d5eb4e246592188a5446042d6"
+        "loss_lr_indices_and_six_decimal_norm_sha256": "6d986d0ed3f4b7987ddcc834b756a428ea5f9c9421738602ddda2142eb589bde",
+        "first_intermediate_validation": {
+          "optimizer_step": 500,
+          "exact_archive_match": true,
+          "action_coordinate_count": 62902,
+          "batches": 142,
+          "loss": 0.18044948283752188,
+          "normalized_l1": 0.18044948283752188,
+          "role": "action_chunk_regression_validation",
+          "valid_action_steps": 8986
+        }
       }
+    },
+    "gptq_256_upstream_update": {
+      "job": 410121,
+      "reference_job": 406222,
+      "plugin": "81282d5",
+      "openvla_quic": "b931089",
+      "quic_peft_vla": "7aa4904",
+      "bundle_sha256": "a02b23e2158fb4a94a21fbaf6afe56dbec492c73824c778fd89af1fd73d0e690",
+      "reference_weights_sha256": "54dc50d2dfcdaa65cfddfcdb3574f09cb568125a01299f17d5aef5795fc69c40"
     }
   },
   "local_4090_provider_check": {
