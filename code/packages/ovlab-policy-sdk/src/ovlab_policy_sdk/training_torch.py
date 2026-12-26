@@ -7,6 +7,7 @@ this module does not load PyTorch or NumPy.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 import random
 from typing import Any, BinaryIO
@@ -19,6 +20,21 @@ from .training_identity import identity
 from .training_resume import TrainingRecovery
 
 TORCH_STATE_FORMAT = "ovlab.torch-indexed-state/v1"
+
+
+@contextmanager
+def isolated_training_rng(*, cuda_devices=()):
+    """Keep validation and export from advancing the trainer's random streams."""
+    import numpy as np
+    import torch
+
+    python_state, numpy_state = random.getstate(), np.random.get_state()
+    try:
+        with torch.random.fork_rng(devices=list(cuda_devices)):
+            yield
+    finally:
+        random.setstate(python_state)
+        np.random.set_state(numpy_state)
 
 
 class TorchIndexedRecovery:
