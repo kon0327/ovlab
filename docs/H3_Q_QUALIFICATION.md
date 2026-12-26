@@ -1,12 +1,18 @@
 # H3-Q v OVLABu na Leonardu a RTX 4090
 
-26. 12. 2026 · [Naměřená data a otisky](measurements/leonardo-h3q-20261226.json) · [Spuštění s vývojovým registrem](QUIC_ACTION_CHUNKS.md)
+26. 12. 2026 · [První série měření](measurements/leonardo-h3q-20261226.json) · [Shoda s archivem a kontrola QAT](measurements/leonardo-h3q-parity-20261226.json) · [Spuštění s vývojovým registrem](QUIC_ACTION_CHUNKS.md)
 
-**Při stejném počtu GPU se trénink po obnově shodoval bit po bitu s nepřerušeným během.** Ověřili jsme čtyři kroky AdamW na skutečných vahách OpenVLA-7B a čtyřech demonstracích LIBERO-10. Test měří reprodukovatelnost tréninku. Úspěšnost v simulátoru z něj nelze odvodit.
+**Nová GPTQ kalibrace H3-Q ze stejných 256 vstupů na A100 vytvořila bitově shodný soubor vah jako původní studie.** Shoda se týká všech 436 cílových vrstev. Pro reprodukci jsme použili původní vytrénovaný adaptér. Samostatný trénink z původních dat ověřujeme proti archivu po jednotlivých krocích.
+
+Při stejném počtu GPU se obnovený trénink shodoval bit po bitu se souvislým během. Ověřili jsme čtyři kroky AdamW na skutečných vahách OpenVLA-7B a čtyřech demonstracích LIBERO-10 a samostatně 100 kroků QAT. Tyto kontroly měří reprodukovatelnost. Úspěšnost v simulátoru z nich nelze odvodit.
 
 ## Kterou verzi použít
 
-Pro reprodukci receptu vyberte lokální vývojový registr. Potřebujete OVLAB se sadou SDK od `3f1f6ef`, sdílenou podporu OpenVLA `923bc65` a plugin `ovlab-plugin-openvla-quic` na `ca0b6e9`. Při současné instalaci více variant OpenVLA zvolte stejnou revizi sdílené podpory pro všechny. Tyto změny zatím nejsou v publikovaném registru. Před spuštěním sestavte nové obrazy přes `./ovlab plugin build openvla-quic`.
+Pro reprodukci receptu vyberte lokální vývojový registr. Měření na A100, trénink na 10 000 kroků a srovnání 500 párů používají SDK `39ef9b2`, sdílenou podporu OpenVLA `9ade120`, plugin `ovlab-plugin-openvla-quic@8640121` a upstreamy `openvla-quic@8ee913f` a `quic-peft-vla@7aa4904`. Pro výpočet neinferiority je potřeba OVLAB od `438187b`.
+
+Novější plugin `81282d5` používá `openvla-quic@b931089`. [Samostatné ověření aktualizace](#vazba-operátorů-na-adaptér) rozlišuje obě verze. Při současné instalaci více variant OpenVLA zvolte stejnou revizi sdílené podpory pro všechny. Tyto změny zatím nejsou v publikovaném registru. Po změně zdrojů sestavte nové obrazy přes `./ovlab plugin build openvla-quic`.
+
+První série používala SDK `3f1f6ef`, podporu `923bc65` a plugin `ca0b6e9`. Starší deskriptory mohly uvádět zastaralou revizi `provider.source_commit`. Při porovnání těchto běhů jsme proto kontrolovali otisky souborů a vah. Nový plugin odvozuje revizi poskytovatele ze stejné specifikace jako jeho konfigurace.
 
 ## Shoda dat s původním trenérem
 
@@ -18,7 +24,23 @@ Výsledkem je shoda rozdělení, statistik a všech bajtů vstupních tokenů, o
 
 Na Leonardu jsme tento upravený profil zopakovali na dvou A100 se zdroji připojenými pro čtení. Nepřerušená úloha 405314 běžela na lrdn0040. Úloha 405311 na lrdn3046 uložila stav po druhém kroku. Úloha 405321 na lrdn0090 dokončila trénink. Kontrola 405326 potvrdila bitovou shodu všech čtyř porovnávaných stavů, exportu i výstupu po načtení. Trénovací L1 klesla z 0,5426 na 0,3654. Na jedné validační dávce byla po čtyřech krocích L1 rovna 0,3502.
 
-Čtyři demonstrace jsme pro test uložili do jediného shardu. Jejich TFDS ID se tím změnila. Pro reprodukci studie ještě zbývá porovnat originální shardy s archivním NPZ manifestem, pořadí všech trénovacích snímků, validační pořadí a 256 kalibračních vstupů. U streamované validace OVLAB zachovává pořadí zdroje.
+Čtyři demonstrace jsme pro test uložili do jediného shardu. Jejich TFDS ID se tím změnila. Proto jsme další porovnání provedli na původních datech.
+
+### Všech 32 shardů LIBERO-10
+
+Úloha 405840 ověřila shodu rozdělení, statistik a trénovacích dat s archivními NPZ. Streamovaná validace procházela správné snímky v jiném pořadí. Při výběru každého desátého vzorku by se změnila i množina validačních vstupů. Pro mezivalidaci proto používáme samostatný index. Úloha 406697 ověřila výsledek po této změně.
+
+| Porovnání s archivem | Rozsah | Co se shoduje |
+| --- | ---: | --- |
+| Trénink | 336 epizod, 90 124 snímků | Pořadí ID, RGB, instrukce, normalizovaná okna akcí a masky |
+| Validace | 43 epizod, 11 345 snímků | Pořadí ID a bajty tokenů, obrazových tenzorů, akcí a masek |
+| GPTQ | 256 trénovacích snímků | Vybrané indexy a stejné čtyři vstupní tenzory |
+
+Skript `scripts/compare-h3-trace.py` v pluginu přehrál na CPU s PyTorch 2.2 všech 10 000 kroků archivního plánu. Shodovalo se všech 159 996 indexů i každá hodnota LR, včetně neúplné dávky v kroku 5 633 a pokračování po krocích 2 495, 5 009 a 7 542. Ověřil také 19 termínů mezivalidace a tři trvalé exporty. Shodu nově natrénovaných vah musí ověřit samostatný trénink.
+
+### Obnova s mezivalidací na dvou A100
+
+Úloha 406751 uložila stav po druhém ze čtyř kroků. Úloha 406885 na jiném uzlu provedla souvislý běh i pokračování. Pro oba procesy po krocích 2 a 4 se shodovaly váhy, AdamW, stav generátorů a kurzor. Po krocích 1 až 3 se shodovaly také validační metriky a soubory všech tří exportů. Všechny položky předchozího srovnání 405326 včetně vah, gradientových norem a predikce po načtení zůstaly stejné i po zapnutí mezivalidace.
 
 ## Kontrola obnovy napříč velikostmi alokace
 
@@ -59,9 +81,9 @@ Samostatný Docker obraz finalizátoru znovu sestavil z úplné kopie podkladů 
 Vycházíme z `RECIPE_H3Q_GPTQ.md`, `OVLAB_READINESS.md`, `OVLAB_HANDOFF_INT4.md` a `QUIC_ABLATION_RESULTS.md` v předávacích materiálech EuroHPC. H3-Q je nejlepší ověřená konfigurace QuIC v prozkoumaném rozsahu experimentů. Do výběru vstoupily Spatial, Object a LIBERO-10. Nezávislé potvrzení poskytuje Goal. Na Object dosáhla nejlepší varianta LoRA v souhrnu o 1,4 procentního bodu vyšší úspěšnosti. Tato čísla pocházejí z předchozí studie. MoE do této kvalifikace nevstupuje.
 
 - Vývojový plugin `ovlab-plugin-openvla-quic` přidává v `c972e35` šablonu `plugin://openvla-quic/train/h3-q.yaml`. Příklad `examples/h3-q-train.yaml` vybírá LIBERO-10. Původní série používala podporu `7276a3c`.
-- Upstreamy jsou `openvla-quic@8ee913f` a `quic-peft-vla@7aa4904`. První revize zachovává režim výpočtu složených matic i při přepočtu v jiném vlákně autogradu. Tři soubory v `scripts/leonardo` odpovídají kontrolním součtům původního trenéru.
-- S archivním adaptérem B1-ALLM se přesně shoduje celý manifest 423 projekcí včetně pořadí a konfigurací. Jde o 196 projekcí obrazu, 3 projekce propojující obraz s jazykem a 224 jazykových projekcí. QP2-N8 má 1 684 216 parametrů. Hlava s horizontem 8, sedmi souřadnicemi a šířkou 512 má 2 126 392 parametrů. Trénuje se maskovaná L1 s AdamW, nulovým weight decay, společným clippingem 1, BF16, gradient checkpointingem, matematickou SDPA a seedem 7.
-- Plný profil používá 10 000 kroků, warmup 500 a kosinový pokles z 0,0003 na 0,00003. Akumuluje dvě globální dávky po osmi. Obnovu ukládá po 250 krocích nebo 20 minutách. Validuje před tréninkem a na konci. Původní mezivalidace po 500 krocích a trvalé milníky 2 500, 5 000 a 7 500 nejsou součástí tohoto profilu.
+- Při tréninku zachovává `openvla-quic@8ee913f` režim výpočtu složených matic i při přepočtu v jiném vlákně autogradu. Tři soubory v `scripts/leonardo` odpovídají kontrolním součtům původního trenéru.
+- V exportovaném adaptéru jsme proti archivu B1-ALLM ověřili celý manifest 423 projekcí včetně pořadí a konfigurací. Jde o 196 projekcí obrazu, 3 projekce propojující obraz s jazykem a 224 jazykových projekcí. QP2-N8 má 1 684 216 parametrů. Hlava s horizontem 8, sedmi souřadnicemi a šířkou 512 má 2 126 392 parametrů. Trénuje se maskovaná L1 s AdamW, nulovým weight decay, společným clippingem 1, BF16, gradient checkpointingem, matematickou SDPA a seedem 7.
+- Plný profil používá 10 000 kroků, warmup 500 a kosinový pokles z 0,0003 na 0,00003. Akumuluje dvě globální dávky po osmi. Obnovu ukládá po 250 krocích nebo 20 minutách. Před tréninkem a na konci používá celou validaci. V krocích 500 až 9 500 po 500 krocích vyhodnocuje každý desátý vzorek od indexu 0, celkem 1 135 vzorků ve 142 dávkách. V krocích 2 500, 5 000 a 7 500 ukládá trvalé exporty adaptéru a hlavy do `milestones/step-NNNNNNN/payload`. Rotace stavů pro obnovu je nemaže.
 - Test zkrátil warmup na jeden krok a ukládal stav po dvou krocích. Záznamy 1, 4, 5 a 11 z prvního shardu daly tři trénovací a jednu validační epizodu. Při výběru nejvýše 16 začátků na epizodu s krokem 5 vzniklo 48 trénovacích a 16 validačních vzorků. Budoucí akce v chunku zůstávají sousední. Normalizace q01/q99 je odvozena jen z trénovacích epizod.
 
 ## GPTQ na RTX 4090
@@ -76,4 +98,100 @@ Lokální kontrola po aktualizaci upstreamů použila existující GPTQ artefakt
 | q4gd · Triton | 4,43 GB | 15,64 GB | 169,3 ms |
 | q4gc · Triton a CUDA Graphs | 4,79 GB | 15,64 GB | 104,4 ms |
 
-Údaje o paměti vycházejí z alokátoru PyTorch. Po zahřátí jsme čtyřikrát změřili průchod čtyřmi vstupy. Tabulka uvádí medián času na jeden chunk. Slouží jako lokální kontrola. Načtení zatím potřebuje dostatek paměti na hustý model. Před nasazením původní kalibrace je nutné na A100 ověřit konkrétní obraz, numeriku knihoven, otisky sloučených vah a shodu akcí.
+Údaje o paměti vycházejí z alokátoru PyTorch. Po zahřátí jsme čtyřikrát změřili průchod čtyřmi vstupy. Tabulka uvádí medián času na jeden chunk. Slouží jako lokální kontrola. Načtení zatím potřebuje dostatek paměti na hustý model.
+
+Po opravě identity poskytovatele jsme znovu načetli lokální čtyřvzorkovou kalibraci jako q4g a q4gc. Oba deskriptory uvádějí `openvla-quic@8ee913f` a rozlišují režim inference. Akce na čtyřech vstupech se bitově shodovaly s původním výstupem. Stejný obraz po dvou nezávislých resetech se seedem 7 dal v obou režimech bitově shodné akce i po převodu do LIBERO přes `openvla-to-libero-v1`.
+
+## Archivní GPTQ na A100
+
+Úloha 406228 načetla původní adaptér B1-ALLM, akční hlavu a GPTQ váhy v původním obrazu `openvla-quic-bnb.sif` s PyTorch 2.2.0 na A100-SXM-64GB. Po sloučení 423 adaptérů se shodovaly uložené normy všech 436 cílových vrstev. Starý formát neobsahuje otisky jednotlivých sloučených matic. Ty jsme vytvořili až při načtení po kontrole archivních souborů.
+
+Na prvních 100 validačních dávkách po osmi se pro obě varianty přesně shodoval celý archivní záznam validace včetně počtu 6 344 platných akcí a 44 408 souřadnic. Sloučený model BF16 měl L1 **0,1524976981349774**, hustě rekonstruovaný GPTQ **0,15328466061149024**. Na čtyřech samostatných vstupech se mezi třemi režimy GPTQ shodovalo všech 224 hodnot FP32 po jednotlivých bajtech.
+
+| Režim | Po zahřátí | Špička při aplikaci vah a inferenci | Medián na chunk |
+| --- | ---: | ---: | ---: |
+| q4g · hustá rekonstrukce | 15,15 GB | 15,76 GB | 55,1 ms |
+| q4gd · Triton | 4,41 GB | 15,33 GB | 102,9 ms |
+| q4gc · Triton a CUDA Graphs | 4,74 GB | 15,33 GB | 76,0 ms |
+
+Každý údaj o latenci vychází ze tří synchronizovaných průchodů čtyřmi vstupy různých délek po zahřátí. PyTorch měřil alokované bajty, 1 GB = 10⁹ B. Grafy se uplatnily jen pro některé tvary vstupů. Zaznamenali jsme 67 grafů, 304 přehrání a 256 přímých volání bloků. Naměřené hodnoty nelze přímo srovnávat s měřením na jediném tvaru vstupu.
+
+### Nová kalibrace GPTQ v původním obrazu
+
+Úloha 406222 znovu spočítala GPTQ ze stejného adaptéru B1-ALLM a 256 ověřených vstupů z původních NPZ. Modul `quantization-standard` kalibroval asymetrické INT4 po skupinách 128 s topologií dodanou pluginem OpenVLA-QuIC. Samotná kalibrace 335 skupin vstupů trvala 1 757,4 s. Celá úloha trvala 36 minut a 13 sekund.
+
+Na GPU jsme ověřili normy sloučených matic. Na CPU jsme porovnali datový typ, tvar a všechny bajty 1 308 tenzorů kódů, měřítek a nulových bodů. Všech 436 vrstev se shoduje včetně všech původně uložených vlastností. Oba soubory `weights.safetensors` mají shodný SHA-256 `54dc50d2dfcdaa65cfddfcdb3574f09cb568125a01299f17d5aef5795fc69c40`. Manifest OVLABu navíc obsahuje otisky sloučených matic, zdroj adaptéru a jmenný seznam skupin vstupů.
+
+Nová kalibrace reprodukovala celý validační záznam q4g včetně L1 0,15328466061149024 a shodných 224 souřadnic ze čtyř kontrolních vstupů. Úloha 408304 načetla nový artefakt přes poskytovatele OVLABu v režimu q4gc. Všech 436 vrstev použilo Triton. Po zapnutí CUDA Graphs se opět bitově shodovalo všech 224 kontrolních hodnot FP32 s hustou rekonstrukcí původního GPTQ.
+
+V samostatném pilotu 408304 model uspěl ve všech čtyřech epizodách LIBERO-10. Pro úlohy 0 a 1 jsme použili vždy počáteční stavy 0 a 1. Ověřili jsme všech 129 vrácených sekvencí po osmi akcích. U obou epizod úlohy 0 máme přímé srovnání s pilotem 406762. Bajty akcí a posloupnosti otisků obrazů se přesně shodují s archivními q4g i q4gc. Tyto čtyři epizody se nezapočítávají do hlavního srovnání 500 párů.
+
+### Vazba operátorů na adaptér
+
+Upstream `openvla-quic@b931089` umožňuje při načítání navázat režim výpočtu přímo na operátory adaptéru. OVLAB používá vlastní načítání kvůli ověření identity a práci s kvantovanými vahami. Plugin `81282d5` proto provede tuto vazbu hned po načtení adaptéru, před sloučením a aplikací kvantizace. Trénink a rollouty spuštěné se starší revizí pokračují s původními zdroji.
+
+Na RTX 4090 jsme nastavili volajícímu režim `implicit-c2` a přímo zavolali `model.predict_action` bez obalu politiky. Všech 423 operátorů mělo režim `explicit-blockdiag-v1` uložený v adaptéru H3-Q. Všech 224 souřadnic se bitově shodovalo s historickým nesloučeným BF16. Po aplikaci lokální čtyřvzorkové kalibrace jsme porovnali i q4g a q4gc mezi oběma revizemi. Změnily se identifikátory poskytovatele, výstupy a akce po resetu se shodují po bajtech. Validace profilu a plán CLI se shodují s předchozí revizí.
+
+Na A100 ověřila úloha 408605 shodu přímého volání BF16 s voláním přes politiku a načtení nově kalibrovaného q4gc. Obě politiky uspěly ve čtyřech párových epizodách. Se starší revizí můžeme porovnat dvě epizody BF16 z úlohy 406762 a čtyři epizody q4gc z úlohy 408304. U všech šesti se shodují bajty akcí a posloupnosti otisků pozorování. Toto srovnání měří vliv změny zdrojového kódu pro každou politiku samostatně.
+
+### Rozdíl mezi RTX 4090 a A100
+
+U nesloučeného BF16 jsme porovnali přímo `model.predict_action` na čtyřech stejných vstupech na RTX 4090 a na A100 v úloze 408701. Obě prostředí používala `openvla-quic@b931089`, stejný adaptér, CUDA 12.1 a cuDNN 8902. Lokální PyTorch uvádí verzi `2.2.0+cu121`, původní SIF `2.2.0`. Shodují se otisky tokenů, masek a obrazových tenzorů po zpracování. Na každé platformě jsme reprodukovali její předchozí výstup. **Mezi platformami se výstupy bitově liší.**
+
+| SDPA | Rozdílné hodnoty FP32 z 224 | Největší absolutní rozdíl | Průměrný absolutní rozdíl |
+| --- | ---: | ---: | ---: |
+| Automatická volba i vynucený Flash | 209 | 0,004537 | 0,000854 |
+| Matematický výpočet | 208 | 0,003811 | 0,000745 |
+| Paměťově úsporný výpočet | 210 | 0,003728 | 0,000830 |
+
+Profiler na prvním vstupu zaznamenal u automatické volby na obou GPU Flash Attention. Automatickou volbu i matematický výpočet jsme vyzkoušeli se zapnutým i vypnutým `torch.use_deterministic_algorithms`. Změna tohoto nastavení v rámci jedné platformy výstupy nezměnila. Samotný výběr SDPA tedy k dosažení bitové shody mezi prostředími nestačil. Test neizoloval konkrétní operaci způsobující rozdíl. Shodu kvantizace s archivem posuzujeme na stejné platformě A100.
+
+## Od checkpointu PEFT po QAT
+
+Pro kontrolu návaznosti jsme vybrali hotový čtyřkrokový checkpoint z první série se standardním rozdělením OVLABu. Trénovací plánovač předal identitu finalizovaného výsledku dalšímu kroku. Úlohy spouštěly trénovací proces a finalizaci OVLABu ve Slurmu odděleně. Kompletní plán s `checkpoint_from` prošel příkazem `experiment plan`. Vzdálené odeslání celého grafu jediným příkazem CLI tato zkouška nepokrývá.
+
+PTQ v úloze 406457 kalibrovalo všech 436 vrstev na dvou snímcích z epizody 2. Oba běhy QAT vycházely ze stejného PTQ. Používaly epizody 0 a 3 pro trénink a epizodu 1 pro validaci. Upravovaly pouze `language_model.model.layers.31.mlp.down_proj` s pevným měřítkem a nulovým bodem, LR 0,0001 a maskovanou L1 na osmiprvkových oknech.
+
+| Úloha | Kroky QAT | Validační okna | Počáteční L1 | Nejlepší L1 | Vybraný krok |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 406854 | 4 | 4 | 0,248694 | 0,248694 | 0 |
+| 406959 | 100 | 16 | 0,340573 | 0,292530 | 100 |
+
+Čtyřkrokový běh správně ponechal původní váhy PTQ. Delší běh se zastavil po kroku 50, obnovil se a zapsal všech 100 kroků bez mezer a duplicit. Všechny normy gradientů byly konečné a nenulové. Úloha 407348 porovnala všech 1 308 tenzorů s PTQ a zjistila změnu 2 162 287 čtyřbitových kódů v jediné cílové matici. Zbylých 1 307 tenzorů bylo bitově shodných. Ztráty porovnáváme pouze uvnitř řádku, protože validační sady mají jiný rozsah.
+
+Kontrolní úloha 407941 zopakovala 100 kroků bez přerušení na jiném uzlu. Všech 100 záznamů se po vynechání časových razítek a špiček alokace shodovalo s obnoveným během 406959. Porovnávali jsme i výběr vzorků, normy, clipping, průběh validace a otisky dosud nejlepších vah. Oba běhy publikovaly stejný identifikátor checkpointu a shodné SHA-256 manifestu i souboru kvantovaných vah.
+
+## Párové piloty LIBERO-10
+
+Použili jsme adaptér LIBERO, poskytovatele politiky a párovou metriku OVLABu. Testovací skripty spojily kontejnery simulátoru a politiky. Úloha 0 měla dva počáteční stavy s indexy 0 a 1, seed 7, deset kroků ustálení, limit 520 kroků a osm akcí na volání. Metrika ověřila shodu plánu a identit resetů. Zvlášť jsme zkontrolovali všechny uložené akce, jejich tvar, rozsah, konečnost a otisky obrazů před každým voláním.
+
+| Úloha | Politika | Kroky v epizodách | Úspěchy |
+| --- | --- | --- | ---: |
+| 406762 | Archivní BF16 bez sloučení | 265, 262 | 2/2 |
+| 406762 | Archivní q4g i q4gc | 273, 263 u obou | Každá 2/2 |
+| 406896 | Krátký PEFT, PTQ i čtyřkrokové QAT | 520, 520 u všech | Každá 0/2 |
+| 407348 | Stokrokové QAT | 520, 520 | 0/2 |
+
+Archivní q4g a q4gc se v obou trajektoriích bitově shodovaly ve všech akcích i pozorovaných obrazech. U starého formátu se kvantované váhy aplikovaly až po ověření základního deskriptoru. Pro rozlišení variant jsou nutné také otisky vah a režim inference. U nových artefaktů je součástí deskriptoru přímo otisk manifestu kvantizace.
+
+U krátkého modelu byly trajektorie PTQ a čtyřkrokového QAT totožné. Po 100 krocích QAT se u obou počátečních stavů změnily akce i následné obrazy. Dvě epizody na jediné úloze slouží ke kontrole integrace. Neposkytují podklad pro závěr o úspěšnosti na LIBERO-10.
+
+### Reprodukce statistického vyhodnocení
+
+Původní studie hodnotí neinferioritu pomocí párového Waldova intervalu. Pro porovnání dvou kompletních zapečetěných běhů lze v OVLABu přidat k `eval compare` volbu `--noninferiority-margin 0.05`. [Metrický modul](../modules/metrics-standard/METHODS.md#paired-noninferiority) vedle bootstrapu a McNemarova testu ověří, zda je dolní mez 95% intervalu pro rozdíl úspěšností varianty a reference přísně nad −5 procentními body.
+
+Z archivního reportu `quic-b/reports/20261214T152332Z/report.json` jsme znovu spočítali statistiky ze souhrnných párových počtů. U všech 787 porovnání politik a 35 porovnání nasazení se přesně shodoval rozdíl úspěšností, obě meze intervalu i výsledek číselné kontroly prahu. U 20 porovnání s nulovým rozptylem původní report vydal verdikt. OVLAB zde zachová výsledek kontroly prahu a vrátí `noninferior: null`. Pro zbývajících 802 porovnání se shodují i verdikty. P-hodnota McNemarova testu se kvůli odlišnému výpočtu binomického součtu lišila nanejvýš o 9,23 × 10⁻¹⁴.
+
+Například u archivního H3-Q na LIBERO-10 uspělo jen BF16 v 39 párech a jen q4g v 37 párech z 500. Rozdíl byl −0,4 procentního bodu s intervalem od −3,82 do +3,02. Tyto počty patří k původní studii.
+
+## Odeslané delší experimenty
+
+Z běžící úlohy 406869 jsme proti archivu ověřili rozdělení 379 epizod, celý záznam normalizace, všech 423 konfigurací projekcí podle názvu a počet parametrů. Pracovní `target-manifest.json` uvádí projekce v pořadí výběru. Export adaptéru je řadí podle průchodu modelem. Pořadí těchto dvou seznamů se liší, každý záznam se podle názvu přesně shoduje.
+
+- Úloha 407026 navazuje na úspěšnou kalibraci 406222. Před vyhodnocením nové kvantizace kontroluje také referenční akce, vstupy a limit 1,1násobku validační L1 sloučeného BF16. Porovná prvních 100 párů původního nesloučeného BF16 a nového q4gc. Po jejím úspěchu následuje pole 407032 se čtyřmi dalšími částmi po 100 párech. Úloha 407196 ověří úplnost, vstupní stavy a akční sekvence pro 10 úloh po 50 stavech. Spočítá přesný McNemarův test a 95% interval rozdílu úspěšností pomocí 10 000 bootstrapových výběrů stratifikovaných podle úlohy.
+- Úloha 407854 po dokončení 407196 zopakuje kontrolu všech párů a doplní párový Waldův interval s mezí neinferiority 5 procentních bodů. Zkontroluje, že ostatní výsledky zůstaly beze změny.
+- Samostatnou reprodukci tréninku z 32 shardů na jedné A100 tvoří úlohy 406869, 406871, 406874, 406877, 406878 a 407904. Navazují po úspěšném ukončení předchozího segmentu. První kroky trvaly přibližně 10 sekund, proto jsme přidali rezervní šestý segment. Po dosažení cíle další segment ihned skončí. Kontrola porovnává na každém kroku vzorky, LR, ztrátu a normu gradientu v archivní přesnosti šesti desetinných míst. V termínech mezivalidace porovná ztrátu i počty prvků. V termínech exportu a na konci porovná všechny tenzory adaptéru a hlavy. Při rozdílu zastaví návazné výpočty.
+
+Z úlohy 406869 jsme po dokončení vstupní validace na 1 419 dávkách stáhli prvních 200 skutečných kroků. Souhlasí všech 3 200 dvojic ID epizody a časového kroku, indexy, přesné hodnoty LR a trénovací L1 i normy gradientů na šest desetinných míst. První krok měl L1 0,47071999311447144, LR 0,0000006 a normu 2,698975. V kroku 200 vyšla L1 0,17112700641155243 při LR přibližně 0,00012 a normě 0,817812.
+
+Odeslané úlohy evidujeme v měřeních odděleně od dokončených kontrol. Plný párový experiment používá archivní adaptér. Výsledek nového tréninku na 10 000 kroků ani dlouhé QAT do něj nevstupují.

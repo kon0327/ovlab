@@ -2,6 +2,10 @@
 
 12. 12. 2026 · OVLAB `5751927`, OpenVLA support `0e38c20`, QuIC plugin `9a4f3af`, OpenVLA plugin `992af4b`, LIBERO `6f77bac`. Revize pokrývá [původní plán](TRAINING_QUANTIZATION_EVALUATION_PLAN.md), [kvantizační moduly](QUANTIZATION_MODULES_PLAN.md), požadavky F1–F5 z Cineca a podklad GPTQ/QAT z QuIC‑WC. Vztahuje se k lokálním vývojovým checkoutům. Výchozí registr má starší piny.
 
+## H3-Q · 26. 12. 2026
+
+[Kvalifikace na Leonardu a RTX 4090](H3_Q_QUALIFICATION.md) navazuje na body 2 a 3 v pořadí kvalifikace. Obsahuje porovnání původních 32 shardů s NPZ, mezivalidaci a trvalé exporty, obnovu na dvou A100, audit změněných INT4 kódů po QAT a párové piloty. [Měření](measurements/leonardo-h3q-parity-20261226.json) oddělují dokončené kontroly od dlouhých úloh ve Slurmu.
+
 ## Fáze 6 · Orchestrace · 15. 12. 2026
 
 ### Obnova workflow a rozdělení práce

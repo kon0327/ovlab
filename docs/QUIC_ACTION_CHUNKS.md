@@ -16,9 +16,12 @@ model:
 ```
 
 The [H3-Q qualification report](H3_Q_QUALIFICATION.md) describes the
-BF16/GPTQ workflow and its limits. The tested recipe requires the
-development QuIC plugin (`ca0b6e9`), OpenVLA support (`923bc65`) and
-OVLAB policy SDK (`3f1f6ef`). The public registry predates these changes.
+BF16/GPTQ workflow and its limits. Use the development QuIC plugin
+(`81282d5`), OpenVLA support (`9ade120`) and OVLAB policy SDK (`39ef9b2`).
+To repeat the original A100 calibration, use plugin `8640121` with
+`openvla-quic@8ee913f`. The current plugin loads `openvla-quic@b931089`
+and binds the saved application to each operator before merging the adapter.
+The public registry predates these changes.
 Use a [development registry](../TRAINING.md#multi-gpu-training-on-one-node)
 with the matching local sources. Set `QUIC_PLUGIN` to that plugin checkout.
 
@@ -30,7 +33,18 @@ cp "$QUIC_PLUGIN/examples/h3-q-gptq.yaml" experiments/
 ```
 
 The full workflow schedules 10,000 optimizer steps and 1,000 LIBERO-10
-episodes. For a smaller custom adapter start with the generic example.
+episodes. H3-Q evaluates every tenth validation sample every 500 steps
+before the final evaluation. It keeps adapter exports at steps 2,500,
+5,000 and 7,500 independently of the rotating recovery checkpoints.
+To check the sampling order, learning rates and schedule against the original
+single-GPU run without loading weights, use the training environment with
+the SDK and PyTorch 2.2 installed.
+
+```bash
+python "$QUIC_PLUGIN/scripts/compare-h3-trace.py" "$ARCHIVED_TRAIN_DIR"
+```
+
+For a smaller custom adapter start with the generic example.
 
 ```bash
 git clone https://github.com/kon0327/ovlab-plugin-openvla-quic.git /work/ovlab-plugin-openvla-quic
