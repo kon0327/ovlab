@@ -293,6 +293,24 @@ def test_training_image_python_label_matches_the_pinned_pytorch_base_runtime():
     assert 'io.github.ovlab.python.version="3.10.20"' not in training
 
 
+def test_worker_installer_excludes_optional_host_apps(tmp_path):
+    """Adding a host app must not change the worker image's dependency closure."""
+    project_paths = ["packages/core", "apps/runner", "apps/benchctl", "apps/playground", "apps/extra"]
+    for relative in project_paths:
+        project = tmp_path / "code" / relative
+        project.mkdir(parents=True)
+        (project / "pyproject.toml").touch()
+    installer = (DOCKER / "install-ovlab-packages.sh").read_text(encoding="utf-8")
+    script = installer.replace("/opt/ovlab/", "./").replace("/run/secrets/", "./secrets/")
+    output = subprocess.check_output(
+        ["bash", "-c", 'python() { printf "%s\\n" "$@"; }\n' + script],
+        cwd=tmp_path, text=True,
+    )
+    assert {arg for arg in output.splitlines() if arg.startswith("./code/")} == {
+        "./code/packages/core", "./code/apps/runner", "./code/apps/benchctl",
+    }
+
+
 def test_builds_disable_unlocked_pep517_isolation():
     installer = (DOCKER / "install-ovlab-packages.sh").read_text(encoding="utf-8")
     assert "--no-build-isolation" in installer

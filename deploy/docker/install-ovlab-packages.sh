@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 packages=()
-for project in /opt/ovlab/code/packages/* /opt/ovlab/code/apps/*; do
+# Worker images install the CLI and its runner. Optional host applications
+# (e.g. the Playground) have separate dependencies outside the worker locks.
+for project in /opt/ovlab/code/packages/* /opt/ovlab/code/apps/{runner,benchctl}; do
   if [[ -f "$project/pyproject.toml" ]]; then packages+=("$project"); fi
 done
 python -m pip install --no-cache-dir --no-deps --no-build-isolation "${packages[@]}"
