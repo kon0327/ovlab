@@ -423,7 +423,40 @@
       "first_100_after_gptq": 407026,
       "remaining_400_after_first_100": 407032,
       "reduction": 407196,
-      "noninferiority_job": 407854
+      "noninferiority_job": 407854,
+      "verified_shards": [
+        {
+          "job": 407026,
+          "part": 0,
+          "policies": {
+            "q0": {
+              "calls": 3657,
+              "scientific_hash": "6f3e709a14418ba13379a8fed32b5fea128fc65d98830a02d35055a1876031de",
+              "trace_sha256": "0338686f48d59ed934f3f0f128bba6cebe74c876e3738f3da89dcb5dcd63fc43",
+              "successes_by_task": {
+                "libero/10/0": 44,
+                "libero/10/1": 50
+              }
+            },
+            "q4gc": {
+              "calls": 3676,
+              "scientific_hash": "ff00ea28c413fe4aab4b069c5ea4e80e4b3e1024f0a9ab6229f4664a95b7d81b",
+              "trace_sha256": "a9a28413a924a7bb731fd6ab4e17e3a98806a624fb73b432df8927e187bffd39",
+              "successes_by_task": {
+                "libero/10/0": 46,
+                "libero/10/1": 46
+              }
+            }
+          },
+          "pair_count": 100,
+          "both_success": 89,
+          "both_failure": 3,
+          "reference_only": 5,
+          "variant_only": 3,
+          "benchmark_plan_id": "c43018bf00cf80605cdfe7deba32437fb00541240bf005d1cfd060ca0bc5d0bd",
+          "matched_first_rgb": 100
+        }
+      ]
     },
     "peft_10k": {
       "segments": [
@@ -451,19 +484,19 @@
       },
       "verified_prefix": {
         "job": 406869,
-        "compared_prefix_steps": 500,
-        "sample_ids": 8000,
+        "compared_prefix_steps": 800,
+        "sample_ids": 12800,
         "first": {
           "training_loss": 0.47071999311447144,
           "learning_rate": 6e-07,
           "grad_norm": 2.698975
         },
         "last": {
-          "training_loss": 0.21147719025611877,
-          "learning_rate": 0.0003,
-          "grad_norm": 0.790506
+          "training_loss": 0.14461828023195267,
+          "learning_rate": 0.0002993361918435765,
+          "grad_norm": 0.618514
         },
-        "loss_lr_indices_and_six_decimal_norm_sha256": "6d986d0ed3f4b7987ddcc834b756a428ea5f9c9421738602ddda2142eb589bde",
+        "loss_lr_indices_and_six_decimal_norm_sha256": "f5caed48d204077819b6838d8b4c31e8af366f8576c0c5b7438e4a94000b381c",
         "first_intermediate_validation": {
           "optimizer_step": 500,
           "exact_archive_match": true,
@@ -475,15 +508,6 @@
           "valid_action_steps": 8986
         }
       }
-    },
-    "gptq_256_upstream_update": {
-      "job": 410121,
-      "reference_job": 406222,
-      "plugin": "81282d5",
-      "openvla_quic": "b931089",
-      "quic_peft_vla": "7aa4904",
-      "bundle_sha256": "a02b23e2158fb4a94a21fbaf6afe56dbec492c73824c778fd89af1fd73d0e690",
-      "reference_weights_sha256": "54dc50d2dfcdaa65cfddfcdb3574f09cb568125a01299f17d5aef5795fc69c40"
     }
   },
   "local_4090_provider_check": {
@@ -876,6 +900,34 @@
       },
       "rtx4090_repeats_direct": true,
       "a100_repeats_direct": true
+    },
+    "gptq_256_rebuild": {
+      "job": 410121,
+      "reference_job": 406222,
+      "plugin": "81282d5",
+      "openvla_quic": "b931089",
+      "quic_peft_vla": "7aa4904",
+      "bundle_sha256": "a02b23e2158fb4a94a21fbaf6afe56dbec492c73824c778fd89af1fd73d0e690",
+      "reference_weights_sha256": "54dc50d2dfcdaa65cfddfcdb3574f09cb568125a01299f17d5aef5795fc69c40",
+      "gpu": "NVIDIA A100-SXM-64GB",
+      "bound_operators": 423,
+      "seconds": 1755.9,
+      "calibration_inputs_sha256": "24bcff368cba2fdbb4b85e5cbd943ec3e4daf2b6ab310f6acec24c96747e469e",
+      "matching_layers": 436,
+      "compared_tensors": 1308,
+      "overlay_manifest_sha256": "3fd04ca17727c3c5947dc45124804b4b50e7b6cc249984360dce89f14a68f8c2",
+      "weights_sha256": "54dc50d2dfcdaa65cfddfcdb3574f09cb568125a01299f17d5aef5795fc69c40",
+      "actions_sha256": "70e1b21d08604f15e95ee8db155033acff69a7afd11466280249f0b5889c5fa5",
+      "validation": {
+        "role": "action_chunk_regression_validation",
+        "batches": 100,
+        "valid_action_steps": 6344,
+        "action_coordinate_count": 44408,
+        "normalized_l1": 0.15328466061149024,
+        "loss": 0.15328466061149024
+      },
+      "differing_fields": [],
+      "mismatching_tensors": 0
     }
   }
 }

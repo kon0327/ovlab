@@ -139,6 +139,12 @@ Nová kalibrace reprodukovala celý validační záznam q4g včetně L1 0,153284
 
 V samostatném pilotu 408304 model uspěl ve všech čtyřech epizodách LIBERO-10. Pro úlohy 0 a 1 jsme použili vždy počáteční stavy 0 a 1. Ověřili jsme všech 129 vrácených sekvencí po osmi akcích. U obou epizod úlohy 0 máme přímé srovnání s pilotem 406762. Bajty akcí a posloupnosti otisků obrazů se přesně shodují s archivními q4g i q4gc. Tyto čtyři epizody se nezapočítávají do hlavního srovnání 500 párů.
 
+### Opakování kalibrace na upstreamu `b931089`
+
+Úloha 410121 na A100 znovu spočítala GPTQ ze všech 256 vstupů. Použila plugin `81282d5` a zdroje `openvla-quic@b931089` připojené pro čtení v původním obrazu `openvla-quic-bnb.sif`. Před sloučením vah ověřila režim všech 423 operátorů. Kalibrace trvala 1 755,9 s, celá úloha 35 minut a 10 sekund.
+
+Všech 1 308 tenzorů ve 436 vrstvách i SHA-256 souboru vah se shodují s archivem. S předchozí kalibrací OVLABu 406222 na `8ee913f` se navíc shodují všechny bajty manifestu a 224 kontrolních souřadnic FP32. Opět vyšla validační L1 0,15328466061149024. Ověření se týká asymetrického GPTQ INT4 se skupinami po 128 a původního adaptéru B1-ALLM.
+
 ### Vazba operátorů na adaptér
 
 Upstream `openvla-quic@b931089` umožňuje při načítání navázat režim výpočtu přímo na operátory adaptéru. OVLAB používá vlastní načítání kvůli ověření identity a práci s kvantovanými vahami. Plugin `81282d5` proto provede tuto vazbu hned po načtení adaptéru, před sloučením a aplikací kvantizace. Trénink a rollouty spuštěné se starší revizí pokračují s původními zdroji.
@@ -201,12 +207,24 @@ Například u archivního H3-Q na LIBERO-10 uspělo jen BF16 v 39 párech a jen 
 
 Z běžící úlohy 406869 jsme proti archivu ověřili rozdělení 379 epizod, celý záznam normalizace, všech 423 konfigurací projekcí podle názvu a počet parametrů. Pracovní `target-manifest.json` uvádí projekce v pořadí výběru. Export adaptéru je řadí podle průchodu modelem. Pořadí těchto dvou seznamů se liší, každý záznam se podle názvu přesně shoduje.
 
-- Úloha 407026 navazuje na úspěšnou kalibraci 406222. Před vyhodnocením nové kvantizace kontroluje také referenční akce, vstupy a limit 1,1násobku validační L1 sloučeného BF16. Porovná prvních 100 párů původního nesloučeného BF16 a nového q4gc. Po jejím úspěchu následuje pole 407032 se čtyřmi dalšími částmi po 100 párech. Úloha 407196 ověří úplnost, vstupní stavy a akční sekvence pro 10 úloh po 50 stavech. Spočítá přesný McNemarův test a 95% interval rozdílu úspěšností pomocí 10 000 bootstrapových výběrů stratifikovaných podle úlohy.
+### Prvních 100 párů LIBERO-10
+
+Úloha 407026 porovnala archivní nesloučené BF16 s q4gc z kalibrace 406222. Ověřili jsme všech 100 dvojic počátečních stavů včetně shody prvních obrazů a všech 7 333 sekvencí akcí včetně jejich otisků. Každá úloha použila 50 stavů.
+
+| Úloha | Úspěchy BF16 | Úspěchy q4gc |
+| --- | ---: | ---: |
+| 0 | 44 | 46 |
+| 1 | 50 | 46 |
+| Celkem | 94 | 92 |
+
+V 89 párech uspěly obě politiky, v pěti jen BF16, ve třech jen q4gc a ve třech obě selhaly. Jde o první dvě úlohy v pořadí LIBERO-10. Závěr o neinferioritě vyžaduje všech 500 plánovaných párů.
+
+### Navazující výpočty
+
+- Pole 407032 zpracovává čtyři další části po 100 párech. Úloha 407196 ověří úplnost, vstupní stavy a akční sekvence pro 10 úloh po 50 stavech. Spočítá přesný McNemarův test a 95% interval rozdílu úspěšností pomocí 10 000 bootstrapových výběrů stratifikovaných podle úlohy.
 - Úloha 407854 po dokončení 407196 zopakuje kontrolu všech párů a doplní párový Waldův interval s mezí neinferiority 5 procentních bodů. Zkontroluje, že ostatní výsledky zůstaly beze změny.
 - Samostatnou reprodukci tréninku z 32 shardů na jedné A100 tvoří úlohy 406869, 406871, 406874, 406877, 406878 a 407904. Navazují po úspěšném ukončení předchozího segmentu. První kroky trvaly přibližně 10 sekund, proto jsme přidali rezervní šestý segment. Po dosažení cíle další segment ihned skončí. Kontrola porovnává na každém kroku vzorky, LR, ztrátu a normu gradientu v archivní přesnosti šesti desetinných míst. V termínech mezivalidace porovná ztrátu i počty prvků. V termínech exportu a na konci porovná všechny tenzory adaptéru a hlavy. Při rozdílu zastaví návazné výpočty.
 
-- Úloha 410121 opakuje kalibraci 406222 na 256 vstupech s pluginem `81282d5` a upstreamem `b931089` v původním obrazu `openvla-quic-bnb.sif` s připojenými zdroji. Samostatně kontroluje vazbu 423 operátorů, výsledné tenzory, SHA-256 souboru vah, akce a validaci. Pilot 408605 ověřil načtení vah z 406222, kde vlastní kalibrace běžela ještě s `8ee913f`.
-
-Z úlohy 406869 jsme po dokončení vstupní validace na 1 419 dávkách stáhli prvních 500 skutečných kroků. Souhlasí všech 8 000 dvojic ID epizody a časového kroku, indexy, přesné hodnoty LR a trénovací L1 i normy gradientů na šest desetinných míst. V kroku 500 vyšla trénovací L1 0,21147719025611877 při LR 0,0003 a normě 0,790506. První mezivalidace přesně reprodukovala archivní L1 0,18044948283752188 na 142 dávkách s 8 986 platnými akcemi a 62 902 souřadnicemi.
+Z úlohy 406869 jsme po dokončení vstupní validace na 1 419 dávkách nezávisle zkontrolovali prvních 800 skutečných kroků. Souhlasí všech 12 800 dvojic ID epizody a časového kroku, indexy, přesné hodnoty LR a trénovací L1 i normy gradientů na šest desetinných míst. Kontrola zahrnuje zahřívání i prvních 300 kroků kosinového poklesu LR. V kroku 800 vyšla trénovací L1 0,14461828023195267 při LR 0,0002993361918435765 a normě 0,618514. První mezivalidace v kroku 500 přesně reprodukovala archivní L1 0,18044948283752188 na 142 dávkách s 8 986 platnými akcemi a 62 902 souřadnicemi.
 
 Odeslané úlohy evidujeme v měřeních odděleně od dokončených kontrol. Plný párový experiment používá archivní adaptér. Výsledek nového tréninku na 10 000 kroků ani dlouhé QAT do něj nevstupují.
