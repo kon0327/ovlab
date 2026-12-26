@@ -44,6 +44,40 @@ def test_counts_rates_and_mcnemar():
     assert json.loads(json.dumps(result, allow_nan=False)) == result
 
 
+def test_paired_wald_matches_archived_500_pair_comparison_and_strict_boundary():
+    # Archived LIBERO-10 counts include 387 successes and 37 failures in common.
+    left = _outcomes("task", [True] * 426 + [False] * 74)
+    right = _outcomes("task", [True] * 387 + [False] * 39 + [True] * 37 + [False] * 37)
+    plain = _compare(left, right)
+    result = _compare(left, right, noninferiority_margin=.05)
+    ni = result.pop("noninferiority")
+    assert result == plain and "noninferiority" not in plain
+    assert (result["reference_only"], result["variant_only"]) == (39, 37)
+    assert result["delta_success_rate"] == -.004
+    assert ni["delta_success_rate_interval"] == [-0.03817196905067076, 0.030171969050670756]
+    assert ni["noninferior"] is True and ni["critical_value"] == 1.96
+    edge = _compare(left, right, noninferiority_margin=-ni["delta_success_rate_interval"][0])
+    assert edge["noninferiority"]["noninferior"] is False
+    reverse = _compare(right, left, noninferiority_margin=.05, confidence_level=.90)
+    assert reverse["delta_success_rate"] == .004
+    assert reverse["noninferiority"]["critical_value"] == pytest.approx(1.64485362695)
+
+
+@pytest.mark.parametrize("a,b", [(True, True), (False, False), (False, True), (True, False)])
+def test_constant_pair_difference_has_no_wald_verdict(a, b):
+    result = _compare(_outcomes("task", [a, a]), _outcomes("task", [b, b]), noninferiority_margin=.05)
+    ni = result["noninferiority"]
+    assert ni["status"] == "insufficient_data" and ni["noninferior"] is None
+    assert ni["delta_success_rate_interval"] == [b - a, b - a]
+    assert ni["lower_bound_exceeds_negative_margin"] == (b - a > -.05)
+
+
+@pytest.mark.parametrize("margin", [True, 0, -.01, 1, 5, "0.05", float("inf"), float("nan")])
+def test_paired_wald_rejects_invalid_margins(margin):
+    with pytest.raises(ValueError, match="noninferiority_margin"):
+        _compare(_outcomes("task", [True]), _outcomes("task", [False]), noninferiority_margin=margin)
+
+
 def test_stratified_interval_preserves_task_size_and_is_order_independent():
     reference = _outcomes("large", [False] * 3) + _outcomes("small", [True])
     variant = _outcomes("large", [True] * 3) + _outcomes("small", [False])

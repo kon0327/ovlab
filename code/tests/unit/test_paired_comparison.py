@@ -6,8 +6,10 @@ import pytest
 
 from helpers.contexts import make_run_context
 from helpers.runner_fixtures import TrackingBenchmark, TrackingPolicy, runner_plan
+from ovlab_benchctl import paired_comparison
 from ovlab_benchctl.application import OvlabApplication
 from ovlab_benchctl.cli import main
+from ovlab_benchctl.errors import ConfigCompatibilityError
 from ovlab_benchctl.paired_comparison import compare_evaluation_runs
 from ovlab_benchctl.rollout_evidence import read_rollout_evidence
 from ovlab_benchctl.run_references import run_hash
@@ -89,6 +91,22 @@ def test_paired_comparison_rejects_missing_reset_identity_and_changed_plan(tmp_p
             compare_evaluation_runs(app, first.name, other.name, provider=PROVIDER)
 
 
+def test_noninferiority_requires_a_capable_provider(tmp_path, monkeypatch):
+    app = OvlabApplication(ROOT, environment={"OVLAB_RUNS_ROOT": str(tmp_path)})
+    first, second = _run(tmp_path, "left"), _run(tmp_path, "right")
+    load = paired_comparison.load_module
+
+    def unsupported(*args, **kwargs):
+        provider = load(*args, **kwargs)
+        monkeypatch.setattr(provider, "supports_noninferiority", False)
+        return provider
+
+    monkeypatch.setattr(paired_comparison, "load_module", unsupported)
+    with pytest.raises(ConfigCompatibilityError, match="does not support noninferiority"):
+        compare_evaluation_runs(app, first.name, second.name, provider=PROVIDER,
+                                settings={"noninferiority_margin": .05})
+
+
 def test_paired_comparison_rejects_changed_canonical_bytes(tmp_path):
     first = _run(tmp_path, "reference")
     trace = next(first.glob("tasks/*/episodes/*/trace.json"))
@@ -123,7 +141,10 @@ def test_followup_design_and_budget_are_opt_in(tmp_path, monkeypatch, capsys):
         return json.loads(captured.out)["result"]
 
     plain = compare()
-    assert "sample_size" not in plain and "budget" not in plain
+    assert "sample_size" not in plain and "budget" not in plain and "noninferiority" not in plain
+    tested = compare("--noninferiority-margin", "0.05")
+    assert tested.pop("noninferiority")["margin"] == 0.05
+    assert tested == plain
     planned = compare("--target-delta", "0.1")
     assert planned["sample_size"]["status"] == "estimated"
     budget = planned["budget"]
@@ -152,6 +173,7 @@ def test_identical_outcomes_need_more_pilot_data_but_can_price_a_fixed_grid(tmp_
 
 
 @pytest.mark.parametrize("extra", [
+    ["--noninferiority-margin", "nan"], ["--noninferiority-margin", "0"], ["--noninferiority-margin", "1"],
     ["--power", ".9"], ["--alpha", ".01"], ["--budget-pairs", "0"],
     ["--target-delta", "nan"], ["--target-delta", "5"], ["--target-delta", ".05", "--power", ".5"],
     ["--target-delta", ".03", "--alpha", "inf"],

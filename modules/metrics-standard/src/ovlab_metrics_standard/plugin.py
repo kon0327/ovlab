@@ -187,6 +187,7 @@ class StandardMetricModule(MetricModule):
 
 class StandardTaskSuccessModule(StandardMetricModule, PairedSuccessModule):
     supports_sample_size = True
+    supports_noninferiority = True
 
     def compare_paired_success(self, reference, variant, *, expected_pairs, settings):
         from .paired_success import EpisodeOutcome, compare_paired_success

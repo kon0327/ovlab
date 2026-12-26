@@ -47,6 +47,8 @@ def register(commands):
     eval_compare.add_argument("--bootstrap-replicates", type=int, default=10_000)
     eval_compare.add_argument("--bootstrap-seed", type=int, default=0)
     eval_compare.add_argument("--confidence-level", type=float, default=0.95)
+    eval_compare.add_argument("--noninferiority-margin", type=float,
+                              help="test a prespecified absolute loss in success rate, e.g. 0.05 for five percentage points")
     eval_compare.add_argument("--target-delta", type=float, help="plan a follow-up for an absolute success rate difference, e.g. 0.05")
     eval_compare.add_argument("--power", type=float, help="target power for --target-delta (default 0.8)")
     eval_compare.add_argument("--alpha", type=float, help="two-sided significance level for --target-delta (default 0.05)")
@@ -139,6 +141,10 @@ def _evaluate(args):
                     "confidence_level": args.confidence_level}
         if args.budget_pairs is not None and args.budget_pairs < 1:
             raise CliUsageError("--budget-pairs requires a positive integer")
+        if args.noninferiority_margin is not None:
+            if not 0 < args.noninferiority_margin < 1:
+                raise CliUsageError("--noninferiority-margin must be a fraction between zero and one")
+            settings["noninferiority_margin"] = args.noninferiority_margin
         if args.target_delta is not None:
             power = 0.8 if args.power is None else args.power
             alpha = 0.05 if args.alpha is None else args.alpha

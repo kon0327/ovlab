@@ -45,6 +45,7 @@ class PairedSuccessModule(MetricModule):
     """
 
     supports_sample_size = False
+    supports_noninferiority = False
 
     @abstractmethod
     def compare_paired_success(self, reference: Mapping, variant: Mapping, *, expected_pairs,

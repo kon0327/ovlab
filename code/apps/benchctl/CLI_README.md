@@ -316,6 +316,22 @@ source lock, along with paired ΔSR, discordant counts, exact McNemar p-value
 and a task-stratified bootstrap interval. Historical runs without state IDs
 are ineligible for paired comparison.
 
+### Compare against a noninferiority margin
+
+Choose a maximum acceptable drop in success rate before running the
+evaluation. For a five percentage point margin and 95% confidence, run
+
+```bash
+./ovlab eval compare REFERENCE VARIANT \
+  --provider module:metric:metrics-standard/task-success \
+  --noninferiority-margin 0.05 --confidence-level 0.95 --json
+```
+
+The standard provider adds a [paired Wald interval](../../../modules/metrics-standard/METHODS.md#paired-noninferiority)
+for variant minus reference. Its lower limit must be strictly greater than
+−0.05. A null verdict indicates zero observed variance. Omit the option
+to retain the usual bootstrap interval and McNemar test alone.
+
 ### Plan a paired follow-up
 
 Use the same sealed pilot runs for an independent follow-up at the same

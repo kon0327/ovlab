@@ -61,6 +61,32 @@ def _exact_mcnemar(reference_only: int, variant_only: int) -> float:
     return (2 * tail) / (1 << total)
 
 
+def _paired_wald(reference_only: int, variant_only: int, pairs: int, confidence: float, margin: float) -> dict:
+    """Wald interval for the mean of paired differences in {-1, 0, 1}."""
+    if type(margin) not in (int, float) or not 0 < margin < 1:
+        raise ValueError("noninferiority_margin must be a fraction strictly between zero and one")
+    # Preserve the conventional 1.96 used in the original 95% reports.
+    z = 1.96 if confidence == 0.95 else -NormalDist().inv_cdf((1 - confidence) / 2)
+    if z <= 0:
+        raise ValueError("confidence level is too small for a paired Wald interval")
+    net = variant_only - reference_only
+    variance = (variant_only + reference_only - net**2 / pairs) / (pairs * pairs)
+    half_width = z * math.sqrt(max(0.0, variance))
+    low, high = net / pairs - half_width, net / pairs + half_width
+    exceeds = low > -margin
+    return {
+        "method_id": "task.paired_success.paired_wald",
+        "method_version": "1.0.0",
+        "margin": margin,
+        "confidence_level": confidence,
+        "critical_value": z,
+        "delta_success_rate_interval": [low, high],
+        "lower_bound_exceeds_negative_margin": exceeds,
+        "status": "estimated" if variance > 0 else "insufficient_data",
+        "noninferior": exceeds if variance > 0 else None,
+    }
+
+
 def _bootstrap_interval(
     strata: Iterable[Counter[tuple[bool, bool]]],
     pairs: int,
@@ -173,6 +199,7 @@ def compare_paired_success(
     confidence_level: float = 0.95,
     bootstrap_replicates: int = 10_000,
     bootstrap_seed: int = 0,
+    noninferiority_margin: float | None = None,
     sample_size: Mapping | None = None,
 ) -> dict[str, object]:
     """Compare complete, verified run evidence. Rates are fractions and delta is variant minus reference.
@@ -230,11 +257,15 @@ def compare_paired_success(
     reference_only, variant_only = totals[True, False], totals[False, True]
     both_success = totals[True, True]
     task_counts = {task: sum(counts.values()) for task, counts in strata.items()}
-    planning = {} if sample_size is None else {
-        "sample_size": _sample_size(sample_size, task_counts, reference_only + variant_only),
-    }
+    optional = {}
+    if noninferiority_margin is not None:
+        optional["noninferiority"] = _paired_wald(
+            reference_only, variant_only, pairs, confidence_level, noninferiority_margin
+        )
+    if sample_size is not None:
+        optional["sample_size"] = _sample_size(sample_size, task_counts, reference_only + variant_only)
     return {
-        **planning,
+        **optional,
         "method_id": "task.paired_success",
         "method_version": "1.0.0",
         "benchmark_plan_id": reference_benchmark_plan_id,

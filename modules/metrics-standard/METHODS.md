@@ -139,6 +139,29 @@ The `task-success` provider exposes the paired method through its optional
 and records its source lock and both run-integrity digests. It invokes the
 comparison in the current Python runtime and returns a derived result.
 
+### Paired noninferiority
+
+Set `noninferiority_margin` to a fraction strictly between zero and one
+to add the paired Wald interval. Choose the largest acceptable decrease
+in success rate before examining the results. A margin of 0.05 allows
+five percentage points. The existing bootstrap and McNemar results remain
+available alongside this comparison.
+
+Let `n` count all verified pairs, `a` successes unique to the variant
+and `b` successes unique to the reference. The paired differences are
+−1, 0 or +1. The pooled difference is `d = (a − b) / n`. The two-sided
+interval is `d ± z √((a + b − (a − b)² / n) / n²)`. This method uses
+the conventional `z = 1.96` at 95% confidence for exact reproduction
+of the archived analysis. Other confidence levels use the corresponding
+standard normal quantile. The bounds are unrounded and unclipped.
+
+The criterion is strict. The lower bound must exceed the negative margin.
+`lower_bound_exceeds_negative_margin` records this numerical comparison
+even for a point interval. When the observed differences have zero variance,
+`status` is `insufficient_data` and `noninferior` is null. The normal
+approximation assumes independent pairs and can be unreliable with few
+discordances. Interpret the result only for the prespecified evaluation.
+
 ### Planning a follow-up from a paired pilot
 
 Pass `sample_size={"target_delta": 0.05, "power": 0.8, "alpha": 0.05}` in

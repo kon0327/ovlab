@@ -42,6 +42,12 @@ rollout. Each outcome also records its seed and initial-state ID. The caller
 supplies the independently verified complete pair roster. The hook returns a
 JSON-compatible derived result with its scientific method identity and settings.
 
+Paired providers may set `supports_noninferiority = True` to accept a
+`noninferiority_margin` fraction in (0, 1). The provider owns the statistical
+method. Return a `noninferiority` object containing the method identity,
+margin, confidence level, interval and verdict. Leave the verdict null when
+the data cannot support a decision.
+
 Paired providers may set `supports_sample_size = True` to accept a nested
 `sample_size` setting with `target_delta`, `power` and `alpha` fractions.
 Return a `sample_size` object with status `estimated` and a positive integer

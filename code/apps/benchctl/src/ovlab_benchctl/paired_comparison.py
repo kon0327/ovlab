@@ -54,6 +54,8 @@ def compare_evaluation_runs(app, reference, variant, *, provider, settings=None,
     planning = (settings or {}).get("sample_size") is not None
     if planning and not implementation.supports_sample_size:
         raise ConfigCompatibilityError(f"metric provider {provider} does not support sample size planning")
+    if (settings or {}).get("noninferiority_margin") is not None and not implementation.supports_noninferiority:
+        raise ConfigCompatibilityError(f"metric provider {provider} does not support noninferiority")
     result = dict(implementation.compare_paired_success(
         first.metric_input(), second.metric_input(), expected_pairs=first.pairs, settings=settings or {},
     ))
