@@ -10,7 +10,7 @@ from ovlab_benchctl.training_ablations import TrainingAblation
 from ovlab_benchctl.training_composition import load_training_profile
 from ovlab_policy_sdk.training_errors import TrainingProfileError, TrainingRuntimeError
 from ovlab_policy_sdk.episodes import build_episode_manifest, verify_episode_manifest
-from ovlab_core.artifact_identity import atomic_json
+from ovlab_core.artifact_identity import atomic_json, identity
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -36,6 +36,33 @@ def test_episode_partition_is_order_independent_stratified_and_disjoint():
     assert {row["group"] for row in first["episodes"] if row["split"] == "validation"} == {"alpha", "beta"}
     changed = build_episode_manifest(_records(), dict(_partition(), seed=43), source_identity={"dataset_id": "dataset-a"})
     assert changed["manifest_id"] != first["manifest_id"]
+
+
+def test_seeded_id_ranking_applies_cap_then_validation_and_test():
+    config = dict(_partition(), algorithm="seeded-id-sha256/v1", test_fraction=.2)
+    manifest = build_episode_manifest(reversed(_records()), config, source_identity={})
+    verify_episode_manifest(manifest, expected_partition=config)
+    # First four SHA-256 ranks of "42:<episode ID>" in each group.
+    splits = {row["id"]: row["split"] for row in manifest["episodes"]}
+    assert splits == {
+        "tfds-alpha-7": "validation", "tfds-alpha-5": "test",
+        "tfds-alpha-4": "train", "tfds-alpha-0": "train",
+        "tfds-beta-0": "validation", "tfds-beta-6": "test",
+        "tfds-beta-2": "train", "tfds-beta-5": "train",
+    }
+    with pytest.raises(TrainingRuntimeError, match="declared configuration"):
+        verify_episode_manifest(manifest, expected_partition=_partition())
+    manifest["algorithm"] = "stratified-episode-sha256/v1"
+    del manifest["manifest_id"]
+    manifest["manifest_id"] = identity("episode-partition", manifest, 32)
+    with pytest.raises(TrainingRuntimeError, match="declared configuration"):
+        verify_episode_manifest(manifest)
+
+
+@pytest.mark.parametrize("field", ["algorithm", "group_by", "index_order", "action_normalization_dtype"])
+def test_partition_rejects_unknown_preprocessing_options(field):
+    with pytest.raises(TrainingProfileError, match=field):
+        build_episode_manifest(_records(), dict(_partition(), **{field: "typo"}), source_identity={})
 
 
 def test_partition_rejects_duplicate_records_small_groups_and_tampering():

@@ -122,6 +122,25 @@ per group. Joint clipping counts every group scaled by the joint coefficient.
 Only recorded decisions contribute to the denominator. Older rows without
 clipping evidence are left out.
 
+## Reproducing episode partitions
+
+The policy SDK defaults to `stratified-episode-sha256/v1`. Its independent
+selection and split rankings include the group name. The optional
+`dataset.partition.algorithm: seeded-id-sha256/v1` ranks episodes within
+each group by SHA-256 of UTF-8 `seed:episode_id`. It applies the group cap,
+then takes the first episodes for validation, followed by any reserved
+test episodes. The manifest verifier reconstructs the declared algorithm.
+The source must preserve episode IDs, including shard identifiers.
+
+The OpenVLA data loader implements three additional partition options.
+`group_by: instruction` uses the first standardized instruction with
+surrounding whitespace stripped. `index_order: episode_id` numbers indexed
+training frames by lexicographic episode ID and original timestep even
+when the reader interleaves shards. Streaming validation retains source
+order. `action_normalization_dtype: float32` applies the stored bounds
+in FP32 after fitting quantiles in FP64. Omitted options preserve the
+existing loader behavior. Changing the partition requires a new run.
+
 ## Multi-GPU training on one node
 
 The development versions of the OpenVLA reference and OpenVLA-QuIC plugins

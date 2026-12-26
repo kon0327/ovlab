@@ -14,6 +14,7 @@ from .training_identity import SHA256_RE, canonical_json, identity
 
 PARTITION_SCHEMA = "ovlab.episode-partition/v1"
 PARTITION_ALGORITHM = "stratified-episode-sha256/v1"
+SEEDED_ID_ALGORITHM = "seeded-id-sha256/v1"
 
 
 def sample_indices(length: int, count: int, *, seed: int) -> list[int]:
@@ -27,11 +28,21 @@ def sample_indices(length: int, count: int, *, seed: int) -> list[int]:
 def validate_partition(value: object) -> dict:
     if not isinstance(value, dict):
         raise TrainingProfileError("dataset.partition must be a mapping")
-    allowed = {"seed", "validation_fraction", "test_fraction", "groups", "max_episodes_per_group", "max_frames_per_episode", "frame_stride", "action_normalization"}
+    allowed = {"seed", "validation_fraction", "test_fraction", "groups", "max_episodes_per_group",
+               "max_frames_per_episode", "frame_stride", "action_normalization", "algorithm",
+               "group_by", "index_order", "action_normalization_dtype"}
     if set(value) - allowed:
         raise TrainingProfileError("dataset.partition contains unknown fields: " + ", ".join(sorted(set(value) - allowed)))
     if type(value.get("seed")) is not int or not 0 <= value["seed"] < 2**63:
         raise TrainingProfileError("dataset.partition.seed must be a nonnegative integer")
+    for field, choices in (
+        ("algorithm", (PARTITION_ALGORITHM, SEEDED_ID_ALGORITHM)),
+        ("group_by", ("auto", "instruction")),
+        ("index_order", ("source", "episode_id")),
+        ("action_normalization_dtype", ("float64", "float32")),
+    ):
+        if field in value and value[field] not in choices:
+            raise TrainingProfileError(f"dataset.partition.{field} must be one of {', '.join(choices)}")
     fraction = value.get("validation_fraction")
     if type(fraction) not in {int, float} or not math.isfinite(fraction) or not 0 < fraction < 1:
         raise TrainingProfileError("dataset.partition.validation_fraction must be in (0, 1)")
@@ -82,8 +93,14 @@ def build_episode_manifest(records, partition: Mapping, *, source_identity: Mapp
     if not groups:
         raise TrainingRuntimeError("episode source has no usable groups")
     seed = config["seed"]
+    algorithm = config.get("algorithm", PARTITION_ALGORITHM)
+
     def rank(phase, group, row):
-        return hashlib.sha256(f"{phase}:{seed}:{group}:{row['id']}".encode()).hexdigest(), row["id"]
+        # A seeded ID uses a single ordering for both the cap and the holdout.
+        # Group membership still determines which episodes compete for each slot.
+        key = (f"{seed}:{row['id']}" if algorithm == SEEDED_ID_ALGORITHM
+               else f"{phase}:{seed}:{group}:{row['id']}")
+        return hashlib.sha256(key.encode()).hexdigest(), row["id"]
 
     with_test = "test_fraction" in config
     splits = ("train", "validation", "test") if with_test else ("train", "validation")
@@ -112,7 +129,7 @@ def build_episode_manifest(records, partition: Mapping, *, source_identity: Mapp
                              "frames": frames, "split": held_out.get(row["id"], "train")})
     document = {
         "schema_version": PARTITION_SCHEMA,
-        "algorithm": PARTITION_ALGORITHM,
+        "algorithm": algorithm,
         "source": dict(source_identity),
         "partition": config,
         "episodes": sorted(selected, key=lambda row: row["id"]),
@@ -126,7 +143,7 @@ def build_episode_manifest(records, partition: Mapping, *, source_identity: Mapp
 def verify_episode_manifest(manifest: Mapping, *, expected_partition=None, expected_source=None) -> None:
     """Rebuild the selected split and optionally bind it to a caller's immutable plan."""
     if (not isinstance(manifest, Mapping) or manifest.get("schema_version") != PARTITION_SCHEMA
-            or manifest.get("algorithm") != PARTITION_ALGORITHM):
+            or manifest.get("algorithm") not in (PARTITION_ALGORITHM, SEEDED_ID_ALGORITHM)):
         raise TrainingRuntimeError("unsupported episode partition manifest")
     expected = identity("episode-partition", {key: value for key, value in manifest.items() if key != "manifest_id"}, 32)
     if manifest.get("manifest_id") != expected:
@@ -144,7 +161,7 @@ def verify_episode_manifest(manifest: Mapping, *, expected_partition=None, expec
         config = manifest["partition"] if expected_partition is None else expected_partition
         expected = build_episode_manifest(records, config, source_identity=manifest["source"])
         if any(canonical_json(expected[key]) != canonical_json(manifest[key])
-               for key in ("partition", "episodes", "counts")):
+               for key in ("algorithm", "partition", "episodes", "counts")):
             raise TrainingRuntimeError("episode partition selection differs from its declared configuration")
     except (TypeError, KeyError, ValueError) as exc:
         raise TrainingRuntimeError("malformed episode partition") from exc
